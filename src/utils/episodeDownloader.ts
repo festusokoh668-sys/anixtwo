@@ -1,0 +1,228 @@
+import type { StreamApiResponse } from '../components/VideoPlayer';
+
+export interface EpisodeDownloadOptions {
+  animeTitle: string;
+  anilistId?: number;
+  seasonNumber: number;
+  episodeNumber: number;
+  audioTrack?: 'sub' | 'dub';
+  quality?: string;
+  signal?: AbortSignal;
+  onProgress?: (percent: number | null, phase: 'preparing' | 'downloading' | 'saving') => void;
+}
+
+function buildCleanFilename(
+  title: string,
+  seasonNumber: number,
+  episodeNumber: number,
+  ext: string
+): string {
+  const safeBase = title
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  const s = String(Math.max(1, seasonNumber)).padStart(2, '0');
+  const e = String(Math.max(1, episodeNumber)).padStart(2, '0');
+  return `AniXTwo - ${safeBase || 'Episode'} - S${s}E${e}.${ext}`;
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+}
+
+function extractFilenameFromDisposition(header: string | null): string | null {
+  if (!header) return null;
+  const utfMatch = header.match(/filename\*=UTF-8''([^;\s]+)/i);
+  if (utfMatch) {
+    try {
+      return decodeURIComponent(utfMatch[1]);
+    } catch {
+      // fall through
+    }
+  }
+  const plainMatch = header.match(/filename="([^"]+)"/i);
+  return plainMatch ? plainMatch[1] : null;
+}
+
+function parseRewrittenManifestUrls(manifestText: string): {
+  isMaster: boolean;
+  urls: string[];
+} {
+  const lines = manifestText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const isMaster = lines.some((l) => l.startsWith('#EXT-X-STREAM-INF'));
+  const urls = lines.filter((l) => !l.startsWith('#'));
+  return { isMaster, urls };
+}
+
+async function downloadViaClientFallback(options: EpisodeDownloadOptions): Promise<void> {
+  const { animeTitle, anilistId, seasonNumber, episodeNumber, audioTrack = 'sub', signal, onProgress } = options;
+
+  onProgress?.(null, 'preparing');
+  const params = new URLSearchParams({
+    title: animeTitle,
+    season: String(seasonNumber),
+    episode: String(episodeNumber),
+    audio: audioTrack,
+  });
+  if (anilistId) params.set('anilistId', String(anilistId));
+
+  const res = await fetch(`/api/stream?${params.toString()}`, { signal });
+  const data = (await res.json()) as StreamApiResponse;
+  if (!res.ok || !data.sources?.length) {
+    throw new Error('This episode is currently unavailable for download.');
+  }
+
+  const source = data.sources[0];
+  const referer = data.headers?.Referer || '';
+  const proxiedEntry = `/api/proxy?url=${encodeURIComponent(source.url)}${
+    referer ? `&referer=${encodeURIComponent(referer)}` : ''
+  }`;
+
+  if (!source.isM3U8 && !source.url.includes('.m3u8')) {
+    onProgress?.(50, 'downloading');
+    const directRes = await fetch(proxiedEntry, { signal });
+    if (!directRes.ok) throw new Error('Unable to download episode file.');
+    const blob = await directRes.blob();
+    onProgress?.(100, 'saving');
+    triggerBlobDownload(blob, buildCleanFilename(animeTitle, seasonNumber, episodeNumber, 'mp4'));
+    return;
+  }
+
+  const manifestRes = await fetch(proxiedEntry, { signal });
+  if (!manifestRes.ok) throw new Error('Unable to fetch episode stream.');
+  let parsed = parseRewrittenManifestUrls(await manifestRes.text());
+
+  if (parsed.isMaster && parsed.urls.length > 0) {
+    const variantRes = await fetch(parsed.urls[0], { signal });
+    if (!variantRes.ok) throw new Error('Unable to fetch episode playlist.');
+    parsed = parseRewrittenManifestUrls(await variantRes.text());
+  }
+
+  if (parsed.urls.length === 0) {
+    throw new Error('No downloadable segments found for this episode.');
+  }
+
+  const chunks: ArrayBuffer[] = [];
+  const total = parsed.urls.length;
+  const batchSize = 4;
+
+  for (let i = 0; i < total; i += batchSize) {
+    if (signal?.aborted) throw new Error('Download cancelled.');
+    const slice = parsed.urls.slice(i, i + batchSize);
+    const buffers = await Promise.all(
+      slice.map(async (segUrl) => {
+        const segRes = await fetch(segUrl, { signal });
+        if (!segRes.ok) throw new Error('Episode download interrupted.');
+        return segRes.arrayBuffer();
+      })
+    );
+    chunks.push(...buffers);
+    const pct = Math.min(99, Math.round(((i + slice.length) / total) * 100));
+    onProgress?.(pct, 'downloading');
+  }
+
+  onProgress?.(100, 'saving');
+  const blob = new Blob(chunks, { type: 'video/mp2t' });
+  triggerBlobDownload(blob, buildCleanFilename(animeTitle, seasonNumber, episodeNumber, 'ts'));
+}
+
+export async function downloadEpisodeVideo(options: EpisodeDownloadOptions): Promise<void> {
+  const {
+    animeTitle,
+    anilistId,
+    seasonNumber,
+    episodeNumber,
+    audioTrack = 'sub',
+    quality = '1080p',
+    signal,
+    onProgress,
+  } = options;
+
+  onProgress?.(null, 'preparing');
+
+  const params = new URLSearchParams({
+    title: animeTitle,
+    season: String(seasonNumber),
+    episode: String(episodeNumber),
+    audio: audioTrack,
+    quality,
+  });
+  if (anilistId) params.set('anilistId', String(anilistId));
+
+  const response = await fetch(`/api/stream/download?${params.toString()}`, { signal });
+
+  if (response.status === 501) {
+    await downloadViaClientFallback(options);
+    return;
+  }
+
+  if (!response.ok) {
+    let message = 'Unable to download this episode right now.';
+    try {
+      const errBody = (await response.json()) as { error?: string };
+      if (errBody.error) message = errBody.error;
+    } catch {
+      // ignore JSON parse errors
+    }
+    throw new Error(message);
+  }
+
+  const filename =
+    extractFilenameFromDisposition(response.headers.get('content-disposition')) ||
+    buildCleanFilename(animeTitle, seasonNumber, episodeNumber, 'mp4');
+
+  const contentLength = Number(response.headers.get('content-length') || 0);
+  const reader = response.body?.getReader();
+
+  if (!reader) {
+    onProgress?.(null, 'downloading');
+    const blob = await response.blob();
+    onProgress?.(100, 'saving');
+    triggerBlobDownload(blob, filename);
+    return;
+  }
+
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  onProgress?.(contentLength > 0 ? 1 : null, 'downloading');
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      received += value.byteLength;
+      if (contentLength > 0) {
+        onProgress?.(Math.min(99, Math.round((received / contentLength) * 100)), 'downloading');
+      } else {
+        // Show incremental activity without fake percentage
+        onProgress?.(null, 'downloading');
+      }
+    }
+  }
+
+  if (signal?.aborted) {
+    throw new Error('Download cancelled.');
+  }
+
+  onProgress?.(100, 'saving');
+  const blobParts: BlobPart[] = chunks.map((c) => {
+    const copy = new Uint8Array(c.byteLength);
+    copy.set(c);
+    return copy.buffer;
+  });
+  const blob = new Blob(blobParts, { type: 'video/mp4' });
+  triggerBlobDownload(blob, filename);
+}

@@ -1,0 +1,548 @@
+import dns from 'node:dns/promises';
+import net from 'node:net';
+
+const DEFAULT_BROWSER_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+const MAX_REDIRECT_HOPS = 5;
+const UPSTREAM_FETCH_TIMEOUT_MS = 18_000;
+
+export function isPrivateOrReservedIp(ip: string): boolean {
+  const clean = ip.replace(/^\[|\]$/g, '').split('%')[0].toLowerCase();
+
+  // IPv4-mapped IPv6 addresses like ::ffff:127.0.0.1
+  if (clean.startsWith('::ffff:')) {
+    const mapped = clean.slice('::ffff:'.length);
+    if (net.isIPv4(mapped)) {
+      return isPrivateOrReservedIp(mapped);
+    }
+  }
+
+  if (net.isIPv4(clean)) {
+    const parts = clean.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
+      return true;
+    }
+    const [a, b] = parts;
+    if (a === 0) return true; // 0.0.0.0/8
+    if (a === 10) return true; // 10.0.0.0/8
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+    if (a === 127) return true; // 127.0.0.0/8 loopback
+    if (a === 169 && b === 254) return true; // link-local & cloud metadata 169.254.0.0/16
+    if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+    if (a === 192 && b === 0 && parts[2] === 0) return true; // IETF protocol
+    if (a === 192 && b === 168) return true; // 192.168.0.0/16
+    if (a === 198 && (b === 18 || b === 19)) return true; // benchmark
+    if (a >= 224) return true; // multicast / reserved
+    return false;
+  }
+
+  if (net.isIPv6(clean)) {
+    if (clean === '::' || clean === '::1') return true; // unspecified / loopback
+    if (clean.startsWith('fc') || clean.startsWith('fd')) return true; // ULA fc00::/7
+    if (
+      clean.startsWith('fe8') ||
+      clean.startsWith('fe9') ||
+      clean.startsWith('fea') ||
+      clean.startsWith('feb')
+    ) {
+      return true; // link-local fe80::/10
+    }
+    if (clean.startsWith('ff')) return true; // multicast
+    return false;
+  }
+
+  return true;
+}
+
+export async function assertSafeRemoteUrl(rawUrl: string): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('Invalid target URL.');
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Only HTTP and HTTPS protocols are supported.');
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new Error('Embedded URL credentials are not permitted.');
+  }
+
+  const hostname = parsed.hostname.toLowerCase();
+  if (
+    !hostname ||
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname.endsWith('.local') ||
+    hostname.endsWith('.internal')
+  ) {
+    throw new Error('Blocked internal hostname.');
+  }
+
+  if (net.isIP(hostname.replace(/^\[|\]$/g, ''))) {
+    if (isPrivateOrReservedIp(hostname)) {
+      throw new Error('Blocked private or reserved IP address.');
+    }
+    return parsed;
+  }
+
+  // Resolve DNS records to guard against domains pointing at private/metadata IPs
+  const records = await dns.lookup(hostname, { all: true });
+  if (!records || records.length === 0) {
+    throw new Error('Unable to resolve target host.');
+  }
+  for (const record of records) {
+    if (isPrivateOrReservedIp(record.address)) {
+      throw new Error('Blocked private or internal DNS resolution target.');
+    }
+  }
+
+  return parsed;
+}
+
+export function sanitizeRefererUrl(rawReferer: string | undefined): string {
+  if (!rawReferer) return '';
+  try {
+    const parsed = new URL(rawReferer.trim());
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    // ignore invalid referer
+  }
+  return '';
+}
+
+export function buildProxyPath(
+  targetUrl: string,
+  referer?: string,
+  preferredAudio?: 'sub' | 'dub'
+): string {
+  let base = `/api/proxy?url=${encodeURIComponent(targetUrl)}`;
+  if (referer) {
+    base += `&referer=${encodeURIComponent(referer)}`;
+  }
+  if (preferredAudio === 'sub' || preferredAudio === 'dub') {
+    base += `&audio=${preferredAudio}`;
+  }
+  return base;
+}
+
+export function isM3u8Manifest(targetUrl: string, contentType: string, bodySample?: string): boolean {
+  const lowerUrl = targetUrl.split('?')[0].toLowerCase();
+  const lowerType = contentType.toLowerCase();
+  if (
+    lowerUrl.endsWith('.m3u8') ||
+    lowerUrl.endsWith('.m3u') ||
+    lowerType.includes('mpegurl') ||
+    lowerType.includes('apple.mpegurl')
+  ) {
+    return true;
+  }
+  if (bodySample && bodySample.trimStart().startsWith('#EXTM3U')) {
+    return true;
+  }
+  return false;
+}
+
+export function inferContentType(targetUrl: string, upstreamContentType: string): string {
+  const cleanUrl = targetUrl.split('?')[0].toLowerCase();
+  if (cleanUrl.endsWith('.m3u8') || cleanUrl.endsWith('.m3u')) {
+    return 'application/vnd.apple.mpegurl; charset=utf-8';
+  }
+  if (cleanUrl.endsWith('.ts')) return 'video/mp2t';
+  if (cleanUrl.endsWith('.m4s') || cleanUrl.endsWith('.mp4')) return 'video/mp4';
+  if (cleanUrl.endsWith('.vtt')) return 'text/vtt; charset=utf-8';
+  if (cleanUrl.endsWith('.srt')) return 'application/x-subrip; charset=utf-8';
+  if (cleanUrl.endsWith('.key')) return 'application/octet-stream';
+  if (cleanUrl.endsWith('.aac')) return 'audio/aac';
+  if (cleanUrl.endsWith('.webm')) return 'video/webm';
+  // Disguised HLS segments (.jpg, .html, .js, .css, .png, .webp) must be served as raw binary
+  if (/\.(jpg|jpeg|png|webp|gif|html|htm|js|css)$/.test(cleanUrl)) {
+    return 'application/octet-stream';
+  }
+  return upstreamContentType || 'application/octet-stream';
+}
+
+function matchesAudioTrackPreference(line: string, preferredAudio: 'sub' | 'dub'): boolean {
+  if (preferredAudio === 'dub') {
+    return (
+      /LANGUAGE="(?:en|eng|en-[a-z]+)"/i.test(line) ||
+      /NAME="[^"]*(?:english|\beng\b|\bdub\b)[^"]*"/i.test(line) ||
+      /URI="[^"]*\/audio\/(?:en|eng)\//i.test(line)
+    );
+  }
+  return (
+    /LANGUAGE="(?:ja|jpn|jap)"/i.test(line) ||
+    /NAME="[^"]*(?:japanese|\bjpn\b|\bjap\b|original)[^"]*"/i.test(line) ||
+    /URI="[^"]*\/audio\/(?:ja|jpn)\//i.test(line)
+  );
+}
+
+function setAudioLineDefaultFlags(line: string, isDefault: boolean): string {
+  const flag = isDefault ? 'YES' : 'NO';
+  let updated = line;
+  if (/\bDEFAULT=(?:YES|NO)/i.test(updated)) {
+    updated = updated.replace(/\bDEFAULT=(?:YES|NO)/gi, `DEFAULT=${flag}`);
+  } else {
+    updated += `,DEFAULT=${flag}`;
+  }
+  if (/\bAUTOSELECT=(?:YES|NO)/i.test(updated)) {
+    updated = updated.replace(/\bAUTOSELECT=(?:YES|NO)/gi, `AUTOSELECT=${flag}`);
+  } else {
+    updated += `,AUTOSELECT=${flag}`;
+  }
+  return updated;
+}
+
+export function rewriteM3u8Manifest(
+  manifestText: string,
+  manifestBaseUrl: string,
+  referer?: string,
+  preferredAudio?: 'sub' | 'dub'
+): string {
+  const lines = manifestText.split(/\r?\n/);
+
+  // Check if this master manifest has a matching #EXT-X-MEDIA:TYPE=AUDIO track for preferredAudio
+  const hasMatchingAudioTrack =
+    preferredAudio &&
+    lines.some(
+      (l) =>
+        l.trim().startsWith('#EXT-X-MEDIA:') &&
+        l.includes('TYPE=AUDIO') &&
+        matchesAudioTrackPreference(l, preferredAudio)
+    );
+
+  const toProxied = (rawUri: string): string => {
+    const trimmed = rawUri.trim();
+    if (!trimmed) return trimmed;
+    try {
+      const resolved = new URL(trimmed, manifestBaseUrl).toString();
+      return buildProxyPath(resolved, referer, preferredAudio);
+    } catch {
+      return trimmed;
+    }
+  };
+
+  return lines
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+
+      // Rewrite URI="..." inside tags such as #EXT-X-KEY, #EXT-X-MAP, #EXT-X-MEDIA, #EXT-X-I-FRAME-STREAM-INF
+      if (trimmed.startsWith('#')) {
+        let processedLine = line;
+        if (
+          hasMatchingAudioTrack &&
+          preferredAudio &&
+          trimmed.startsWith('#EXT-X-MEDIA:') &&
+          trimmed.includes('TYPE=AUDIO')
+        ) {
+          const isTarget = matchesAudioTrackPreference(trimmed, preferredAudio);
+          processedLine = setAudioLineDefaultFlags(processedLine, isTarget);
+        }
+        if (!processedLine.includes('URI=')) return processedLine;
+        return processedLine.replace(/URI="([^"]+)"/g, (_match, uriValue: string) => {
+          return `URI="${toProxied(uriValue)}"`;
+        });
+      }
+
+      // Segment or nested playlist URL (relative or absolute)
+      return toProxied(trimmed);
+    })
+    .join('\n');
+}
+
+export interface ProxyFetchResult {
+  status: number;
+  headers: Record<string, string>;
+  manifestBody?: string;
+  binaryBody?: Uint8Array;
+  errorBody?: { error: string };
+  upstreamResponse?: Response;
+}
+
+const KNOWN_NON_MANIFEST_EXT_RE =
+  /\.(ts|m4s|mp4|webm|aac|mp3|vtt|srt|key|jpg|jpeg|png|webp|gif|html|htm|js|css|woff2?|ico)$/;
+
+function startsWithExtM3uBytes(bytes: Uint8Array): boolean {
+  let i = 0;
+  while (
+    i < bytes.length &&
+    (bytes[i] === 0x20 || bytes[i] === 0x09 || bytes[i] === 0x0d || bytes[i] === 0x0a)
+  ) {
+    i += 1;
+  }
+  // ASCII "#EXTM3U" = [0x23, 0x45, 0x58, 0x54, 0x4d, 0x33, 0x55]
+  return (
+    i + 7 <= bytes.length &&
+    bytes[i] === 0x23 &&
+    bytes[i + 1] === 0x45 &&
+    bytes[i + 2] === 0x58 &&
+    bytes[i + 3] === 0x54 &&
+    bytes[i + 4] === 0x4d &&
+    bytes[i + 5] === 0x33 &&
+    bytes[i + 6] === 0x55
+  );
+}
+
+const SAFE_RASTER_IMAGE_TYPES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+
+export function resolveSafeImageContentType(targetUrl: string, upstreamContentType: string): string | null {
+  const normalized = upstreamContentType.split(';')[0].trim().toLowerCase();
+  if (normalized === 'image/jpg') return 'image/jpeg';
+  if (SAFE_RASTER_IMAGE_TYPES.has(normalized)) return normalized;
+
+  // Reject explicit non-raster / active content types like image/svg+xml or text/html
+  if (normalized && normalized !== 'application/octet-stream' && normalized !== 'binary/octet-stream') {
+    return null;
+  }
+
+  const cleanUrl = targetUrl.split('?')[0].toLowerCase();
+  if (cleanUrl.endsWith('.jpg') || cleanUrl.endsWith('.jpeg')) return 'image/jpeg';
+  if (cleanUrl.endsWith('.png')) return 'image/png';
+  if (cleanUrl.endsWith('.webp')) return 'image/webp';
+  if (cleanUrl.endsWith('.gif')) return 'image/gif';
+  if (cleanUrl.endsWith('.avif')) return 'image/avif';
+  return null;
+}
+
+export async function fetchAndProxyStream(params: {
+  url?: string;
+  referer?: string;
+  userAgent?: string;
+  rangeHeader?: string;
+  kind?: 'stream' | 'image';
+  preferredAudio?: 'sub' | 'dub';
+}): Promise<ProxyFetchResult> {
+  const rawUrl = String(params.url || '').trim();
+  if (!rawUrl) {
+    return {
+      status: 400,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      errorBody: { error: 'Missing required "url" query parameter.' },
+    };
+  }
+
+  const referer = sanitizeRefererUrl(params.referer);
+  const userAgent =
+    String(params.userAgent || '').trim().slice(0, 300) || DEFAULT_BROWSER_USER_AGENT;
+
+  let currentUrl: URL;
+  try {
+    currentUrl = await assertSafeRemoteUrl(rawUrl);
+  } catch (err) {
+    return {
+      status: 400,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      errorBody: { error: err instanceof Error ? err.message : 'Invalid target URL.' },
+    };
+  }
+
+  const requestHeaders: Record<string, string> = {
+    'User-Agent': userAgent,
+    Accept: params.kind === 'image' ? 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' : '*/*',
+    'Accept-Language': 'en-US,en;q=0.9',
+  };
+
+  if (referer) {
+    requestHeaders.Referer = referer;
+    try {
+      requestHeaders.Origin = new URL(referer).origin;
+    } catch {
+      // ignore
+    }
+  }
+
+  if (params.rangeHeader && params.kind !== 'image') {
+    requestHeaders.Range = params.rangeHeader;
+  }
+
+  let response: Response | null = null;
+  let finalUrl = currentUrl.toString();
+
+  try {
+    for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+      const res = await fetch(finalUrl, {
+        method: 'GET',
+        headers: requestHeaders,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(UPSTREAM_FETCH_TIMEOUT_MS),
+      });
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        if (!location) {
+          response = res;
+          break;
+        }
+        const nextUrl = new URL(location, finalUrl).toString();
+        const validatedNext = await assertSafeRemoteUrl(nextUrl);
+        finalUrl = validatedNext.toString();
+        continue;
+      }
+
+      response = res;
+      break;
+    }
+  } catch (err) {
+    return {
+      status: 502,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      errorBody: {
+        error: err instanceof Error ? err.message : 'Failed to fetch upstream resource.',
+      },
+    };
+  }
+
+  if (!response) {
+    return {
+      status: 502,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      errorBody: { error: 'Too many upstream redirects.' },
+    };
+  }
+
+  if (!response.ok && response.status !== 206) {
+    return {
+      status: response.status,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      errorBody: { error: `Upstream media host returned HTTP ${response.status}.` },
+    };
+  }
+
+  const upstreamContentType = response.headers.get('content-type') || '';
+
+  // Safe raster image proxy mode for manga pages (blocks SVG/HTML while preserving native image Content-Type)
+  if (params.kind === 'image') {
+    const safeImageType = resolveSafeImageContentType(finalUrl, upstreamContentType);
+    if (!safeImageType) {
+      return {
+        status: 415,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        errorBody: { error: 'Upstream response is not a supported raster image.' },
+      };
+    }
+
+    const imgHeaders: Record<string, string> = {
+      'Content-Type': safeImageType,
+      'X-Content-Type-Options': 'nosniff',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'public, max-age=86400',
+    };
+    const contentLength = response.headers.get('content-length');
+    if (contentLength) imgHeaders['Content-Length'] = contentLength;
+
+    return {
+      status: response.status,
+      headers: imgHeaders,
+      upstreamResponse: response,
+    };
+  }
+
+  const cleanPath = finalUrl.split('?')[0].toLowerCase();
+  const urlIndicatesManifest =
+    cleanPath.endsWith('.m3u8') ||
+    cleanPath.endsWith('.m3u') ||
+    upstreamContentType.toLowerCase().includes('mpegurl');
+
+  if (urlIndicatesManifest) {
+    const manifestText = await response.text();
+    const rewritten = rewriteM3u8Manifest(
+      manifestText,
+      finalUrl,
+      referer || undefined,
+      params.preferredAudio
+    );
+    return {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
+        'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
+        'Cache-Control': 'no-store',
+      },
+      manifestBody: rewritten,
+    };
+  }
+
+  // Only inspect extensionless or text/plain / octet-stream candidates via raw bytes (never .text() on binary!)
+  const contentLengthHeader = Number(response.headers.get('content-length') || 0);
+  const mightBeDisguisedManifest =
+    !KNOWN_NON_MANIFEST_EXT_RE.test(cleanPath) &&
+    (!upstreamContentType ||
+      upstreamContentType.toLowerCase().includes('text/plain') ||
+      upstreamContentType.toLowerCase().includes('application/octet-stream')) &&
+    contentLengthHeader > 0 &&
+    contentLengthHeader < 512 * 1024;
+
+  if (mightBeDisguisedManifest) {
+    const rawBytes = new Uint8Array(await response.arrayBuffer());
+    if (startsWithExtM3uBytes(rawBytes)) {
+      const textCandidate = new TextDecoder('utf-8').decode(rawBytes);
+      const rewritten = rewriteM3u8Manifest(
+        textCandidate,
+        finalUrl,
+        referer || undefined,
+        params.preferredAudio
+      );
+      return {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
+          'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
+          'Cache-Control': 'no-store',
+        },
+        manifestBody: rewritten,
+      };
+    }
+
+    return {
+      status: response.status,
+      headers: {
+        'Content-Type': inferContentType(finalUrl, upstreamContentType),
+        'X-Content-Type-Options': 'nosniff',
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
+        'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
+        'Cache-Control': 'public, max-age=300',
+      },
+      binaryBody: rawBytes,
+    };
+  }
+
+  const outHeaders: Record<string, string> = {
+    'Content-Type': inferContentType(finalUrl, upstreamContentType),
+    'X-Content-Type-Options': 'nosniff',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
+    'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
+    'Cache-Control': 'public, max-age=300',
+  };
+
+  const contentLength = response.headers.get('content-length');
+  if (contentLength) outHeaders['Content-Length'] = contentLength;
+  const contentRange = response.headers.get('content-range');
+  if (contentRange) outHeaders['Content-Range'] = contentRange;
+  const acceptRanges = response.headers.get('accept-ranges');
+  if (acceptRanges) outHeaders['Accept-Ranges'] = acceptRanges;
+
+  return {
+    status: response.status,
+    headers: outHeaders,
+    upstreamResponse: response,
+  };
+}

@@ -1,0 +1,347 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { LibraryProvider } from './context/LibraryContext';
+import { MangaProvider } from './context/MangaContext';
+import { NovelProvider } from './context/NovelContext';
+import { OfflineProvider } from './context/OfflineContext';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { Navbar } from './components/Navbar';
+import { MobileBottomNav } from './components/MobileBottomNav';
+import { SearchOverlay } from './components/SearchOverlay';
+import { Footer } from './components/Footer';
+import { ToastContainer } from './components/ToastContainer';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
+import { OfflineIndicator, PWAInstallGateModal } from './components/PWAInstallUI';
+import { WelcomeAllowanceModal } from './components/WelcomeAllowanceModal';
+import { SignInGateModal } from './components/SignInGateModal';
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
+import { HomePage } from './pages/HomePage';
+import { BrowsePage } from './pages/BrowsePage';
+import { SearchPage } from './pages/SearchPage';
+import { AnimeDetailPage } from './pages/AnimeDetailPage';
+import { WatchPage } from './pages/WatchPage';
+import { MyListPage } from './pages/MyListPage';
+import { AuthPage } from './pages/AuthPages';
+import { ProfilePage } from './pages/ProfilePage';
+import { AdminDashboardPage } from './pages/AdminDashboardPage';
+import { MangaHomePage } from './pages/MangaHomePage';
+import { MangaDetailPage } from './pages/MangaDetailPage';
+import { MangaReaderPage } from './pages/MangaReaderPage';
+import { NovelHomePage } from './pages/NovelHomePage';
+import { NovelDetailPage } from './pages/NovelDetailPage';
+import { NovelReaderPage } from './pages/NovelReaderPage';
+import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
+import { DownloadsPage } from './pages/DownloadsPage';
+import {
+  computeHorizontalWheelScroll,
+  findHorizontalScrollContainer,
+} from './utils/horizontalWheelScroll';
+
+const WATCH_ORIGIN_STORAGE_KEY = 'anix_watch_origin';
+
+interface WatchOriginState {
+  path: string;
+  scrollY: number;
+}
+
+function readStoredWatchOrigin(): WatchOriginState | null {
+  try {
+    const raw = sessionStorage.getItem(WATCH_ORIGIN_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<WatchOriginState>;
+    if (typeof parsed.path === 'string' && parsed.path && !parsed.path.startsWith('/watch/')) {
+      return {
+        path: parsed.path,
+        scrollY: typeof parsed.scrollY === 'number' ? parsed.scrollY : 0,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function writeStoredWatchOrigin(origin: WatchOriginState | null) {
+  try {
+    if (!origin) {
+      sessionStorage.removeItem(WATCH_ORIGIN_STORAGE_KEY);
+    } else {
+      sessionStorage.setItem(WATCH_ORIGIN_STORAGE_KEY, JSON.stringify(origin));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function AppShell() {
+  const { isAdmin, loading: authLoading } = useAuth();
+  const [searchOverlayOpen, setSearchOverlayOpen] = useState(false);
+  const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
+  const [locationState, setLocationState] = useState(() => ({
+    pathname: window.location.pathname || '/',
+    search: window.location.search || '',
+  }));
+  const [watchOrigin, setWatchOrigin] = useState<WatchOriginState | null>(() => readStoredWatchOrigin());
+
+  useEffect(() => {
+    const onPopState = () => {
+      setLocationState({
+        pathname: window.location.pathname || '/',
+        search: window.location.search || '',
+      });
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Global mouse-wheel to horizontal-scroll converter for all horizontal rails & playlists across the app
+  useEffect(() => {
+    const onWheel = (e: WheelEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey) return;
+      const container = findHorizontalScrollContainer(e.target);
+      if (!container) return;
+
+      const deltaY =
+        e.deltaMode === 1
+          ? e.deltaY * 28
+          : e.deltaMode === 2
+            ? e.deltaY * container.clientWidth
+            : e.deltaY;
+      const deltaX =
+        e.deltaMode === 1
+          ? e.deltaX * 28
+          : e.deltaMode === 2
+            ? e.deltaX * container.clientWidth
+            : e.deltaX;
+
+      const conversion = computeHorizontalWheelScroll({
+        deltaX,
+        deltaY,
+        scrollLeft: container.scrollLeft,
+        scrollWidth: container.scrollWidth,
+        clientWidth: container.clientWidth,
+        shiftKey: e.shiftKey,
+      });
+
+      if (conversion.shouldIntercept) {
+        e.preventDefault();
+        container.scrollLeft = conversion.nextScrollLeft;
+      }
+    };
+
+    window.addEventListener('wheel', onWheel, { passive: false });
+    return () => window.removeEventListener('wheel', onWheel);
+  }, []);
+
+  const navigate = useCallback(
+    (to: string, options?: { restoreScrollY?: number }) => {
+      const url = new URL(to, window.location.origin);
+      const currentFull = `${window.location.pathname || '/'}${window.location.search || ''}`;
+      const targetFull = `${url.pathname}${url.search}`;
+
+      // Remember the exact origin page & scroll position whenever starting playback from outside /watch/
+      if (!window.location.pathname.startsWith('/watch/') && url.pathname.startsWith('/watch/')) {
+        const origin: WatchOriginState = {
+          path: currentFull,
+          scrollY: window.scrollY || 0,
+        };
+        setWatchOrigin(origin);
+        writeStoredWatchOrigin(origin);
+      }
+
+      if (targetFull !== currentFull) {
+        window.history.pushState({}, '', targetFull);
+      }
+      setLocationState({
+        pathname: url.pathname,
+        search: url.search,
+      });
+      setSearchOverlayOpen(false);
+      if (typeof options?.restoreScrollY === 'number') {
+        const targetY = options.restoreScrollY;
+        window.requestAnimationFrame(() => {
+          window.requestAnimationFrame(() => {
+            window.scrollTo({ top: targetY, behavior: 'instant' as ScrollBehavior });
+          });
+        });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      }
+    },
+    []
+  );
+
+  const handleReturnFromWatch = useCallback(
+    (fallbackPath: string) => {
+      const stored = watchOrigin || readStoredWatchOrigin();
+      const target = stored?.path && !stored.path.startsWith('/watch/') ? stored.path : fallbackPath;
+      const scrollY = stored?.path === target ? stored.scrollY : 0;
+      setWatchOrigin(null);
+      writeStoredWatchOrigin(null);
+      navigate(target, { restoreScrollY: scrollY });
+    },
+    [watchOrigin, navigate]
+  );
+
+  const { pathname, search } = locationState;
+
+  useKeyboardShortcuts({
+    pathname,
+    onOpenSearch: () => setSearchOverlayOpen(true),
+    onToggleHelp: () => setShortcutsModalOpen((prev) => !prev),
+    onCloseModals: () => {
+      setSearchOverlayOpen(false);
+      setShortcutsModalOpen(false);
+    },
+    onNavigate: navigate,
+  });
+
+  const isReader = pathname.startsWith('/read/') || pathname.startsWith('/read-novel/');
+
+  const renderRoute = () => {
+    if (pathname === '/' || pathname === '') {
+      return <HomePage onNavigate={navigate} />;
+    }
+    if (pathname === '/manga') {
+      return <MangaHomePage onNavigate={navigate} />;
+    }
+    if (pathname === '/novels') {
+      return <NovelHomePage onNavigate={navigate} />;
+    }
+    if (pathname === '/privacy') {
+      return <PrivacyPolicyPage onNavigate={navigate} />;
+    }
+    if (pathname === '/discover' || pathname === '/anime') {
+      return <BrowsePage mode="discover" initialSearch={search} onNavigate={navigate} />;
+    }
+    if (pathname === '/browse') {
+      return <BrowsePage mode="browse" initialSearch={search} onNavigate={navigate} />;
+    }
+    if (pathname === '/movies') {
+      return <BrowsePage mode="movies" initialSearch={search} onNavigate={navigate} />;
+    }
+    if (pathname === '/series') {
+      return <BrowsePage mode="series" initialSearch={search} onNavigate={navigate} />;
+    }
+    if (pathname === '/genres') {
+      return <BrowsePage mode="genres" initialSearch={search} onNavigate={navigate} />;
+    }
+    if (pathname === '/search') {
+      return <SearchPage initialSearch={search} onNavigate={navigate} />;
+    }
+    if (pathname === '/my-list') {
+      return <MyListPage onNavigate={navigate} />;
+    }
+    if (pathname === '/downloads') {
+      return <DownloadsPage onNavigate={navigate} />;
+    }
+    if (pathname === '/login') {
+      return <AuthPage mode="login" onNavigate={navigate} />;
+    }
+    if (pathname === '/register') {
+      return <AuthPage mode="register" onNavigate={navigate} />;
+    }
+    if (pathname === '/reset-password') {
+      return <AuthPage mode="reset" onNavigate={navigate} />;
+    }
+    if (pathname === '/profile') {
+      return <ProfilePage onNavigate={navigate} />;
+    }
+    if (pathname === '/admin') {
+      if (authLoading) {
+        return <main className="min-h-screen bg-[#04140E]" />;
+      }
+      if (!isAdmin) {
+        return <HomePage onNavigate={navigate} />;
+      }
+      return <AdminDashboardPage onNavigate={navigate} />;
+    }
+    if (pathname.startsWith('/anime/')) {
+      const slug = decodeURIComponent(pathname.replace('/anime/', '').split('/')[0] || '');
+      return <AnimeDetailPage slug={slug} onNavigate={navigate} />;
+    }
+    if (pathname.startsWith('/manga/')) {
+      const slug = decodeURIComponent(pathname.replace('/manga/', '').split('/')[0] || '');
+      return <MangaDetailPage slug={slug} onNavigate={navigate} />;
+    }
+    if (pathname.startsWith('/novel/')) {
+      const slug = decodeURIComponent(pathname.replace('/novel/', '').split('/')[0] || '');
+      return <NovelDetailPage slug={slug} onNavigate={navigate} />;
+    }
+    if (pathname.startsWith('/read/')) {
+      const parts = pathname.replace('/read/', '').split('/');
+      const mangaSlug = decodeURIComponent(parts[0] || '');
+      const chapterId = decodeURIComponent(parts[1] || '');
+      return <MangaReaderPage mangaSlug={mangaSlug} chapterId={chapterId} onNavigate={navigate} />;
+    }
+    if (pathname.startsWith('/read-novel/')) {
+      const parts = pathname.replace('/read-novel/', '').split('/');
+      const novelSlug = decodeURIComponent(parts[0] || '');
+      const chapterId = decodeURIComponent(parts[1] || '');
+      return <NovelReaderPage novelSlug={novelSlug} chapterId={chapterId} onNavigate={navigate} />;
+    }
+    if (pathname.startsWith('/watch/')) {
+      const parts = pathname.replace('/watch/', '').split('/');
+      const slug = decodeURIComponent(parts[0] || '');
+      const epId = decodeURIComponent(parts[1] || '');
+      return (
+        <WatchPage
+          slug={slug}
+          episodeId={epId}
+          returnTo={watchOrigin?.path}
+          onGoBack={handleReturnFromWatch}
+          onNavigate={navigate}
+        />
+      );
+    }
+
+    return <HomePage onNavigate={navigate} />;
+  };
+
+  return (
+    <div className="min-h-screen bg-[#04140E] text-slate-100 flex flex-col overflow-x-clip">
+      {!isReader && (
+        <Navbar
+          currentPath={pathname}
+          onNavigate={navigate}
+          onOpenSearch={() => setSearchOverlayOpen(true)}
+        />
+      )}
+      <div className="flex-1">{renderRoute()}</div>
+      {!isReader && <Footer onNavigate={navigate} />}
+      {!isReader && <MobileBottomNav currentPath={pathname} onNavigate={navigate} />}
+      <SearchOverlay
+        open={searchOverlayOpen}
+        onClose={() => setSearchOverlayOpen(false)}
+        onNavigate={navigate}
+      />
+      <KeyboardShortcutsModal
+        open={shortcutsModalOpen}
+        onClose={() => setShortcutsModalOpen(false)}
+      />
+      <WelcomeAllowanceModal />
+      <SignInGateModal onNavigate={navigate} />
+      <PWAInstallGateModal />
+      <OfflineIndicator onNavigate={navigate} />
+      <ToastContainer />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AuthProvider>
+        <LibraryProvider>
+          <MangaProvider>
+            <NovelProvider>
+              <OfflineProvider>
+                <AppShell />
+              </OfflineProvider>
+            </NovelProvider>
+          </MangaProvider>
+        </LibraryProvider>
+      </AuthProvider>
+    </ErrorBoundary>
+  );
+}

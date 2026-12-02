@@ -1,0 +1,154 @@
+import React, { useCallback, useEffect, useId, useState } from 'react';
+import { Star } from 'lucide-react';
+import type { Anime } from '../types/anime';
+import { formatSeasonSummary, getCardBadges } from '../utils/catalogLogic';
+import { ANIME_CONTEXT_MENU_EVENT, AnimeContextMenu } from './AnimeContextMenu';
+
+interface AnimePosterCardProps {
+  anime: Anime;
+  onOpenDetails: (anime: Anime) => void;
+  onQuickPlay: (anime: Anime) => void;
+  compact?: boolean;
+  directWatchOnly?: boolean;
+  homepageMode?: boolean;
+}
+
+export function AnimePosterCard({
+  anime,
+  onOpenDetails,
+  onQuickPlay,
+  compact = false,
+  directWatchOnly = false,
+  homepageMode = false,
+}: AnimePosterCardProps) {
+  const [imgSrc, setImgSrc] = useState(anime.posterImage || anime.fallbackPosterImage || '');
+  const [imgError, setImgError] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+  const menuId = useId();
+
+  useEffect(() => {
+    setImgSrc(anime.posterImage || anime.fallbackPosterImage || '');
+    setImgError(false);
+  }, [anime.id, anime.posterImage, anime.fallbackPosterImage]);
+
+  const badges = getCardBadges(anime);
+  const seasonLabel = formatSeasonSummary(anime);
+  const briefGenres = anime.genres.slice(0, 2).join(', ');
+
+  const handleOpen = () => onOpenDetails(anime);
+  const handleCloseMenu = useCallback(() => setContextMenu(null), []);
+
+  const handleContextMenu = (e: React.MouseEvent<HTMLElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    window.dispatchEvent(
+      new CustomEvent(ANIME_CONTEXT_MENU_EVENT, { detail: { menuId } })
+    );
+    setContextMenu({ x: e.clientX, y: e.clientY });
+  };
+
+  return (
+    <article
+      onContextMenu={handleContextMenu}
+      className={`group flex flex-col shrink-0 ${
+        compact ? 'w-[120px] sm:w-[184px] lg:w-[208px]' : 'w-full'
+      }`}
+    >
+      <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#0C2E20] border border-emerald-400/15 shadow-lg transition-transform duration-200 lg:group-hover:-translate-y-1 lg:group-hover:border-madder-500/55">
+        {!imgError && imgSrc ? (
+          <img
+            src={imgSrc}
+            alt={anime.title}
+            referrerPolicy="no-referrer"
+            onError={() => {
+              if (anime.fallbackPosterImage && imgSrc !== anime.fallbackPosterImage) {
+                setImgSrc(anime.fallbackPosterImage);
+              } else {
+                setImgError(true);
+              }
+            }}
+            className="w-full h-full object-cover transition-transform duration-300 lg:group-hover:scale-[1.06]"
+          />
+        ) : (
+          <div className="w-full h-full bg-gradient-to-br from-[#0C2E20] via-[#0C2E20] to-[#082117] flex flex-col items-center justify-center p-3 text-center">
+            <span className="font-display text-xs sm:text-sm font-semibold text-slate-200">{anime.title}</span>
+          </div>
+        )}
+
+        {/* Click-to-Details Surface */}
+        <button
+          type="button"
+          aria-label={`View details for ${anime.title}`}
+          onClick={handleOpen}
+          className="absolute inset-0 w-full h-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-madder-500"
+        />
+
+        {!directWatchOnly && (
+          <div className="pointer-events-none absolute top-1.5 inset-x-2 sm:top-2.5 sm:inset-x-2.5 flex items-start justify-between gap-1.5 z-10">
+            <div className="flex flex-wrap gap-2">
+              {badges.map((badge) => (
+                <span
+                  key={badge}
+                  className={`p-0 bg-transparent border-0 text-[9px] sm:text-[10px] font-bold tracking-wider uppercase drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] ${
+                    badge === 'TRENDING'
+                      ? 'text-madder-400'
+                      : badge === 'NEW'
+                      ? 'text-madder-300'
+                      : 'text-slate-100'
+                  }`}
+                >
+                  {badge}
+                </span>
+              ))}
+            </div>
+
+            {!homepageMode && (
+              <span className="inline-flex items-center gap-1 p-0 bg-transparent border-0 text-[10px] sm:text-[11px] font-mono tabular-nums font-semibold text-amber-300 shrink-0 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                <Star className="w-2.5 h-2.5 sm:w-3 sm:h-3 fill-current" />
+                {anime.communityRating.toFixed(1)}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Card Footer Metadata */}
+      <div className="pt-1.5 sm:pt-2.5 space-y-0.5 sm:space-y-1">
+        <button
+          type="button"
+          onClick={handleOpen}
+          className="text-left w-full font-display text-xs sm:text-[15px] font-semibold text-white hover:text-madder-300 transition-colors line-clamp-1 cursor-pointer"
+        >
+          {anime.title}
+        </button>
+        {!directWatchOnly && (
+          <p className="text-[10px] sm:text-xs text-slate-400 font-mono tabular-nums truncate">
+            {homepageMode ? (
+              <>
+                {seasonLabel}
+                {briefGenres ? ` · ${briefGenres}` : ''}
+              </>
+            ) : (
+              <>
+                {anime.releaseYear} · {anime.type} ·{' '}
+                {anime.type === 'Movie' ? 'Film' : `${anime.episodeCount} Eps`} ·{' '}
+                {anime.hasDub ? 'Sub & Dub' : 'Sub'}
+              </>
+            )}
+          </p>
+        )}
+      </div>
+      {contextMenu && (
+        <AnimeContextMenu
+          anime={anime}
+          x={contextMenu.x}
+          y={contextMenu.y}
+          menuId={menuId}
+          onClose={handleCloseMenu}
+          onOpenDetails={onOpenDetails}
+          onQuickPlay={onQuickPlay}
+        />
+      )}
+    </article>
+  );
+}

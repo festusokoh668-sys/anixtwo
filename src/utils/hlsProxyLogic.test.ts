@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  assertSafeRemoteUrl,
+  inferContentType,
+  isPrivateOrReservedIp,
+  resolveSafeImageContentType,
+  rewriteM3u8Manifest,
+} from './hlsProxyLogic.ts';
+import { normalizeTitleForMatch, scoreTitleMatch } from './streamExtractor.ts';
+import {
+  buildSearchQueries,
+  decodeLiveChapterId,
+  encodeLiveChapterId,
+  parseChapterNumber,
+} from './mangaExtractor.ts';
+
+test('isPrivateOrReservedIp rejects loopback, private, link-local, and metadata IPs', () => {
+  assert.equal(isPrivateOrReservedIp('127.0.0.1'), true);
+  assert.equal(isPrivateOrReservedIp('10.0.0.5'), true);
+  assert.equal(isPrivateOrReservedIp('172.16.12.4'), true);
+  assert.equal(isPrivateOrReservedIp('192.168.1.10'), true);
+  assert.equal(isPrivateOrReservedIp('169.254.169.254'), true);
+  assert.equal(isPrivateOrReservedIp('::1'), true);
+  assert.equal(isPrivateOrReservedIp('::ffff:127.0.0.1'), true);
+  assert.equal(isPrivateOrReservedIp('fd12:3456:789a::1'), true);
+
+  assert.equal(isPrivateOrReservedIp('8.8.8.8'), false);
+  assert.equal(isPrivateOrReservedIp('1.1.1.1'), false);
+  assert.equal(isPrivateOrReservedIp('104.26.10.233'), false);
+});
+
+test('assertSafeRemoteUrl rejects non-HTTP schemes, credentials, localhost, and private IPs', async () => {
+  await assert.rejects(() => assertSafeRemoteUrl('file:///etc/passwd'));
+  await assert.rejects(() => assertSafeRemoteUrl('http://user:pass@example.com/a.m3u8'));
+  await assert.rejects(() => assertSafeRemoteUrl('http://localhost:3000/a.m3u8'));
+  await assert.rejects(() => assertSafeRemoteUrl('http://127.0.0.1/a.m3u8'));
+  await assert.rejects(() => assertSafeRemoteUrl('http://169.254.169.254/latest/meta-data/'));
+});
+
+test('rewriteM3u8Manifest rewrites relative segments, nested playlists, and tag URI attributes', () => {
+  const sampleManifest = [
+    '#EXTM3U',
+    '#EXT-X-VERSION:3',
+    '#EXT-X-KEY:METHOD=AES-128,URI="keys/enc.key"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1920x1080',
+    '1080p/index.m3u8',
+    '#EXTINF:6.000,',
+    'seg-001.ts',
+    '#EXTINF:6.000,',
+    'https://cdn.example.net/media/seg-002.ts',
+  ].join('\n');
+
+  const rewritten = rewriteM3u8Manifest(
+    sampleManifest,
+    'https://origin.example.com/hls/master.m3u8',
+    'https://provider.example.org/'
+  );
+
+  assert.match(
+    rewritten,
+    /URI="\/api\/proxy\?url=https%3A%2F%2Forigin\.example\.com%2Fhls%2Fkeys%2Fenc\.key&referer=https%3A%2F%2Fprovider\.example\.org%2F"/
+  );
+  assert.match(
+    rewritten,
+    /^\/api\/proxy\?url=https%3A%2F%2Forigin\.example\.com%2Fhls%2F1080p%2Findex\.m3u8&referer=https%3A%2F%2Fprovider\.example\.org%2F$/m
+  );
+  assert.match(
+    rewritten,
+    /^\/api\/proxy\?url=https%3A%2F%2Forigin\.example\.com%2Fhls%2Fseg-001\.ts&referer=https%3A%2F%2Fprovider\.example\.org%2F$/m
+  );
+  assert.match(
+    rewritten,
+    /^\/api\/proxy\?url=https%3A%2F%2Fcdn\.example\.net%2Fmedia%2Fseg-002\.ts&referer=https%3A%2F%2Fprovider\.example\.org%2F$/m
+  );
+});
+
+test('inferContentType serves disguised HLS binary segments as application/octet-stream', () => {
+  assert.equal(
+    inferContentType('https://cdn.example.com/seg-f1-00000.jpg?token=abc', 'image/jpeg'),
+    'application/octet-stream'
+  );
+  assert.equal(
+    inferContentType('https://cdn.example.com/seg-f1-00001.html', 'text/html; charset=utf-8'),
+    'application/octet-stream'
+  );
+  assert.equal(
+    inferContentType('https://cdn.example.com/seg-f1-00002.js', 'application/javascript'),
+    'application/octet-stream'
+  );
+  assert.equal(
+    inferContentType('https://cdn.example.com/subs/en.vtt', 'text/plain'),
+    'text/vtt; charset=utf-8'
+  );
+});
+
+test('resolveSafeImageContentType permits raster manga images and rejects SVG/HTML', () => {
+  assert.equal(resolveSafeImageContentType('https://cdn.example.com/1.png', 'image/png'), 'image/png');
+  assert.equal(resolveSafeImageContentType('https://cdn.example.com/1.jpg', 'image/jpeg; charset=binary'), 'image/jpeg');
+  assert.equal(resolveSafeImageContentType('https://cdn.example.com/1.webp', 'application/octet-stream'), 'image/webp');
+  assert.equal(resolveSafeImageContentType('https://cdn.example.com/x.svg', 'image/svg+xml'), null);
+  assert.equal(resolveSafeImageContentType('https://cdn.example.com/x.html', 'text/html'), null);
+});
+
+test('mangaExtractor validates chapter IDs, parses chapter numbers, and builds clean queries', () => {
+  const wcEncoded = encodeLiveChapterId('weebcentral', '01J76XYYR7VK2XCSHBZT8BZ4C2');
+  assert.deepEqual(decodeLiveChapterId(wcEncoded), {
+    provider: 'weebcentral',
+    providerChapterId: '01J76XYYR7VK2XCSHBZT8BZ4C2',
+  });
+  assert.equal(decodeLiveChapterId('live-wc-../../etc/passwd'), null);
+  assert.equal(parseChapterNumber('Chapter 104.5'), 104.5);
+  assert.deepEqual(buildSearchQueries("Frieren: Beyond Journey's End", 'Sousou no Frieren'), [
+    'Frieren Beyond Journeys End',
+    'Frieren',
+    'Sousou no Frieren',
+  ]);
+});
+
+test('normalizeTitleForMatch and scoreTitleMatch accurately rank closest anime titles', () => {
+  assert.equal(normalizeTitleForMatch('Solo Leveling (TV)'), 'solo leveling');
+  assert.equal(scoreTitleMatch('Solo Leveling', 'Solo Leveling'), 1.0);
+  assert.ok(
+    scoreTitleMatch('Jujutsu Kaisen', { romaji: 'Jujutsu Kaisen', english: 'Jujutsu Kaisen' }) >
+      scoreTitleMatch('Jujutsu Kaisen', 'Jujutsu Kaisen 0 Movie')
+  );
+});

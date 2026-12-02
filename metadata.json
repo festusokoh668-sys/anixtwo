@@ -1,0 +1,8 @@
+{
+  "name": "anixtwo",
+  "description": "AniXTwo is a premier nocturnal anime streaming house featuring curated series, theatrical films, adaptive playback, community reviews, and synchronized watchlists.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

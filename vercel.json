@@ -1,0 +1,122 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "headers": [
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/og-image.png",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "image/png"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400, s-maxage=86400"
+        },
+        {
+          "key": "Access-Control-Allow-Origin",
+          "value": "*"
+        }
+      ]
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/api/novels/chapters",
+      "destination": "/api/novels?__route=chapters"
+    },
+    {
+      "source": "/api/novels/read",
+      "destination": "/api/novels?__route=read"
+    },
+    {
+      "source": "/api/stream/resolve",
+      "destination": "/api/stream?__route=resolve"
+    },
+    {
+      "source": "/api/stream/provider-status",
+      "destination": "/api/stream?__route=provider-status"
+    },
+    {
+      "source": "/api/stream/download",
+      "destination": "/api/stream?__route=download"
+    },
+    {
+      "source": "/api/anime/seasons",
+      "destination": "/api/stream?__route=seasons"
+    },
+    {
+      "source": "/api/manga/chapters",
+      "destination": "/api/manga?__route=chapters"
+    },
+    {
+      "source": "/api/manga/pages",
+      "destination": "/api/manga?__route=pages"
+    },
+    {
+      "source": "/api/manga/sample-page/:mangaSlug/:chapterNum/:pageNum",
+      "destination": "/api/manga?__route=sample-page&mangaSlug=:mangaSlug&chapterNum=:chapterNum&pageNum=:pageNum"
+    },
+    {
+      "source": "/api/anilist/search",
+      "destination": "/api/anilist?__route=search"
+    },
+    {
+      "source": "/api/anilist/media",
+      "destination": "/api/anilist?__route=media"
+    },
+    {
+      "source": "/api/health",
+      "destination": "/api/app?__route=health"
+    },
+    {
+      "source": "/api/allowance/status",
+      "destination": "/api/app?__route=allowance-status"
+    },
+    {
+      "source": "/api/allowance/consume",
+      "destination": "/api/app?__route=allowance-consume"
+    },
+    {
+      "source": "/api/premium/pricing",
+      "destination": "/api/app?__route=premium-pricing"
+    },
+    {
+      "source": "/api/premium/create-checkout-session",
+      "destination": "/api/app?__route=premium-checkout"
+    },
+    {
+      "source": "/api/skip-times",
+      "destination": "/api/app?__route=skip-times"
+    },
+    {
+      "source": "/api/skip-times/override",
+      "destination": "/api/app?__route=skip-override"
+    },
+    {
+      "source": "/((?!api/|assets/|media/|src/assets/|.*\\.[a-zA-Z0-9]+$).*)",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(WhatsApp|whatsapp|facebookexternalhit|Facebot|Twitterbot|Slackbot|Discordbot|TelegramBot|LinkedInBot|Pinterest|SkypeUriPreview|Viber|Line|Snapchat|Applebot).*"
+        }
+      ],
+      "destination": "/api/app?__route=og-html&path=/$1"
+    },
+    {
+      "source": "/((?!api/|assets/|media/|src/assets/|.*\\.[a-zA-Z0-9]+$).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

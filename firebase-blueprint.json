@@ -1,0 +1,567 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile, moderation status, and playback preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "photoURL": { "type": "string", "maxLength": 60000 },
+        "bio": { "type": "string", "maxLength": 300 },
+        "preferredQuality": { "type": "string", "enum": ["auto", "1080p", "720p", "480p", "360p", "240p"] },
+        "autoPlayNext": { "type": "boolean" },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "bio", "preferredQuality", "autoPlayNext", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Publicly visible reviewer profile without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "photoURL": { "type": "string", "maxLength": 60000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "photoURL", "updatedAt"]
+    },
+    "WatchlistEntry": {
+      "title": "WatchlistEntry",
+      "description": "User watchlist, custom collection, and favorite state for an anime title.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "animeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["plan_to_watch", "watching", "completed", "on_hold", "dropped"] },
+        "isFavorite": { "type": "boolean" },
+        "customCollection": { "type": "string", "maxLength": 60 },
+        "addedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "animeId", "status", "isFavorite", "addedAt", "updatedAt"]
+    },
+    "WatchHistoryEntry": {
+      "title": "WatchHistoryEntry",
+      "description": "Playback progress and completion record for a specific episode.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "animeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "episodeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "episodeNumber": { "type": "integer" },
+        "episodeTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "positionSeconds": { "type": "number" },
+        "durationSeconds": { "type": "number" },
+        "completed": { "type": "boolean" },
+        "lastWatchedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "animeId", "episodeId", "episodeNumber", "episodeTitle", "positionSeconds", "durationSeconds", "completed", "lastWatchedAt"]
+    },
+    "AnimeReview": {
+      "title": "AnimeReview",
+      "description": "Community rating (1-10) and written review for an anime.",
+      "type": "object",
+      "properties": {
+        "animeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorPhoto": { "type": "string", "maxLength": 60000 },
+        "rating": { "type": "integer" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["animeId", "userId", "authorName", "authorPhoto", "rating", "title", "body", "createdAt", "updatedAt"]
+    },
+    "AuthorizedVideoSource": {
+      "title": "AuthorizedVideoSource",
+      "description": "Administrator-managed licensed video source for an episode.",
+      "type": "object",
+      "properties": {
+        "animeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "episodeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sourceType": { "type": "string", "enum": ["mp4", "embed", "unavailable"] },
+        "url1080p": { "type": "string", "maxLength": 500 },
+        "url720p": { "type": "string", "maxLength": 500 },
+        "url480p": { "type": "string", "maxLength": 500 },
+        "url360p": { "type": "string", "maxLength": 500 },
+        "url240p": { "type": "string", "maxLength": 500 },
+        "embedUrl": { "type": "string", "maxLength": 500 },
+        "dubUrl1080p": { "type": "string", "maxLength": 500 },
+        "dubUrl720p": { "type": "string", "maxLength": 500 },
+        "dubUrl480p": { "type": "string", "maxLength": 500 },
+        "dubUrl360p": { "type": "string", "maxLength": 500 },
+        "dubUrl240p": { "type": "string", "maxLength": 500 },
+        "dubEmbedUrl": { "type": "string", "maxLength": 500 },
+        "licenseNote": { "type": "string", "maxLength": 240 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["animeId", "episodeId", "sourceType", "url1080p", "url720p", "url480p", "embedUrl", "licenseNote", "updatedBy", "updatedAt"]
+    },
+    "AnimeCatalogItem": {
+      "title": "AnimeCatalogItem",
+      "description": "Admin-managed anime catalog entry or override that updates the public platform in real time.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "anilistId": { "type": "integer" },
+        "linkedMangaSlug": { "type": "string", "maxLength": 128 },
+        "linkedNovelSlug": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "alternativeTitle": { "type": "string", "maxLength": 160 },
+        "synopsis": { "type": "string", "maxLength": 2000 },
+        "genres": { "type": "array", "items": { "type": "string" } },
+        "releaseYear": { "type": "integer" },
+        "studio": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "director": { "type": "string", "maxLength": 120 },
+        "communityRating": { "type": "number" },
+        "ratingCount": { "type": "integer" },
+        "popularityScore": { "type": "number" },
+        "totalSeasons": { "type": "integer" },
+        "episodeCount": { "type": "integer" },
+        "type": { "type": "string", "enum": ["TV Series", "Movie", "OVA"] },
+        "airingStatus": { "type": "string", "enum": ["Currently Airing", "Finished Airing", "Upcoming"] },
+        "contentRating": { "type": "string", "maxLength": 24 },
+        "posterImage": { "type": "string", "maxLength": 300000 },
+        "coverImage": { "type": "string", "maxLength": 300000 },
+        "broadcastDay": { "type": "string", "maxLength": 20 },
+        "broadcastTime": { "type": "string", "maxLength": 32 },
+        "collections": { "type": "array", "items": { "type": "string" } },
+        "seasons": { "type": "array" },
+        "similarIds": { "type": "array", "items": { "type": "string" } },
+        "hasSub": { "type": "boolean" },
+        "hasDub": { "type": "boolean" },
+        "isFeatured": { "type": "boolean" },
+        "isNewRelease": { "type": "boolean" },
+        "isTrending": { "type": "boolean" },
+        "isHD": { "type": "boolean" },
+        "watchCount": { "type": "integer" },
+        "deleted": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "title", "alternativeTitle", "synopsis", "genres", "releaseYear", "studio", "director", "communityRating", "ratingCount", "popularityScore", "totalSeasons", "episodeCount", "type", "airingStatus", "contentRating", "posterImage", "coverImage", "broadcastDay", "broadcastTime", "collections", "seasons", "similarIds", "isFeatured", "isNewRelease", "isTrending", "isHD", "watchCount", "deleted", "updatedBy", "updatedAt"]
+    },
+    "MangaCatalogItem": {
+      "title": "MangaCatalogItem",
+      "description": "Admin-managed Japanese manga metadata entry in the public manga catalog.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "anilistId": { "type": "integer" },
+        "linkedAnimeSlug": { "type": "string", "maxLength": 128 },
+        "linkedNovelSlug": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "alternativeTitle": { "type": "string", "maxLength": 160 },
+        "author": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "artist": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "synopsis": { "type": "string", "maxLength": 2000 },
+        "genres": { "type": "array", "items": { "type": "string" } },
+        "releaseYear": { "type": "integer" },
+        "publicationStatus": { "type": "string", "enum": ["Ongoing", "Completed", "Hiatus"] },
+        "demographic": { "type": "string", "enum": ["Shonen", "Seinen", "Shojo", "Josei"] },
+        "totalChapters": { "type": "integer" },
+        "latestChapterNumber": { "type": "number" },
+        "latestChapterTitle": { "type": "string", "maxLength": 160 },
+        "communityRating": { "type": "number" },
+        "ratingCount": { "type": "integer" },
+        "popularityScore": { "type": "number" },
+        "readCount": { "type": "integer" },
+        "coverImage": { "type": "string", "maxLength": 300000 },
+        "bannerImage": { "type": "string", "maxLength": 300000 },
+        "collections": { "type": "array", "items": { "type": "string" } },
+        "similarMangaIds": { "type": "array", "items": { "type": "string" } },
+        "isFeatured": { "type": "boolean" },
+        "isTrending": { "type": "boolean" },
+        "isNewRelease": { "type": "boolean" },
+        "deleted": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "slug", "title", "alternativeTitle", "author", "artist", "synopsis", "genres", "releaseYear", "publicationStatus", "demographic", "totalChapters", "latestChapterNumber", "latestChapterTitle", "communityRating", "ratingCount", "popularityScore", "readCount", "coverImage", "bannerImage", "collections", "similarMangaIds", "isFeatured", "isTrending", "isNewRelease", "deleted", "updatedBy", "updatedAt"]
+    },
+    "MangaChapterDoc": {
+      "title": "MangaChapterDoc",
+      "description": "Authorized manga chapter metadata and source configuration managed by admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mangaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chapterNumber": { "type": "number" },
+        "volume": { "type": "integer" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "releaseDate": { "type": "string", "maxLength": 32 },
+        "pageCount": { "type": "integer" },
+        "sourceType": { "type": "string", "enum": ["pages", "external", "unavailable"] },
+        "externalUrl": { "type": "string", "maxLength": 500 },
+        "externalProvider": { "type": "string", "maxLength": 100 },
+        "licenseNote": { "type": "string", "maxLength": 240 },
+        "isPublished": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "mangaId", "chapterNumber", "title", "releaseDate", "pageCount", "sourceType", "licenseNote", "isPublished", "updatedBy", "updatedAt"]
+    },
+    "MangaPageDoc": {
+      "title": "MangaPageDoc",
+      "description": "Individual authorized manga chapter page entry managed by admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mangaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chapterId": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pageNumber": { "type": "integer" },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 300000 },
+        "caption": { "type": "string", "maxLength": 200 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "mangaId", "chapterId", "pageNumber", "imageUrl", "updatedBy", "updatedAt"]
+    },
+    "MangaLibraryEntry": {
+      "title": "MangaLibraryEntry",
+      "description": "User saved manga library status, follow state, and favorite toggle.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mangaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["reading", "plan_to_read", "completed", "on_hold", "dropped"] },
+        "isFollowing": { "type": "boolean" },
+        "isFavorite": { "type": "boolean" },
+        "addedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "mangaId", "status", "isFollowing", "isFavorite", "addedAt", "updatedAt"]
+    },
+    "MangaReadingProgressEntry": {
+      "title": "MangaReadingProgressEntry",
+      "description": "User latest reading position and completed chapter markers for a manga series.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mangaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chapterId": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chapterNumber": { "type": "number" },
+        "chapterTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "currentPage": { "type": "integer" },
+        "totalPages": { "type": "integer" },
+        "completedChapterIds": { "type": "array", "items": { "type": "string" } },
+        "lastReadAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "mangaId", "chapterId", "chapterNumber", "chapterTitle", "currentPage", "totalPages", "completedChapterIds", "lastReadAt"]
+    },
+    "MangaReadingHistoryEntry": {
+      "title": "MangaReadingHistoryEntry",
+      "description": "Per-chapter manga reading history entry for quick resume and unread tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mangaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chapterId": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chapterNumber": { "type": "number" },
+        "chapterTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "lastPage": { "type": "integer" },
+        "totalPages": { "type": "integer" },
+        "completed": { "type": "boolean" },
+        "lastReadAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "mangaId", "chapterId", "chapterNumber", "chapterTitle", "lastPage", "totalPages", "completed", "lastReadAt"]
+    },
+    "MangaReview": {
+      "title": "MangaReview",
+      "description": "Community manga rating (1-10) and written review.",
+      "type": "object",
+      "properties": {
+        "mangaId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorPhoto": { "type": "string", "maxLength": 60000 },
+        "rating": { "type": "integer" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 10, "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mangaId", "userId", "authorName", "authorPhoto", "rating", "title", "body", "createdAt", "updatedAt"]
+    },
+    "NovelLibraryEntry": {
+      "title": "NovelLibraryEntry",
+      "description": "User saved light novel library status, bookmark state, and favorite toggle.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "novelId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["reading", "plan_to_read", "completed", "on_hold", "dropped"] },
+        "isBookmarked": { "type": "boolean" },
+        "isFavorite": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "novelId", "status", "isBookmarked", "isFavorite", "updatedAt"]
+    },
+    "NovelReadingProgressEntry": {
+      "title": "NovelReadingProgressEntry",
+      "description": "User latest reading position, scroll percentage, and completed chapter markers for a light novel.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "novelId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "novelSlug": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "chapterId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "chapterNumber": { "type": "integer" },
+        "chapterTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "scrollPercentage": { "type": "integer" },
+        "paragraphIndex": { "type": "integer" },
+        "completedChapterIds": { "type": "array", "items": { "type": "string" } },
+        "lastReadAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "novelId", "novelSlug", "chapterId", "chapterNumber", "chapterTitle", "scrollPercentage", "paragraphIndex", "completedChapterIds", "lastReadAt"]
+    },
+    "DailyAllowanceEntry": {
+      "title": "DailyAllowanceEntry",
+      "description": "Per-user daily free anime episode allowance record keyed by viewing day YYYY-MM-DD (8:00 AM WAT reset).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dayKey": { "type": "string", "minLength": 8, "maxLength": 16 },
+        "startedEpisodeKeys": { "type": "array", "items": { "type": "string" } },
+        "usedCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "dayKey", "startedEpisodeKeys", "usedCount", "updatedAt"]
+    },
+    "StudentVerificationRequest": {
+      "title": "StudentVerificationRequest",
+      "description": "Jaystarbliss Studios student verification request for unlimited daily anime access.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "studentIdOrCohort": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "verificationNote": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewNote": { "type": "string", "maxLength": 300 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "fullName", "studentIdOrCohort", "verificationNote", "status", "reviewedBy", "reviewNote", "submittedAt", "updatedAt"]
+    },
+    "VerifiedStudentBadge": {
+      "title": "VerifiedStudentBadge",
+      "description": "Admin-managed verified Jaystarbliss Studios student registry granting unlimited daily anime access.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "studentIdOrCohort": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "studentIdOrCohort", "grantedBy", "grantedAt"]
+    },
+    "PremiumApplicationEntry": {
+      "title": "PremiumApplicationEntry",
+      "description": "Premium membership application and Stripe checkout readiness record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 8 },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 8 },
+        "amountFormatted": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "amountMinor": { "type": "integer" },
+        "paymentProvider": { "type": "string", "enum": ["stripe"] },
+        "paymentStatus": { "type": "string", "enum": ["application_submitted", "checkout_pending", "active", "cancelled"] },
+        "stripeSessionId": { "type": "string", "maxLength": 160 },
+        "note": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "email", "displayName", "countryCode", "currency", "amountFormatted", "amountMinor", "paymentProvider", "paymentStatus", "stripeSessionId", "note", "createdAt", "updatedAt"]
+    },
+    "SiteCatalogSettings": {
+      "title": "SiteCatalogSettings",
+      "description": "Platform-wide managed genre list configured by admins.",
+      "type": "object",
+      "properties": {
+        "genres": { "type": "array", "items": { "type": "string" } },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["genres", "updatedBy", "updatedAt"]
+    },
+    "AdminRegistryEntry": {
+      "title": "AdminRegistryEntry",
+      "description": "Delegated administrator role assignment by UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "AdminEmailRegistryEntry": {
+      "title": "AdminEmailRegistryEntry",
+      "description": "Delegated administrator role assignment by verified email address, managed strictly by existing admins.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "grantedByEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "grantedBy", "grantedByEmail", "createdAt"]
+    },
+    "WatchPartyRoom": {
+      "title": "WatchPartyRoom",
+      "description": "Synchronized watch party session metadata and playback state.",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "animeSlug": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "episodeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isPlaying": { "type": "boolean" },
+        "positionSeconds": { "type": "number" },
+        "playbackRate": { "type": "number" },
+        "hostOnlyControls": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomCode", "hostUid", "hostName", "animeSlug", "episodeId", "isPlaying", "positionSeconds", "playbackRate", "hostOnlyControls", "createdAt", "updatedAt"]
+    },
+    "WatchPartyMessage": {
+      "title": "WatchPartyMessage",
+      "description": "Real-time text chat message inside a Watch Party room.",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "senderPhoto": { "type": "string", "maxLength": 60000 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomCode", "senderUid", "senderName", "senderPhoto", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account documents restricted to owner or admin."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public reviewer display names and avatars without PII."
+    },
+    "/users/{userId}/watchlist/{animeId}": {
+      "schema": { "$ref": "#/entities/WatchlistEntry" },
+      "description": "Personal anime watchlist statuses, custom collections, and favorites."
+    },
+    "/users/{userId}/watchHistory/{episodeKey}": {
+      "schema": { "$ref": "#/entities/WatchHistoryEntry" },
+      "description": "Per-episode playback positions and completion states."
+    },
+    "/users/{userId}/mangaLibrary/{mangaId}": {
+      "schema": { "$ref": "#/entities/MangaLibraryEntry" },
+      "description": "Personal manga library statuses, following flags, and favorites."
+    },
+    "/users/{userId}/readingProgress/{mangaId}": {
+      "schema": { "$ref": "#/entities/MangaReadingProgressEntry" },
+      "description": "Latest read chapter, current page, and completed chapter IDs per manga."
+    },
+    "/users/{userId}/readingHistory/{chapterKey}": {
+      "schema": { "$ref": "#/entities/MangaReadingHistoryEntry" },
+      "description": "Per-chapter manga reading history and completion status."
+    },
+    "/users/{userId}/novelLibrary/{novelId}": {
+      "schema": { "$ref": "#/entities/NovelLibraryEntry" },
+      "description": "Personal light novel library statuses, bookmark flags, and favorites."
+    },
+    "/users/{userId}/novelProgress/{novelId}": {
+      "schema": { "$ref": "#/entities/NovelReadingProgressEntry" },
+      "description": "Latest read chapter, scroll percentage, and completed chapter IDs per light novel."
+    },
+    "/users/{userId}/dailyAllowance/{dayKey}": {
+      "schema": { "$ref": "#/entities/DailyAllowanceEntry" },
+      "description": "Daily free anime episode allowance tracking keyed by viewing day YYYY-MM-DD (8:00 AM WAT reset)."
+    },
+    "/studentVerifications/{userId}": {
+      "schema": { "$ref": "#/entities/StudentVerificationRequest" },
+      "description": "Jaystarbliss Studios student verification applications reviewed by admins."
+    },
+    "/verifiedStudents/{userId}": {
+      "schema": { "$ref": "#/entities/VerifiedStudentBadge" },
+      "description": "Verified Jaystarbliss Studios student registry granting unlimited daily anime access."
+    },
+    "/premiumApplications/{applicationId}": {
+      "schema": { "$ref": "#/entities/PremiumApplicationEntry" },
+      "description": "Premium membership applications and Stripe checkout status tracking."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/AnimeReview" },
+      "description": "Community anime ratings and reviews keyed as {animeId}__{userId}."
+    },
+    "/videoSources/{sourceId}": {
+      "schema": { "$ref": "#/entities/AuthorizedVideoSource" },
+      "description": "Admin-managed authorized video streams and embeds."
+    },
+    "/animeCatalog/{animeId}": {
+      "schema": { "$ref": "#/entities/AnimeCatalogItem" },
+      "description": "Publicly readable catalog overrides and additions managed exclusively by admins."
+    },
+    "/mangaCatalog/{mangaId}": {
+      "schema": { "$ref": "#/entities/MangaCatalogItem" },
+      "description": "Publicly readable Japanese manga catalog entries managed by admins."
+    },
+    "/mangaChapters/{chapterId}": {
+      "schema": { "$ref": "#/entities/MangaChapterDoc" },
+      "description": "Publicly readable manga chapters and authorized source configs managed by admins."
+    },
+    "/mangaPages/{pageId}": {
+      "schema": { "$ref": "#/entities/MangaPageDoc" },
+      "description": "Publicly readable manga chapter page entries managed by admins."
+    },
+    "/mangaReviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/MangaReview" },
+      "description": "Community manga ratings and reviews keyed as {mangaId}__{userId}."
+    },
+    "/siteSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteCatalogSettings" },
+      "description": "Platform genre registry and catalog configuration managed by admins."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRegistryEntry" },
+      "description": "Delegated admin registry by UID managed by verified administrators."
+    },
+    "/adminEmails/{emailId}": {
+      "schema": { "$ref": "#/entities/AdminEmailRegistryEntry" },
+      "description": "Delegated admin registry by lowercase email address managed exclusively by verified administrators."
+    },
+    "/watchParties/{roomCode}": {
+      "schema": { "$ref": "#/entities/WatchPartyRoom" },
+      "description": "Synchronized Watch Party sessions for shared playback."
+    },
+    "/watchParties/{roomCode}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/WatchPartyMessage" },
+      "description": "Text chat messages scoped to a Watch Party room."
+    }
+  }
+}
