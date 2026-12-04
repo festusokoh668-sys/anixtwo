@@ -17,18 +17,22 @@ import defaultFirebaseConfig from '../../firebase-applet-config.json';
 const cleanEnv = (val: string | undefined) => val?.trim().replace(/^["']+|["']+$/g, '') || '';
 
 const firebaseConfig = {
-  apiKey: defaultFirebaseConfig.apiKey || cleanEnv(import.meta.env.VITE_FIREBASE_API_KEY),
-  authDomain: defaultFirebaseConfig.authDomain || cleanEnv(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN),
-  projectId: defaultFirebaseConfig.projectId || cleanEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID),
+  // Vercel environment variables must take priority so the deployed app can
+  // explicitly select the Firebase project configured for that deployment.
+  // The bundled AI Studio config remains the fallback for local/AI Studio use.
+  apiKey: cleanEnv(import.meta.env.VITE_FIREBASE_API_KEY) || defaultFirebaseConfig.apiKey,
+  authDomain: cleanEnv(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN) || defaultFirebaseConfig.authDomain,
+  projectId: cleanEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID) || defaultFirebaseConfig.projectId,
   storageBucket:
-    defaultFirebaseConfig.storageBucket || cleanEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET),
+    cleanEnv(import.meta.env.VITE_FIREBASE_STORAGE_BUCKET) || defaultFirebaseConfig.storageBucket,
   messagingSenderId:
-    defaultFirebaseConfig.messagingSenderId ||
-    cleanEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID),
-  appId: defaultFirebaseConfig.appId || cleanEnv(import.meta.env.VITE_FIREBASE_APP_ID),
+    cleanEnv(import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID) ||
+    defaultFirebaseConfig.messagingSenderId,
+  appId: cleanEnv(import.meta.env.VITE_FIREBASE_APP_ID) || defaultFirebaseConfig.appId,
   firestoreDatabaseId:
-    defaultFirebaseConfig.firestoreDatabaseId ||
-    cleanEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID),
+    cleanEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID) ||
+    cleanEnv(import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID) ||
+    defaultFirebaseConfig.firestoreDatabaseId,
 };
 
 const app = initializeApp(firebaseConfig);
