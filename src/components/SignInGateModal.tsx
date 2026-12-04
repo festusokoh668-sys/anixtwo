@@ -86,7 +86,7 @@ const GATE_COPY: Record<
     headlinePrefix: 'Sign in to save',
     headlineAccent: 'offline!',
     subtitle:
-      'Please sign in or create a free AniXTwo account to download anime episodes, manga chapters, and novels for offline use.',
+      'Please sign in or create a free Sora account to download anime episodes, manga chapters, and novels for offline use.',
     detailTitle: 'Continue with Google or Email',
     detailBody:
       'Once signed in, you can save episodes, manga, and 100-chapter novel batches directly onto this device.',
@@ -115,7 +115,7 @@ export function SignInGateModal({ onNavigate }: SignInGateModalProps) {
       className="fixed inset-0 z-[110] flex items-center justify-center bg-[#020B08]/85 p-4 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="signin-gate-anixtwo-title"
+      aria-labelledby="signin-gate-sora-title"
       onClick={closeSignInGate}
     >
       <div
@@ -184,7 +184,7 @@ export function SignInGateModal({ onNavigate }: SignInGateModalProps) {
 
           <div className="max-w-[320px] sm:max-w-[350px]">
             <h2
-              id="signin-gate-anixtwo-title"
+              id="signin-gate-sora-title"
               className="font-display text-3xl sm:text-[36px] font-extrabold leading-[1.12] tracking-tight text-white"
             >
               {signInGate.title || copy.headlinePrefix}

@@ -207,7 +207,7 @@ describe('seasonMergeLogic contiguous episode generation', () => {
 describe('episodeDownloadServer helpers', () => {
   it('sanitizes download filenames safely', () => {
     const name = sanitizeDownloadFilename('Solo Leveling: Arise / <Test>*?', 2, 7);
-    assert.equal(name, 'AniXTwo - Solo Leveling Arise Test - S02E07.mp4');
+    assert.equal(name, 'Sora - Solo Leveling Arise Test - S02E07.mp4');
   });
 
   it('parses master HLS playlists and picks requested quality', () => {

@@ -2,17 +2,25 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
+  getRedirectResult,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
   type User,
 } from 'firebase/auth';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
-import { auth, db, isPrimaryAdminEmail, normalizeEmail } from '../lib/firebase';
+import {
+  FIREBASE_PROJECT_ID,
+  auth,
+  db,
+  isPrimaryAdminEmail,
+  normalizeEmail,
+} from '../lib/firebase';
 import {
   clearUserProfileCache,
   ensureUserProfile,
@@ -48,6 +56,8 @@ interface AuthContextValue {
   studentVerificationStatus: StudentVerificationStatus;
   studentVerificationRequest: StudentVerificationRequest | null;
   signInGate: SignInGateState;
+  redirectAuthError: unknown | null;
+  clearRedirectAuthError: () => void;
   openSignInGate: (
     reason: SignInGateReason,
     options?: { title?: string; message?: string; returnTo?: string }
@@ -56,6 +66,7 @@ interface AuthContextValue {
   loginWithEmail: (email: string, password: string) => Promise<void>;
   registerWithEmail: (email: string, password: string, displayName: string) => Promise<void>;
   loginWithGoogle: () => Promise<void>;
+  loginWithGoogleRedirect: () => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   sendVerificationEmail: () => Promise<void>;
   logout: () => Promise<void>;
@@ -150,9 +161,39 @@ function mapVerificationSnapshot(
   };
 }
 
-export function formatFirebaseAuthError(err: unknown): { message: string; needsProviderEnable?: boolean } {
+export function isStandaloneWindow(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self === window.top;
+  } catch {
+    return false;
+  }
+}
+
+function buildFallbackProfile(user: User, fallbackName?: string): UserProfile {
+  return {
+    uid: user.uid,
+    displayName:
+      fallbackName?.trim() || user.displayName || user.email?.split('@')[0] || 'Sora Member',
+    email: user.email || '',
+    photoURL: user.photoURL || '',
+    bio: '',
+    preferredQuality: '1080p',
+    autoPlayNext: true,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+}
+
+export function formatFirebaseAuthError(err: unknown): {
+  message: string;
+  needsProviderEnable?: boolean;
+  canRetryWithRedirect?: boolean;
+  unauthorizedDomain?: string;
+  projectId?: string;
+} {
   const code =
     typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : '';
+  const standalone = isStandaloneWindow();
   switch (code) {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
@@ -165,14 +206,21 @@ export function formatFirebaseAuthError(err: unknown): { message: string; needsP
     case 'auth/too-many-requests':
       return { message: 'Too many attempts. Please wait a moment before trying again.' };
     case 'auth/popup-closed-by-user':
-      return { message: 'Sign-in window was closed before completing authentication.' };
+      return {
+        message: 'Sign-in window was closed before completing authentication.',
+        canRetryWithRedirect: standalone,
+      };
     case 'auth/popup-blocked':
       return {
         message:
           'Your browser blocked the Google sign-in popup. Allow popups for this site and try again, or sign in with email and password.',
+        canRetryWithRedirect: standalone,
       };
     case 'auth/cancelled-popup-request':
-      return { message: 'Another sign-in request interrupted this popup. Please try again.' };
+      return {
+        message: 'Another sign-in request interrupted this popup. Please try again.',
+        canRetryWithRedirect: standalone,
+      };
     case 'auth/network-request-failed':
       return { message: 'Network error during sign-in. Check your internet connection and try again.' };
     case 'auth/account-exists-with-different-credential':
@@ -185,12 +233,18 @@ export function formatFirebaseAuthError(err: unknown): { message: string; needsP
         message:
           'Email/Password sign-in is not yet enabled in Firebase Console -> Authentication -> Sign-in method. Enable Email/Password there or sign in with Google.',
         needsProviderEnable: true,
+        projectId: FIREBASE_PROJECT_ID || undefined,
       };
-    case 'auth/unauthorized-domain':
+    case 'auth/unauthorized-domain': {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
       return {
-        message:
-          'This domain is not yet authorized for Firebase Authentication. Add this deployment domain in Firebase Console -> Authentication -> Settings -> Authorized domains.',
+        message: host
+          ? `The domain "${host}" is not authorized for Google Sign-In on Firebase project "${FIREBASE_PROJECT_ID}". Add "${host}" in Firebase Console -> Authentication -> Settings -> Authorized domains.`
+          : `This deployment domain is not authorized for Firebase Authentication on project "${FIREBASE_PROJECT_ID}". Add it in Firebase Console -> Authentication -> Settings -> Authorized domains.`,
+        unauthorizedDomain: host || undefined,
+        projectId: FIREBASE_PROJECT_ID || undefined,
       };
+    }
     default: {
       const rawMsg = err instanceof Error ? err.message : 'Authentication failed. Please try again.';
       if (rawMsg.startsWith('{')) {
@@ -219,10 +273,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [studentVerificationRequest, setStudentVerificationRequest] =
     useState<StudentVerificationRequest | null>(null);
   const [loading, setLoading] = useState(true);
+  const [redirectAuthError, setRedirectAuthError] = useState<unknown | null>(null);
   const [signInGate, setSignInGate] = useState<SignInGateState>({
     open: false,
     reason: 'video_5min',
   });
+
+  const clearRedirectAuthError = useCallback(() => {
+    setRedirectAuthError(null);
+  }, []);
 
   const openSignInGate = useCallback(
     (
@@ -367,11 +426,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener('twintails:student-verification-updated', onStudentVerificationUpdated);
 
+    void getRedirectResult(auth).catch((err) => {
+      if (!disposed) {
+        setRedirectAuthError(err);
+      }
+    });
+
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       cleanupPendingListener();
       activeUser = user;
       setFirebaseUser(user);
       if (user) {
+        setRedirectAuthError(null);
         setSignInGate((prev) => (prev.open ? { ...prev, open: false } : prev));
         void loadRoleStatuses(user);
 
@@ -380,17 +446,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (!disposed) setProfile(loaded);
         } catch {
           if (!disposed) {
-            setProfile({
-              uid: user.uid,
-              displayName: user.displayName || user.email?.split('@')[0] || 'Member',
-              email: user.email || '',
-              photoURL: user.photoURL || '',
-              bio: '',
-              preferredQuality: '1080p',
-              autoPlayNext: true,
-              createdAt: Date.now(),
-              updatedAt: Date.now(),
-            });
+            setProfile(buildFallbackProfile(user));
           }
         }
       } else {
@@ -412,29 +468,66 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const loginWithEmail = useCallback(async (email: string, password: string) => {
+    setRedirectAuthError(null);
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-    const loaded = await ensureUserProfile(cred.user);
-    setProfile(loaded);
+    try {
+      const loaded = await ensureUserProfile(cred.user);
+      setProfile(loaded);
+    } catch {
+      setProfile(buildFallbackProfile(cred.user));
+    }
   }, []);
 
   const registerWithEmail = useCallback(async (email: string, password: string, displayName: string) => {
+    setRedirectAuthError(null);
     const cleanName = displayName.trim();
     const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    await updateProfile(cred.user, { displayName: cleanName });
-    let loaded = await ensureUserProfile(cred.user, cleanName);
-    if (cleanName && loaded.displayName !== cleanName) {
-      await updateUserProfileData(cred.user.uid, { displayName: cleanName });
-      loaded = { ...loaded, displayName: cleanName };
+    await updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+    try {
+      let loaded = await ensureUserProfile(cred.user, cleanName);
+      if (cleanName && loaded.displayName !== cleanName) {
+        await updateUserProfileData(cred.user.uid, { displayName: cleanName }).catch(() => {});
+        loaded = { ...loaded, displayName: cleanName };
+      }
+      setProfile(loaded);
+    } catch {
+      setProfile(buildFallbackProfile(cred.user, cleanName));
     }
-    setProfile(loaded);
   }, []);
 
   const loginWithGoogle = useCallback(async () => {
+    setRedirectAuthError(null);
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
-    const cred = await signInWithPopup(auth, provider);
-    const loaded = await ensureUserProfile(cred.user);
-    setProfile(loaded);
+    try {
+      const cred = await signInWithPopup(auth, provider);
+      try {
+        const loaded = await ensureUserProfile(cred.user);
+        setProfile(loaded);
+      } catch {
+        setProfile(buildFallbackProfile(cred.user));
+      }
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : '';
+      if (
+        isStandaloneWindow() &&
+        (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
+      ) {
+        await signInWithRedirect(auth, provider);
+        return;
+      }
+      throw err;
+    }
+  }, []);
+
+  const loginWithGoogleRedirect = useCallback(async () => {
+    setRedirectAuthError(null);
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    await signInWithRedirect(auth, provider);
   }, []);
 
   const resetPassword = useCallback(async (email: string) => {
@@ -519,11 +612,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       studentVerificationStatus,
       studentVerificationRequest,
       signInGate,
+      redirectAuthError,
+      clearRedirectAuthError,
       openSignInGate,
       closeSignInGate,
       loginWithEmail,
       registerWithEmail,
       loginWithGoogle,
+      loginWithGoogleRedirect,
       resetPassword,
       sendVerificationEmail,
       logout,
@@ -538,11 +634,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       studentVerificationStatus,
       studentVerificationRequest,
       signInGate,
+      redirectAuthError,
+      clearRedirectAuthError,
       openSignInGate,
       closeSignInGate,
       loginWithEmail,
       registerWithEmail,
       loginWithGoogle,
+      loginWithGoogleRedirect,
       resetPassword,
       sendVerificationEmail,
       logout,

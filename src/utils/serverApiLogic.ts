@@ -83,7 +83,7 @@ export function buildMangaSpreadSvg(slug: string, chapterNum: number, pageNum: n
   <rect x="28" y="24" width="944" height="1392" fill="none" stroke="#0f172a" stroke-width="5"/>
 
   <text x="52" y="54" font-family="system-ui, -apple-system, sans-serif" font-size="18" font-weight="800" letter-spacing="3" fill="#0f172a">${title} · CHAPTER ${ch}</text>
-  <text x="948" y="54" text-anchor="end" font-family="system-ui, -apple-system, sans-serif" font-size="17" font-weight="700" fill="#475569">ANIXTWO READER EDITION</text>
+  <text x="948" y="54" text-anchor="end" font-family="system-ui, -apple-system, sans-serif" font-size="17" font-weight="700" fill="#475569">SORA READER EDITION</text>
 
   <g>
     <polygon points="48,74 952,74 952,440 48,472" fill="url(#skyInk)" stroke="#0f172a" stroke-width="6"/>

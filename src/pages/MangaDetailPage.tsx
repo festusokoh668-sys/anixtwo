@@ -577,7 +577,7 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
                       Anime Adaptation Available
                     </span>
                     <h3 className="text-lg sm:text-xl font-display font-bold text-white">
-                      Watch {linkedAnime.title} on AniXTwo
+                      Watch {linkedAnime.title} on Sora
                     </h3>
                     <p className="text-xs text-slate-300 font-mono">
                       Studio {linkedAnime.studio} · {linkedAnime.episodeCount} Episodes ·{' '}
@@ -630,7 +630,7 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
                       Related Novel
                     </span>
                     <h3 className="text-lg sm:text-xl font-display font-bold text-white group-hover:text-madder-400 transition-colors">
-                      Read {novel.title} on AniXTwo
+                      Read {novel.title} on Sora
                     </h3>
                     <p className="text-xs text-slate-300 font-mono">
                       By {novel.author}

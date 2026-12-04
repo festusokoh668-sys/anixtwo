@@ -9,7 +9,7 @@ interface PrivacyPolicyPageProps {
 export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
   return (
     <main className="relative min-h-screen overflow-hidden bg-[#04140E] pt-24 pb-24 text-slate-200">
-      {/* Subtle Top-Right Sweeping Emerald Arc & Oversized AniXTwo Emblem Watermark */}
+      {/* Subtle Top-Right Sweeping Emerald Arc & Oversized Sora Emblem Watermark */}
       <div
         className="pointer-events-none absolute top-14 right-0 z-0 h-[420px] w-[520px] max-w-full overflow-hidden select-none"
         aria-hidden="true"
@@ -58,7 +58,7 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
           className="mb-6 inline-flex items-center gap-2 border-0 bg-transparent p-0 text-xs font-bold text-emerald-200/75 transition-colors hover:text-white cursor-pointer"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          <span>Back to AniXTwo</span>
+          <span>Back to Sora</span>
         </button>
 
         {/* Hero Header */}
@@ -208,7 +208,7 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
                 Educational &amp; Practical Software Development Project
               </h2>
               <p className="mt-2.5 text-slate-300">
-                AniXTwo is an educational and practical software development project created by{' '}
+                Sora is an educational and practical software development project created by{' '}
                 <a
                   href="https://jaystarblissstudios.com"
                   target="_blank"
@@ -247,11 +247,11 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2">
                 <a
-                  href="mailto:support@anixtwo.com"
+                  href="mailto:support@sora-stream.app"
                   className="inline-flex items-center gap-2.5 font-medium text-white transition-colors hover:text-madder-300"
                 >
                   <Mail className="h-4 w-4 text-madder-400" />
-                  <span>support@anixtwo.com</span>
+                  <span>support@sora-stream.app</span>
                 </a>
                 <a
                   href="https://jaystarblissstudios.com"

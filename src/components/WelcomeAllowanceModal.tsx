@@ -6,7 +6,7 @@ import welcomeCharacterImg from '../assets/images/anixtwo_welcome_character_1796
 
 const WELCOME_MODAL_STORAGE_KEY = 'anixtwo_welcome_allowance_seen_v1';
 
-export function WelcomeAllowanceModal() {
+export function WelcomeAllowanceModal({ blocked = false }: { blocked?: boolean }) {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
@@ -29,14 +29,14 @@ export function WelcomeAllowanceModal() {
     }
   };
 
-  if (!open) return null;
+  if (!open || blocked) return null;
 
   return (
     <div
       className="fixed inset-0 z-[100] flex items-center justify-center bg-[#020B08]/85 p-4 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="welcome-anixtwo-title"
+      aria-labelledby="welcome-sora-title"
     >
       <div className="relative w-full max-w-[540px] overflow-hidden rounded-[28px] border border-emerald-400/20 bg-[#082117] shadow-[0_28px_80px_rgba(0,0,0,0.88)]">
         {/* Background Character Artwork & Signature Emerald Sweeping Ribbon Arc */}
@@ -89,7 +89,7 @@ export function WelcomeAllowanceModal() {
 
         {/* Foreground Content */}
         <div className="relative z-10 p-6 sm:p-8">
-          {/* AniXTwo Logo Emblem */}
+          {/* Sora Logo Emblem */}
           <div className="mb-4">
             <BrandLogo size={54} variant="mark" />
           </div>
@@ -97,12 +97,12 @@ export function WelcomeAllowanceModal() {
           {/* Hero Copy */}
           <div className="max-w-[305px] sm:max-w-[330px]">
             <h2
-              id="welcome-anixtwo-title"
+              id="welcome-sora-title"
               className="font-display text-3xl sm:text-[38px] font-extrabold leading-[1.12] tracking-tight text-white"
             >
               Yay! Welcome to
               <span className="block bg-gradient-to-r from-[#34D399] via-[#10B981] to-[#6EE7B7] bg-clip-text text-transparent">
-                AniXTwo!
+                Sora!
               </span>
             </h2>
 
@@ -146,7 +146,7 @@ export function WelcomeAllowanceModal() {
               onClick={handleDismiss}
               className="inline-flex w-full items-center justify-center gap-2.5 rounded-full bg-gradient-to-r from-[#047857] via-[#059669] to-[#10B981] px-6 py-4 text-base sm:text-lg font-bold text-white shadow-[0_10px_28px_rgba(16,185,129,0.42)] transition-all hover:brightness-110 active:scale-[0.99] cursor-pointer border-0"
             >
-              <span>Start Exploring AniXTwo</span>
+              <span>Start Exploring Sora</span>
               <ArrowRight className="h-5 w-5" />
             </button>
           </div>

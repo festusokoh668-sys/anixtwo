@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Copy, ExternalLink, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { formatFirebaseAuthError, useAuth } from '../context/AuthContext';
 import { useLibrary } from '../context/LibraryContext';
 import { ASSETS } from '../data/animeCatalog';
 import { validateAuthCredentials } from '../utils/catalogLogic';
+import { auth } from '../lib/firebase';
 import { BrandLogo } from '../components/BrandLogo';
 import { consumeSignInReturnPath } from '../components/SignInGateModal';
 
@@ -13,8 +14,16 @@ interface AuthPageProps {
 }
 
 export function AuthPage({ mode, onNavigate }: AuthPageProps) {
-  const { firebaseUser, loginWithEmail, registerWithEmail, loginWithGoogle, resetPassword } =
-    useAuth();
+  const {
+    firebaseUser,
+    redirectAuthError,
+    clearRedirectAuthError,
+    loginWithEmail,
+    registerWithEmail,
+    loginWithGoogle,
+    loginWithGoogleRedirect,
+    resetPassword,
+  } = useAuth();
   const { notify } = useLibrary();
 
   const [email, setEmail] = useState('');
@@ -23,13 +32,35 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
   const [displayName, setDisplayName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [unauthorizedHost, setUnauthorizedHost] = useState<{ domain: string; projectId: string } | null>(null);
+  const [providerEnableProjectId, setProviderEnableProjectId] = useState<string | null>(null);
+  const [canRetryRedirect, setCanRetryRedirect] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   useEffect(() => {
     setErrorMsg(null);
+    setUnauthorizedHost(null);
+    setProviderEnableProjectId(null);
+    setCanRetryRedirect(false);
     setSuccessMsg(null);
     setShowPassword(false);
   }, [mode]);
+
+  useEffect(() => {
+    if (!redirectAuthError) return;
+    const formatted = formatFirebaseAuthError(redirectAuthError);
+    setErrorMsg(formatted.message);
+    setUnauthorizedHost(
+      formatted.unauthorizedDomain && formatted.projectId
+        ? { domain: formatted.unauthorizedDomain, projectId: formatted.projectId }
+        : null
+    );
+    setProviderEnableProjectId(
+      formatted.needsProviderEnable && formatted.projectId ? formatted.projectId : null
+    );
+    setCanRetryRedirect(Boolean(formatted.canRetryWithRedirect));
+    clearRedirectAuthError();
+  }, [redirectAuthError, clearRedirectAuthError]);
 
   useEffect(() => {
     if (firebaseUser && !submitting) {
@@ -37,9 +68,26 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
     }
   }, [firebaseUser, submitting, onNavigate]);
 
+  const applyFormattedError = (err: unknown) => {
+    const formatted = formatFirebaseAuthError(err);
+    setErrorMsg(formatted.message);
+    setUnauthorizedHost(
+      formatted.unauthorizedDomain && formatted.projectId
+        ? { domain: formatted.unauthorizedDomain, projectId: formatted.projectId }
+        : null
+    );
+    setProviderEnableProjectId(
+      formatted.needsProviderEnable && formatted.projectId ? formatted.projectId : null
+    );
+    setCanRetryRedirect(Boolean(formatted.canRetryWithRedirect));
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setUnauthorizedHost(null);
+    setProviderEnableProjectId(null);
+    setCanRetryRedirect(false);
     setSuccessMsg(null);
 
     const validationError = validateAuthCredentials({
@@ -57,11 +105,11 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
     try {
       if (mode === 'login') {
         await loginWithEmail(email, password);
-        notify('success', 'Welcome back to AniXTwo.');
+        notify('success', 'Welcome back to Sora.');
         onNavigate(consumeSignInReturnPath());
       } else if (mode === 'register') {
         await registerWithEmail(email, password, displayName);
-        notify('success', 'Account created! Welcome to AniXTwo.');
+        notify('success', 'Account created! Welcome to Sora.');
         onNavigate(consumeSignInReturnPath());
       } else {
         await resetPassword(email);
@@ -70,8 +118,7 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
         );
       }
     } catch (err) {
-      const formatted = formatFirebaseAuthError(err);
-      setErrorMsg(formatted.message);
+      applyFormattedError(err);
     } finally {
       setSubmitting(false);
     }
@@ -79,24 +126,43 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
 
   const handleGoogle = async () => {
     setErrorMsg(null);
+    setUnauthorizedHost(null);
+    setProviderEnableProjectId(null);
+    setCanRetryRedirect(false);
     setSuccessMsg(null);
     setSubmitting(true);
     try {
       await loginWithGoogle();
-      notify('success', 'Signed in with Google.');
-      onNavigate(consumeSignInReturnPath());
+      if (auth.currentUser) {
+        notify('success', 'Signed in with Google.');
+        onNavigate(consumeSignInReturnPath());
+      }
     } catch (err) {
-      setErrorMsg(formatFirebaseAuthError(err).message);
+      applyFormattedError(err);
     } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleGoogleRedirect = async () => {
+    setErrorMsg(null);
+    setUnauthorizedHost(null);
+    setProviderEnableProjectId(null);
+    setCanRetryRedirect(false);
+    setSubmitting(true);
+    try {
+      await loginWithGoogleRedirect();
+    } catch (err) {
+      applyFormattedError(err);
       setSubmitting(false);
     }
   };
 
   const heading =
     mode === 'login'
-      ? 'Sign in to AniXTwo'
+      ? 'Sign in to Sora'
       : mode === 'register'
-      ? 'Create your AniXTwo account'
+      ? 'Create your Sora account'
       : 'Reset your password';
 
   const subtitle =
@@ -122,7 +188,7 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
         <div className="space-y-2.5">
           <div className="inline-flex items-center gap-2.5">
             <BrandLogo size={34} />
-            <span className="font-display text-lg font-bold tracking-tight text-white">AniXTwo</span>
+            <span className="font-display text-lg font-bold tracking-tight text-white">Sora</span>
           </div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">{heading}</h1>
           <p className="text-sm text-emerald-100/75 leading-relaxed">{subtitle}</p>
@@ -202,10 +268,61 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
           {errorMsg && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-xl border border-amber-400/30 bg-amber-950/40 px-3.5 py-2.5 text-xs text-amber-200 leading-relaxed"
+              className="rounded-xl border border-amber-400/30 bg-amber-950/40 px-3.5 py-2.5 text-xs text-amber-200 leading-relaxed space-y-2"
             >
-              <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-              <span>{errorMsg}</span>
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+              {(unauthorizedHost || providerEnableProjectId || canRetryRedirect) && (
+                <div className="flex flex-wrap items-center gap-2 pl-6 pt-0.5">
+                  {unauthorizedHost && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(unauthorizedHost.domain).catch(() => {});
+                          notify('info', `Copied ${unauthorizedHost.domain}`);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C2E20] border border-emerald-400/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/60 cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>Copy {unauthorizedHost.domain}</span>
+                      </button>
+                      <a
+                        href={`https://console.firebase.google.com/project/${encodeURIComponent(unauthorizedHost.projectId)}/authentication/settings`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#0C2E20] border border-emerald-400/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/60"
+                      >
+                        <span>Open Firebase Auth Settings</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </>
+                  )}
+                  {providerEnableProjectId && (
+                    <a
+                      href={`https://console.firebase.google.com/project/${encodeURIComponent(providerEnableProjectId)}/authentication/providers`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#0C2E20] border border-emerald-400/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/60"
+                    >
+                      <span>Open Sign-in Providers</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                  {canRetryRedirect && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => void handleGoogleRedirect()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C2E20] border border-emerald-400/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/60 cursor-pointer disabled:opacity-60"
+                    >
+                      <span>Try Redirect Sign-In</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -275,7 +392,7 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
         <div className="pt-4 border-t border-emerald-400/15 text-xs text-emerald-100/75 text-center">
           {mode === 'login' && (
             <>
-              New to AniXTwo?{' '}
+              New to Sora?{' '}
               <button
                 type="button"
                 onClick={() => onNavigate('/register')}

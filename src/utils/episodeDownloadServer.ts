@@ -55,7 +55,7 @@ export function sanitizeDownloadFilename(
   const eStr = String(Math.max(1, Math.floor(episodeNumber || 1))).padStart(2, '0');
   const cleanExt = ext.replace(/[^a-z0-9]/gi, '').toLowerCase() || 'mp4';
 
-  return `AniXTwo - ${titlePart} - S${sStr}E${eStr}.${cleanExt}`;
+  return `Sora - ${titlePart} - S${sStr}E${eStr}.${cleanExt}`;
 }
 
 export interface ParsedMasterVariant {

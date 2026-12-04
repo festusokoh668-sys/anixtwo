@@ -90,7 +90,7 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
           className="inline-flex items-center gap-2 text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-madder-500 rounded-md"
         >
           <BrandLogo size={30} />
-          <span className="font-display text-lg sm:text-xl font-bold tracking-tight">AniXTwo</span>
+          <span className="font-display text-lg sm:text-xl font-bold tracking-tight">Sora</span>
         </a>
 
         {/* Zone 2: Primary MovieBox-Inspired Navigation Links */}
@@ -256,7 +256,7 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
                   <div className="px-4 py-2">
                     <div className="flex items-center gap-1.5">
                       <p className="text-sm font-semibold text-white truncate">
-                        {profile?.displayName || 'AniXTwo Member'}
+                        {profile?.displayName || 'Sora Member'}
                       </p>
                       {isVerifiedStudent && (
                         <span title="Verified Student" className="inline-flex items-center shrink-0">

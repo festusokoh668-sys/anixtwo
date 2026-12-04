@@ -11,7 +11,7 @@ export const MANGA_PROVIDER_PRIORITY: MangaProviderId[] = [
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const MANGADEX_UA = 'AniXTwoReader/1.0';
+const MANGADEX_UA = 'SoraReader/1.0';
 const PROVIDER_TIMEOUT_MS = 7500;
 const CHAPTER_CACHE_TTL_MS = 15 * 60 * 1000;
 const PAGE_CACHE_TTL_MS = 20 * 60 * 1000;

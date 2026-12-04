@@ -1,11 +1,11 @@
-export const OG_SITE_NAME = 'AniXTwo';
-export const OG_DEFAULT_TITLE = 'AniXTwo — Anime & Manga Streaming';
+export const OG_SITE_NAME = 'Sora';
+export const OG_DEFAULT_TITLE = 'Sora — Anime & Manga Streaming';
 export const OG_DEFAULT_DESCRIPTION =
-  'Stream anime, read manga, and explore novels on AniXTwo.';
+  'Stream anime, read manga, and explore novels on Sora.';
 export const OG_IMAGE_PATH = '/og-image.png';
 export const OG_IMAGE_WIDTH = 1200;
 export const OG_IMAGE_HEIGHT = 630;
-export const OG_IMAGE_ALT = 'AniXTwo logo';
+export const OG_IMAGE_ALT = 'Sora logo';
 
 /**
  * Normalizes a host or URL string (such as APP_URL or VERCEL_PROJECT_PRODUCTION_URL)

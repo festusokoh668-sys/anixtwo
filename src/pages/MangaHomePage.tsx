@@ -295,7 +295,7 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <MediaCategorySwitcher active="manga" onNavigate={onNavigate} />
           <span className="text-xs font-medium text-slate-400">
-            Unified AniXTwo Library · Switch between Anime, Manga &amp; Novels
+            Unified Sora Library · Switch between Anime, Manga &amp; Novels
           </span>
         </div>
 

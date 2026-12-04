@@ -283,7 +283,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
         <div className="max-w-xl mx-auto py-10 text-center space-y-4">
           <h1 className="font-display text-2xl font-bold text-white">Anime Not Found</h1>
           <p className="text-sm text-slate-400">
-            The requested title could not be located in the AniXTwo catalog.
+            The requested title could not be located in the Sora catalog.
           </p>
           <button
             type="button"
@@ -643,7 +643,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                       Original Manga Available
                     </span>
                     <h3 className="text-lg sm:text-xl font-display font-bold text-white">
-                      Read the {linkedManga.title} Manga on AniXTwo
+                      Read the {linkedManga.title} Manga on Sora
                     </h3>
                     <p className="text-xs text-slate-300 font-mono">
                       By {linkedManga.author} · {linkedManga.totalChapters} Chapters · {linkedManga.publicationStatus} · ★ {linkedManga.communityRating.toFixed(1)}
@@ -694,7 +694,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                       Related Novel
                     </span>
                     <h3 className="text-lg sm:text-xl font-display font-bold text-white group-hover:text-madder-400 transition-colors">
-                      Read {novel.title} on AniXTwo
+                      Read {novel.title} on Sora
                     </h3>
                     <p className="text-xs text-slate-300 font-mono">
                       By {novel.author}

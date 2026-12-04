@@ -128,7 +128,7 @@ function createEmptyEpisode(seasonNumber: number, episodeNumber: number, fallbac
     seasonNumber,
     episodeNumber,
     title: `Episode ${episodeNumber}`,
-    description: 'New episode added via AniXTwo Admin Console.',
+    description: 'New episode added via Sora Admin Console.',
     durationSeconds: 1440,
     thumbnail: fallbackThumb,
     airedDate: new Date().toISOString().slice(0, 10),
@@ -160,7 +160,7 @@ function createEmptyAnime(): Anime {
     synopsis: '',
     genres: ['Shonen', 'Action'],
     releaseYear: new Date().getFullYear(),
-    studio: 'AniXTwo Studio',
+    studio: 'Sora Studio',
     director: 'Staff',
     communityRating: 8.6,
     ratingCount: 120,
@@ -235,7 +235,7 @@ function createEmptyChapter(mangaId: string, chapterNumber: number): MangaChapte
     releaseDate: new Date().toISOString().slice(0, 10),
     pageCount: 0,
     sourceType: 'pages',
-    licenseNote: 'AniXTwo Manga Reader',
+    licenseNote: 'Sora Manga Reader',
     isPublished: true,
     pages: [],
   };
@@ -940,7 +940,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
           <div className="space-y-1.5">
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-madder-300 uppercase tracking-wider">
               <Shield className="w-4 h-4" />
-              <span>AniXTwo Studio Console</span>
+              <span>Sora Studio Console</span>
             </div>
             <h1 className="font-display text-3xl sm:text-4xl font-bold text-white tracking-tight">
               Admin Dashboard

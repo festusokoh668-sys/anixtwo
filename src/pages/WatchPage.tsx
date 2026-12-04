@@ -258,7 +258,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     const wantsOffline = new URLSearchParams(window.location.search).get('offline') === '1';
     if ((wantsOffline || !isOnline) && !isInstalled) {
       requirePWAForOffline(
-        `Install the AniXTwo app to watch "${anime?.title || 'this episode'}" offline inside the platform.`
+        `Install the Sora app to watch "${anime?.title || 'this episode'}" offline inside the platform.`
       );
     }
   }, [isOnline, isInstalled, anime?.title, requirePWAForOffline]);
@@ -2122,7 +2122,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
   useEffect(() => {
     if (partyTransport !== 'firestore' || !firestoreRoomCode) return;
     if (!firebaseUser) {
-      setPartyError('Sign in with your AniXTwo account to join Watch Party #' + firestoreRoomCode + '.');
+      setPartyError('Sign in with your Sora account to join Watch Party #' + firestoreRoomCode + '.');
       return;
     }
 
@@ -2289,7 +2289,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
 
     if (partyTransport === 'firestore') {
       if (!firebaseUser) {
-        setPartyError('Sign in with your AniXTwo account to host or join Watch Parties.');
+        setPartyError('Sign in with your Sora account to host or join Watch Parties.');
         return;
       }
       const code = generatePartyCode(6);
@@ -2337,7 +2337,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
 
     if (partyTransport === 'firestore') {
       if (!firebaseUser) {
-        setPartyError('Sign in with your AniXTwo account to join Watch Parties.');
+        setPartyError('Sign in with your Sora account to join Watch Parties.');
         return;
       }
       try {

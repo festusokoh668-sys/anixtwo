@@ -541,7 +541,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-                  {profile?.displayName || 'AniXTwo Member'}
+                  {profile?.displayName || 'Sora Member'}
                 </h1>
                 {isVerifiedStudent && (
                   <span
@@ -916,7 +916,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                   <BrandLogo size={38} />
                   <div>
                     <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-400">
-                      AniXTwo Premium
+                      Sora Premium
                     </span>
                     <h2 className="mt-0.5 font-display text-xl sm:text-2xl font-bold text-white">
                       Become a Premium Member
@@ -1071,7 +1071,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                       Jaystarbliss Studios Student Access
                     </h3>
                     <p className="text-xs text-slate-400">
-                      Verified students receive the AniXTwo Student badge attached to their account and free unlimited access.
+                      Verified students receive the Sora Student badge attached to their account and free unlimited access.
                     </p>
                   </div>
                 </div>
@@ -1088,7 +1088,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                         Verified Student Badge Active (Unlimited Daily Episodes)
                       </p>
                       <p className="text-xs text-slate-400">
-                        Your AniXTwo Student badge is attached to your account. Enjoy free unlimited streaming.
+                        Your Sora Student badge is attached to your account. Enjoy free unlimited streaming.
                       </p>
                     </div>
                   ) : studentVerificationStatus === 'pending' ? (
@@ -1117,7 +1117,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                     </div>
                   ) : (
                     <p className="mt-1.5 text-xs text-slate-300">
-                      Submit your student details below to request free Premium access and your AniXTwo Student badge.
+                      Submit your student details below to request free Premium access and your Sora Student badge.
                     </p>
                   )}
                 </div>

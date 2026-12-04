@@ -104,7 +104,7 @@
       "destination": "/api/app?__route=skip-override"
     },
     {
-      "source": "/((?!api/|assets/|media/|src/assets/|.*\\.[a-zA-Z0-9]+$).*)",
+      "source": "/((?!api/|__/|assets/|media/|src/assets/|.*\\.[a-zA-Z0-9]+$).*)",
       "has": [
         {
           "type": "header",
@@ -115,7 +115,7 @@
       "destination": "/api/app?__route=og-html&path=/$1"
     },
     {
-      "source": "/((?!api/|assets/|media/|src/assets/|.*\\.[a-zA-Z0-9]+$).*)",
+      "source": "/((?!api/|__/|assets/|media/|src/assets/|.*\\.[a-zA-Z0-9]+$).*)",
       "destination": "/index.html"
     }
   ]

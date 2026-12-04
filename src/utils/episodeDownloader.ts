@@ -24,7 +24,7 @@ function buildCleanFilename(
     .slice(0, 80);
   const s = String(Math.max(1, seasonNumber)).padStart(2, '0');
   const e = String(Math.max(1, episodeNumber)).padStart(2, '0');
-  return `AniXTwo - ${safeBase || 'Episode'} - S${s}E${e}.${ext}`;
+  return `Sora - ${safeBase || 'Episode'} - S${s}E${e}.${ext}`;
 }
 
 function triggerBlobDownload(blob: Blob, filename: string): void {

@@ -67,7 +67,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "1997-07-22",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -129,7 +129,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "1997-08-04",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -191,7 +191,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "1997-08-11",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -328,7 +328,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "1999-09-21",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -390,7 +390,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "1999-09-28",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -452,7 +452,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "1999-10-05",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -576,7 +576,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2001-08-07",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -638,7 +638,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2001-08-21",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -700,7 +700,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2001-08-28",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -826,7 +826,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2018-03-05",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -888,7 +888,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2018-03-12",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -950,7 +950,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2018-03-19",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -1075,7 +1075,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2016-02-15",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -1137,7 +1137,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2016-02-22",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -1199,7 +1199,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2016-02-29",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -1325,7 +1325,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2009-09-09",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -1387,7 +1387,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2009-10-09",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -1449,7 +1449,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2009-11-09",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -1577,7 +1577,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2018-12-03",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -1639,7 +1639,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2018-12-10",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -1701,7 +1701,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2018-12-17",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -1825,7 +1825,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2018-03-04",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -1887,7 +1887,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2018-03-04",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -1949,7 +1949,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2018-03-04",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -2073,7 +2073,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2014-07-07",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -2135,7 +2135,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2014-07-14",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -2197,7 +2197,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2014-07-28",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -2321,7 +2321,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2015-02-16",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -2383,7 +2383,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2015-02-23",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -2445,7 +2445,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2015-03-02",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -2570,7 +2570,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2011-09-08",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -2632,7 +2632,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2011-09-15",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -2694,7 +2694,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2011-09-22",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -2820,7 +2820,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "1989-08-25",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -2882,7 +2882,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "1989-10-25",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -2944,7 +2944,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "1990-01-25",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -3066,7 +3066,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2003-12-01",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -3128,7 +3128,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2003-12-08",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -3190,7 +3190,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2003-12-15",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -3314,7 +3314,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "1998-03-03",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -3376,7 +3376,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "1998-03-10",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -3438,7 +3438,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "1998-03-17",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -3561,7 +3561,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2018-08-01",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -3623,7 +3623,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2018-08-08",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -3685,7 +3685,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2018-08-22",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -3809,7 +3809,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2019-03-25",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -3871,7 +3871,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2019-04-08",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {
@@ -3933,7 +3933,7 @@ export const MANGA_CATALOGUE: Manga[] = [
         "releaseDate": "2019-04-22",
         "pageCount": 6,
         "sourceType": "pages",
-        "licenseNote": "AniXTwo Manga Reader",
+        "licenseNote": "Sora Manga Reader",
         "isPublished": true,
         "pages": [
           {

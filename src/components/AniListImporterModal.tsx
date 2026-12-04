@@ -112,7 +112,7 @@ export function AniListImporterModal({
               <h2 className="text-base font-display font-bold text-white flex items-center gap-2">
                 <span>Import {type === 'ANIME' ? 'Anime' : 'Manga'} Metadata</span>
                 <span className="text-[10px] font-mono font-bold text-sky-300">
-                  AniXTwo Catalog
+                  Sora Catalog
                 </span>
               </h2>
             </div>

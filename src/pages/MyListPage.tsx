@@ -258,7 +258,7 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
                   No novels in your library yet
                 </h2>
                 <p className="text-sm text-slate-400 max-w-md mx-auto">
-                  Explore the AniXTwo Novels library or discover related novels from your favorite anime pages and bookmark them here.
+                  Explore the Sora Novels library or discover related novels from your favorite anime pages and bookmark them here.
                 </p>
                 <button
                   type="button"
@@ -403,7 +403,7 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
                   No manga in this list yet
                 </h2>
                 <p className="text-sm text-slate-400 max-w-md mx-auto">
-                  Browse the AniXTwo Japanese manga catalog and add series to track unread chapters and save favorites.
+                  Browse the Sora Japanese manga catalog and add series to track unread chapters and save favorites.
                 </p>
                 <button
                   type="button"
@@ -589,7 +589,7 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
                   No titles in this collection yet
                 </h2>
                 <p className="text-sm text-slate-400 max-w-md mx-auto">
-                  Explore the AniXTwo anime catalog and save series or films to track your episodes and custom collections.
+                  Explore the Sora anime catalog and save series or films to track your episodes and custom collections.
                 </p>
                 <button
                   type="button"

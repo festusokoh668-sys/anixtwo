@@ -32,7 +32,7 @@ export function PWAInstallButton({ compact = false, className = '' }: PWAInstall
       await installPWA();
     } else {
       openPWAGate(
-        'Install the AniXTwo app on your device to download episodes and manga chapters for offline playback.'
+        'Install the Sora app on your device to download episodes and manga chapters for offline playback.'
       );
     }
   };
@@ -41,8 +41,8 @@ export function PWAInstallButton({ compact = false, className = '' }: PWAInstall
     <button
       type="button"
       onClick={() => void handleClick()}
-      aria-label="Install AniXTwo App"
-      title="Install AniXTwo App for offline viewing"
+      aria-label="Install Sora App"
+      title="Install Sora App for offline viewing"
       className={`inline-flex items-center gap-1.5 rounded-md border border-madder-500/45 bg-madder-600/15 hover:bg-madder-600/30 text-madder-200 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
         compact ? 'px-2.5 py-1.5 text-xs font-semibold' : 'px-3 py-1.5 text-xs font-semibold'
       } ${className}`}
@@ -79,7 +79,7 @@ export function PWAInstallGateModal() {
             <BrandLogo size={36} />
             <div>
               <h2 id="pwa-gate-title" className="font-display text-base font-bold text-white">
-                Install AniXTwo for Offline Access
+                Install Sora for Offline Access
               </h2>
               <p className="text-[11px] font-mono text-madder-400">
                 App required for offline playback &amp; reading
@@ -137,7 +137,7 @@ export function PWAInstallGateModal() {
                   Scroll down and tap <strong className="text-white">Add to Home Screen</strong>.
                 </li>
                 <li>
-                  Open <strong className="text-white">AniXTwo</strong> from your Home Screen to save &amp; watch offline.
+                  Open <strong className="text-white">Sora</strong> from your Home Screen to save &amp; watch offline.
                 </li>
               </ol>
             </div>
@@ -145,17 +145,17 @@ export function PWAInstallGateModal() {
             <div className="rounded-lg bg-[#0C2E20]/75 border border-emerald-400/20 p-3.5 space-y-2 text-xs text-slate-200">
               <p className="font-semibold text-white flex items-center gap-1.5">
                 <HardDriveDownload className="w-3.5 h-3.5 text-madder-400" />
-                <span>How to Install AniXTwo</span>
+                <span>How to Install Sora</span>
               </p>
               <ol className="list-decimal list-inside space-y-1 text-slate-300 leading-relaxed">
                 <li>
-                  Open AniXTwo directly in Chrome, Edge, or Brave (outside an embedded preview if applicable).
+                  Open Sora directly in Chrome, Edge, or Brave (outside an embedded preview if applicable).
                 </li>
                 <li>
-                  Click the <strong className="text-white">Install</strong> icon in your browser&apos;s address bar or browser menu (<strong className="text-white">Install AniXTwo</strong> / <strong className="text-white">Add to Home Screen</strong>).
+                  Click the <strong className="text-white">Install</strong> icon in your browser&apos;s address bar or browser menu (<strong className="text-white">Install Sora</strong> / <strong className="text-white">Add to Home Screen</strong>).
                 </li>
                 <li>
-                  Launch the installed AniXTwo app to download and play episodes &amp; manga offline.
+                  Launch the installed Sora app to download and play episodes &amp; manga offline.
                 </li>
               </ol>
             </div>

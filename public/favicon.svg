@@ -1,28 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 36 36" fill="none">
   <defs>
-    <linearGradient id="ax2-back" x1="8" y1="8.8" x2="27.8" y2="27.2" gradientUnits="userSpaceOnUse">
+    <linearGradient id="sora-upper" x1="8.5" y1="7.5" x2="25" y2="17.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A7F3D0" />
+      <stop offset="48%" stop-color="#34D399" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+    <linearGradient id="sora-lower" x1="11" y1="18.5" x2="27.5" y2="28.5" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#047857" />
-      <stop offset="50%" stop-color="#10B981" />
-      <stop offset="100%" stop-color="#34D399" />
+      <stop offset="52%" stop-color="#10B981" />
+      <stop offset="100%" stop-color="#6EE7B7" />
     </linearGradient>
-    <linearGradient id="ax2-blade1" x1="8.2" y1="27.2" x2="24.3" y2="8.8" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#059669" />
-      <stop offset="52%" stop-color="#34D399" />
-      <stop offset="100%" stop-color="#D1FAE5" />
-    </linearGradient>
-    <linearGradient id="ax2-blade2" x1="14.9" y1="27.2" x2="28.3" y2="11.7" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#10B981" />
-      <stop offset="60%" stop-color="#6EE7B7" />
-      <stop offset="100%" stop-color="#ECFDF5" />
-    </linearGradient>
-    <radialGradient id="ax2-glow" cx="30%" cy="22%" r="75%">
-      <stop offset="0%" stop-color="#10B981" stop-opacity="0.22" />
+    <radialGradient id="sora-glow" cx="28%" cy="22%" r="76%">
+      <stop offset="0%" stop-color="#10B981" stop-opacity="0.24" />
       <stop offset="100%" stop-color="#082117" stop-opacity="0" />
     </radialGradient>
   </defs>
 
   <rect width="36" height="36" rx="9" fill="#082117" />
-  <rect width="36" height="36" rx="9" fill="url(#ax2-glow)" />
+  <rect width="36" height="36" rx="9" fill="url(#sora-glow)" />
   <rect
     x="0.75"
     y="0.75"
@@ -34,25 +29,18 @@
     stroke-width="1.2"
   />
 
-  <path d="M8.2 8.8H13.7L27.8 27.2H22.3L8.2 8.8Z" fill="url(#ax2-back)" />
-
   <path
-    d="M8.2 27.2L19.6 8.8H24.3L12.9 27.2H8.2Z"
-    fill="url(#ax2-blade1)"
-    stroke="#082117"
-    stroke-width="1.9"
-    stroke-linejoin="round"
-    paint-order="stroke"
+    d="M25.4 10.0 C21.8 6.6 11.4 6.8 9.0 11.8 C7.4 15.1 10.6 17.2 18.4 17.3 L20.4 14.3 C14.6 14.1 13.4 12.9 14.2 11.5 C15.4 9.7 20.8 9.7 23.6 12.1 Z"
+    fill="url(#sora-upper)"
   />
 
   <path
-    d="M14.9 27.2L24.5 11.7H28.3L18.7 27.2H14.9Z"
-    fill="url(#ax2-blade2)"
-    stroke="#082117"
-    stroke-width="1.7"
-    stroke-linejoin="round"
-    paint-order="stroke"
+    d="M10.6 26.0 C14.2 29.4 24.6 29.2 27.0 24.2 C28.6 20.9 25.4 18.8 17.6 18.7 L15.6 21.7 C21.4 21.9 22.6 23.1 21.8 24.5 C20.6 26.3 15.2 26.3 12.4 23.9 Z"
+    fill="url(#sora-lower)"
   />
 
-  <circle cx="11.2" cy="12.7" r="1.1" fill="#ECFDF5" fill-opacity="0.85" />
+  <path
+    d="M27.6 6.4 L28.25 8.15 L30.0 8.8 L28.25 9.45 L27.6 11.2 L26.95 9.45 L25.2 8.8 L26.95 8.15 Z"
+    fill="#ECFDF5"
+  />
 </svg>

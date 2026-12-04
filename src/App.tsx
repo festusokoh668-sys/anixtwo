@@ -12,6 +12,7 @@ import { Footer } from './components/Footer';
 import { ToastContainer } from './components/ToastContainer';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { OfflineIndicator, PWAInstallGateModal } from './components/PWAInstallUI';
+import { EntranceIntro } from './components/EntranceIntro';
 import { WelcomeAllowanceModal } from './components/WelcomeAllowanceModal';
 import { SignInGateModal } from './components/SignInGateModal';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
@@ -75,6 +76,11 @@ function writeStoredWatchOrigin(origin: WatchOriginState | null) {
 
 function AppShell() {
   const { isAdmin, loading: authLoading } = useAuth();
+  const [introActive, setIntroActive] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('autostart') !== '1';
+  });
   const [searchOverlayOpen, setSearchOverlayOpen] = useState(false);
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
   const [locationState, setLocationState] = useState(() => ({
@@ -308,7 +314,7 @@ function AppShell() {
         />
       )}
       <div className="flex-1">{renderRoute()}</div>
-      {!isReader && <Footer onNavigate={navigate} />}
+      {!isReader && <Footer onNavigate={navigate} onReplayIntro={() => setIntroActive(true)} />}
       {!isReader && <MobileBottomNav currentPath={pathname} onNavigate={navigate} />}
       <SearchOverlay
         open={searchOverlayOpen}
@@ -319,11 +325,12 @@ function AppShell() {
         open={shortcutsModalOpen}
         onClose={() => setShortcutsModalOpen(false)}
       />
-      <WelcomeAllowanceModal />
+      <WelcomeAllowanceModal blocked={introActive} />
       <SignInGateModal onNavigate={navigate} />
       <PWAInstallGateModal />
       <OfflineIndicator onNavigate={navigate} />
       <ToastContainer />
+      {introActive && <EntranceIntro onComplete={() => setIntroActive(false)} />}
     </div>
   );
 }

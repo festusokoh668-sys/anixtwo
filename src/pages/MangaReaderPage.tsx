@@ -292,7 +292,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
     if (wantsOffline && !isInstalled && !offlineGatePromptedRef.current) {
       offlineGatePromptedRef.current = true;
       requirePWAForOffline(
-        'Install the AniXTwo app to read downloaded manga chapters offline inside the platform.'
+        'Install the Sora app to read downloaded manga chapters offline inside the platform.'
       );
     }
   }, [isOnline, isInstalled, requirePWAForOffline]);

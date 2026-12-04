@@ -303,7 +303,7 @@ async function queryAniList<T>(query: string, variables: Record<string, unknown>
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      'User-Agent': 'AniXTwoCatalog/1.0',
+      'User-Agent': 'SoraCatalog/1.0',
     },
     body: JSON.stringify({ query, variables }),
     signal: AbortSignal.timeout(9000),

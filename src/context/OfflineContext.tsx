@@ -149,8 +149,8 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
 
   const [pwaGate, setPwaGate] = useState<PWAGateState>({
     open: false,
-    reason: 'Install the AniXTwo app to download and watch episodes or read manga & novels offline.',
-    actionLabel: 'Install AniXTwo App',
+    reason: 'Install the Sora app to download and watch episodes or read manga & novels offline.',
+    actionLabel: 'Install Sora App',
   });
 
   const pendingActionRef = useRef<(() => void) | null>(null);
@@ -199,8 +199,8 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       open: true,
       reason:
         reason ||
-        'Install the AniXTwo app on your device to download and watch episodes or read manga & novels offline.',
-      actionLabel: 'Install AniXTwo App',
+        'Install the Sora app on your device to download and watch episodes or read manga & novels offline.',
+      actionLabel: 'Install Sora App',
     });
   }, []);
 
@@ -213,7 +213,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     const accepted = await install();
     if (accepted) {
       setPwaGate((prev) => ({ ...prev, open: false }));
-      notify('success', 'AniXTwo app installed! Offline downloads are now unlocked.');
+      notify('success', 'Sora app installed! Offline downloads are now unlocked.');
       const nextAction = pendingActionRef.current;
       pendingActionRef.current = null;
       if (nextAction) {
@@ -383,7 +383,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       }
       if (
         !requirePWAForOffline(
-          `Install the AniXTwo app to save "${params.animeTitle} · Episode ${params.episodeNumber}" and watch offline inside the app.`,
+          `Install the Sora app to save "${params.animeTitle} · Episode ${params.episodeNumber}" and watch offline inside the app.`,
           () => {
             void runEpisodeDownload(params);
           }
@@ -469,7 +469,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       }
       if (
         !requirePWAForOffline(
-          `Install the AniXTwo app to save "${params.manga.title} · Chapter ${params.chapter.chapterNumber}" for offline reading.`,
+          `Install the Sora app to save "${params.manga.title} · Chapter ${params.chapter.chapterNumber}" for offline reading.`,
           () => {
             void runChapterDownload(params);
           }
@@ -546,7 +546,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       }
       if (
         !requirePWAForOffline(
-          `Install the AniXTwo app to save "${params.novel.title} · Chapter ${params.chapter.number}" for offline reading.`,
+          `Install the Sora app to save "${params.novel.title} · Chapter ${params.chapter.number}" for offline reading.`,
           () => {
             void runNovelChapterDownload(params);
           }
@@ -680,7 +680,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       }
       if (
         !requirePWAForOffline(
-          `Install the AniXTwo app to download "${params.novel.title} (${params.label})" for offline reading.`,
+          `Install the Sora app to download "${params.novel.title} (${params.label})" for offline reading.`,
           () => {
             void runNovelBatchDownload(params);
           }

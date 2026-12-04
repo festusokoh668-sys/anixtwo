@@ -88,7 +88,7 @@ export function NovelReaderPage({
     if (wantsOffline && !isInstalled && !offlineGatePromptedRef.current) {
       offlineGatePromptedRef.current = true;
       requirePWAForOffline(
-        'Install the AniXTwo app to read downloaded novel chapters offline inside the platform.'
+        'Install the Sora app to read downloaded novel chapters offline inside the platform.'
       );
     }
   }, [isOnline, isInstalled, requirePWAForOffline]);

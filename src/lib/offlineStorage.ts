@@ -163,7 +163,7 @@ function openOfflineDb(): Promise<IDBDatabase> {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => {
       dbPromise = null;
-      reject(req.error || new Error('Failed to open AniXTwo offline database.'));
+      reject(req.error || new Error('Failed to open Sora offline database.'));
     };
   });
 

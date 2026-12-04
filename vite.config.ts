@@ -34,9 +34,9 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'AniXTwo',
-          short_name: 'AniXTwo',
-          description: 'Stream anime and read manga offline on AniXTwo.',
+          name: 'Sora',
+          short_name: 'Sora',
+          description: 'Stream anime and read manga offline on Sora.',
           theme_color: '#10B981',
           background_color: '#04140E',
           display: 'standalone',
@@ -67,7 +67,7 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /\.(?:png|jpg|jpeg|svg|ico|webp)$/i],
+          navigateFallbackDenylist: [/^\/api\//, /^\/ws\//, /^\/__\//, /\.(?:png|jpg|jpeg|svg|ico|webp)$/i],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

@@ -192,7 +192,7 @@ function mapUserProfileDoc(data: Record<string, unknown>, fallbackUid: string): 
   return {
     uid: typeof data.uid === 'string' && data.uid ? data.uid : fallbackUid,
     displayName:
-      typeof data.displayName === 'string' && data.displayName ? data.displayName : 'AniXTwo Member',
+      typeof data.displayName === 'string' && data.displayName ? data.displayName : 'Sora Member',
     email: typeof data.email === 'string' ? data.email : '',
     photoURL: typeof data.photoURL === 'string' ? data.photoURL : '',
     bio: typeof data.bio === 'string' ? data.bio : '',
@@ -221,16 +221,23 @@ export function ensureUserProfile(user: User, fallbackName?: string): Promise<Us
 
     const emailLocalPart = user.email?.split('@')[0]?.trim();
     const displayName =
-      clampString(user.displayName || fallbackName || emailLocalPart || 'AniXTwo Member', 60) ||
-      'AniXTwo Member';
+      clampString(user.displayName || fallbackName || emailLocalPart || 'Sora Member', 60) ||
+      'Sora Member';
     const rawEmail = clampString(user.email || '', 160);
-    const email = rawEmail.length >= 3 ? rawEmail : clampString(`${user.uid}@anixtwo.local`, 160);
+    const email = rawEmail.length >= 3 ? rawEmail : clampString(`${user.uid}@sora.local`, 160);
     const photoURL = (user.photoURL || '').slice(0, 60000);
 
     try {
       const snap = await getDoc(userRef);
       if (snap.exists()) {
         const mapped = mapUserProfileDoc(snap.data(), user.uid);
+        writeSessionProfileCache(mapped);
+        return mapped;
+      }
+
+      const serverSnap = await getDocFromServer(userRef).catch(() => null);
+      if (serverSnap && serverSnap.exists()) {
+        const mapped = mapUserProfileDoc(serverSnap.data(), user.uid);
         writeSessionProfileCache(mapped);
         return mapped;
       }
@@ -915,7 +922,7 @@ function mapAnimeCatalogDocs(
       synopsis: String(data.synopsis || ''),
       genres: Array.isArray(data.genres) ? data.genres.map(String) : ['Action'],
       releaseYear: Number(data.releaseYear) || 2026,
-      studio: String(data.studio || 'AniXTwo Studio'),
+      studio: String(data.studio || 'Sora Studio'),
       director: String(data.director || ''),
       communityRating: Number(data.communityRating) || 8.5,
       ratingCount: Number(data.ratingCount) || 100,
@@ -1563,8 +1570,8 @@ export async function submitStudentVerificationRequest(params: {
   verificationNote: string;
 }): Promise<void> {
   const ref = doc(db, 'studentVerifications', params.uid);
-  const safeEmail = clampString(params.email || `${params.uid}@anixtwo.local`, 160);
-  const safeDisplayName = clampString(params.displayName || 'AniXTwo Member', 60);
+  const safeEmail = clampString(params.email || `${params.uid}@sora.local`, 160);
+  const safeDisplayName = clampString(params.displayName || 'Sora Member', 60);
   const safeFullName = clampString(params.fullName, 100);
   const safeStudentId = clampString(params.studentIdOrCohort, 100);
   const safeNote = clampString(params.verificationNote, 600);
@@ -1666,7 +1673,7 @@ export async function reviewStudentVerificationByAdmin(params: {
   try {
     await setDoc(reqRef, {
       uid: params.targetUid,
-      email: clampString(params.targetEmail || `${params.targetUid}@anixtwo.local`, 160),
+      email: clampString(params.targetEmail || `${params.targetUid}@sora.local`, 160),
       displayName: clampString(params.targetDisplayName || 'Member', 60),
       fullName: clampString(params.fullName || params.targetDisplayName || 'Student', 100),
       studentIdOrCohort: clampString(params.studentIdOrCohort || 'Jaystarbliss Cohort', 100),
@@ -1681,7 +1688,7 @@ export async function reviewStudentVerificationByAdmin(params: {
     if (params.status === 'approved') {
       await setDoc(badgeRef, {
         uid: params.targetUid,
-        email: clampString(params.targetEmail || `${params.targetUid}@anixtwo.local`, 160),
+        email: clampString(params.targetEmail || `${params.targetUid}@sora.local`, 160),
         displayName: clampString(params.targetDisplayName || 'Member', 60),
         studentIdOrCohort: clampString(params.studentIdOrCohort || 'Jaystarbliss Cohort', 100),
         grantedBy: clampString(params.reviewedBy, 128),
@@ -1708,7 +1715,7 @@ export async function assignOrRevokeVerifiedStudentBadgeByAdmin(params: {
     if (params.grant) {
       await setDoc(badgeRef, {
         uid: params.targetUid,
-        email: clampString(params.targetEmail || `${params.targetUid}@anixtwo.local`, 160),
+        email: clampString(params.targetEmail || `${params.targetUid}@sora.local`, 160),
         displayName: clampString(params.targetDisplayName || 'Member', 60),
         studentIdOrCohort: 'Jaystarbliss Studios Verified',
         grantedBy: clampString(params.reviewedBy, 128),
@@ -1716,11 +1723,11 @@ export async function assignOrRevokeVerifiedStudentBadgeByAdmin(params: {
       });
       await setDoc(reqRef, {
         uid: params.targetUid,
-        email: clampString(params.targetEmail || `${params.targetUid}@anixtwo.local`, 160),
+        email: clampString(params.targetEmail || `${params.targetUid}@sora.local`, 160),
         displayName: clampString(params.targetDisplayName || 'Member', 60),
         fullName: clampString(params.targetDisplayName || 'Student', 100),
         studentIdOrCohort: 'Jaystarbliss Studios Verified',
-        verificationNote: 'Assigned directly by AniXTwo Administrator.',
+        verificationNote: 'Assigned directly by Sora Administrator.',
         status: 'approved',
         reviewedBy: clampString(params.reviewedBy, 128),
         reviewNote: 'Verified Jaystarbliss Studios Student badge granted.',
@@ -1824,8 +1831,8 @@ export async function submitPremiumApplicationToFirestore(params: {
     await setDoc(ref, {
       id: safeId,
       uid: params.uid,
-      email: clampString(params.email || `${params.uid}@anixtwo.local`, 160),
-      displayName: clampString(params.displayName || 'AniXTwo Member', 60),
+      email: clampString(params.email || `${params.uid}@sora.local`, 160),
+      displayName: clampString(params.displayName || 'Sora Member', 60),
       countryCode: clampString(params.countryCode || 'NG', 8),
       currency: clampString(params.currency || 'NGN', 8),
       amountFormatted: clampString(params.amountFormatted || '₦500', 32),

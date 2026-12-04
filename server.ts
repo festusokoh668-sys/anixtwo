@@ -819,7 +819,7 @@ async function startServer() {
     const stripeSecretKey = (process.env.STRIPE_SECRET_KEY || '').trim();
 
     if (!uid || !email) {
-      res.status(400).json({ error: 'Please sign in with your AniXTwo account to apply for Premium Membership.' });
+      res.status(400).json({ error: 'Please sign in with your Sora account to apply for Premium Membership.' });
       return;
     }
 
@@ -838,10 +838,10 @@ async function startServer() {
         form.set('line_items[0][price_data][currency]', tier.currency.toLowerCase());
         form.set('line_items[0][price_data][unit_amount]', String(tier.amountMinor));
         form.set('line_items[0][price_data][recurring][interval]', 'month');
-        form.set('line_items[0][price_data][product_data][name]', 'AniXTwo Premium Membership');
+        form.set('line_items[0][price_data][product_data][name]', 'Sora Premium Membership');
         form.set(
           'line_items[0][price_data][product_data][description]',
-          'Unlimited daily anime episodes and supporter recognition on AniXTwo.'
+          'Unlimited daily anime episodes and supporter recognition on Sora.'
         );
 
         const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
@@ -1214,11 +1214,11 @@ async function startServer() {
 
   const port = Number(process.env.PORT) || 3000;
   server.listen(port, '0.0.0.0', () => {
-    console.log(`AniXTwo server listening on http://localhost:${port}`);
+    console.log(`Sora server listening on http://localhost:${port}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start AniXTwo server:', err);
+  console.error('Failed to start Sora server:', err);
   process.exit(1);
 });

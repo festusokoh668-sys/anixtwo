@@ -295,7 +295,7 @@ export function getPersonalizedRecommendations(
       .slice(0, limit);
     return {
       items: fallback,
-      reason: 'Curated by AniXTwo editors — watch or save anime to personalize picks',
+      reason: 'Curated by Sora editors — watch or save anime to personalize picks',
     };
   }
 

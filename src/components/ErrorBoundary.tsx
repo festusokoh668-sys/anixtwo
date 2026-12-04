@@ -19,7 +19,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   }
 
   componentDidCatch(error: Error) {
-    console.error('AniXTwo ErrorBoundary caught:', error);
+    console.error('Sora ErrorBoundary caught:', error);
   }
 
   render() {

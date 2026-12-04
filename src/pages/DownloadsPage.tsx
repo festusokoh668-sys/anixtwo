@@ -94,7 +94,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
     )}?offline=1&audio=${audioTrack}`;
     if (
       !requirePWAForOffline(
-        `Install the AniXTwo app to watch "${title}" offline inside the app.`,
+        `Install the Sora app to watch "${title}" offline inside the app.`,
         () => onNavigate(targetUrl)
       )
     ) {
@@ -113,7 +113,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
     )}?offline=1`;
     if (
       !requirePWAForOffline(
-        `Install the AniXTwo app to read "${title}" offline inside the app.`,
+        `Install the Sora app to read "${title}" offline inside the app.`,
         () => onNavigate(targetUrl)
       )
     ) {
@@ -134,7 +134,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
     )}?offline=1${srcPart}`;
     if (
       !requirePWAForOffline(
-        `Install the AniXTwo app to read "${title}" offline inside the app.`,
+        `Install the Sora app to read "${title}" offline inside the app.`,
         () => onNavigate(targetUrl)
       )
     ) {
@@ -215,10 +215,10 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
               </span>
               <div className="space-y-1">
                 <h2 className="text-sm font-semibold text-white">
-                  Install the AniXTwo App to Watch &amp; Read Offline
+                  Install the Sora App to Watch &amp; Read Offline
                 </h2>
                 <p className="text-xs text-slate-300 leading-relaxed max-w-xl">
-                  Offline anime episodes, manga chapters, and novels require the installed AniXTwo app so your device keeps cached segments and chapters ready without internet access.
+                  Offline anime episodes, manga chapters, and novels require the installed Sora app so your device keeps cached segments and chapters ready without internet access.
                 </p>
               </div>
             </div>
@@ -229,14 +229,14 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                   void installPWA();
                 } else {
                   openPWAGate(
-                    'Install the AniXTwo app on your device to save and enjoy anime, manga, and novels offline.'
+                    'Install the Sora app on your device to save and enjoy anime, manga, and novels offline.'
                   );
                 }
               }}
               className="inline-flex items-center justify-center gap-2 rounded-lg bg-madder-600 hover:bg-madder-500 px-4 py-2 text-xs font-semibold text-white transition-colors shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Install AniXTwo App</span>
+              <span>Install Sora App</span>
             </button>
           </section>
         )}

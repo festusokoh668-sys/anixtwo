@@ -17,9 +17,6 @@ import defaultFirebaseConfig from '../../firebase-applet-config.json';
 const cleanEnv = (val: string | undefined) => val?.trim().replace(/^["']+|["']+$/g, '') || '';
 
 const firebaseConfig = {
-  // Vercel environment variables must take priority so the deployed app can
-  // explicitly select the Firebase project configured for that deployment.
-  // The bundled AI Studio config remains the fallback for local/AI Studio use.
   apiKey: cleanEnv(import.meta.env.VITE_FIREBASE_API_KEY) || defaultFirebaseConfig.apiKey,
   authDomain: cleanEnv(import.meta.env.VITE_FIREBASE_AUTH_DOMAIN) || defaultFirebaseConfig.authDomain,
   projectId: cleanEnv(import.meta.env.VITE_FIREBASE_PROJECT_ID) || defaultFirebaseConfig.projectId,
@@ -31,9 +28,10 @@ const firebaseConfig = {
   appId: cleanEnv(import.meta.env.VITE_FIREBASE_APP_ID) || defaultFirebaseConfig.appId,
   firestoreDatabaseId:
     cleanEnv(import.meta.env.VITE_FIREBASE_DATABASE_ID) ||
-    cleanEnv(import.meta.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID) ||
     defaultFirebaseConfig.firestoreDatabaseId,
 };
+
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 
 const app = initializeApp(firebaseConfig);
 
