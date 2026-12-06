@@ -63,21 +63,6 @@ export function Footer({ onNavigate, onReplayIntro }: FooterProps) {
             )}
           </div>
         </div>
-
-        <div className="mt-4 border-t border-white/[0.04] pt-4">
-          <p className="text-[11px] leading-relaxed text-slate-500">
-            This is a practical software development project by{' '}
-            <a
-              href="https://jaystarblissstudios.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-medium text-slate-400 underline decoration-white/25 underline-offset-2 transition-colors hover:text-white"
-            >
-              Jaystarbliss Studios
-            </a>
-            .
-          </p>
-        </div>
       </div>
     </footer>
   );

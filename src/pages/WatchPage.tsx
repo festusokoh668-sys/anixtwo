@@ -2798,32 +2798,6 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
           </div>
 
           <div className="flex flex-wrap items-center gap-4">
-            {/* Daily Episode Allowance Status Indicator */}
-            <button
-              type="button"
-              onClick={() => onNavigate('/profile')}
-              title={
-                isUnlimitedViewer
-                  ? 'Unlimited Daily Episodes (Verified Jaystarbliss Studios Student / Admin)'
-                  : `Daily Free Allowance: ${allowanceEvaluation.remainingCount} of ${DAILY_FREE_EPISODE_LIMIT} free episodes remaining today. Resets at 8:00 AM WAT.`
-              }
-              className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-mono text-slate-300 hover:text-white transition-colors cursor-pointer"
-            >
-              {isUnlimitedViewer ? (
-                <span className="text-emerald-300 font-semibold">
-                  {isVerifiedStudent ? 'Jaystarbliss Student · Unlimited' : 'Admin · Unlimited'}
-                </span>
-              ) : (
-                <span>
-                  Daily Episodes:{' '}
-                  <strong className="text-madder-300">
-                    {allowanceEvaluation.remainingCount}/{DAILY_FREE_EPISODE_LIMIT}
-                  </strong>{' '}
-                  left
-                </span>
-              )}
-            </button>
-
             <button
               type="button"
               onClick={() => {
@@ -2941,20 +2915,20 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                   )}
                   <div className="relative z-10 max-w-lg space-y-4">
                     <p className="text-xs font-mono font-semibold uppercase tracking-widest text-madder-400">
-                      Daily Free Viewing Limit Reached · {DAILY_FREE_EPISODE_LIMIT}/{DAILY_FREE_EPISODE_LIMIT} Episodes Used
+                      Daily Viewing Limit Reached
                     </p>
                     <h2 className="font-display text-2xl sm:text-3xl font-bold text-white">
-                      You&rsquo;ve Used Your 10 Free Episodes for Today
+                      You&rsquo;ve Reached Today&rsquo;s Viewing Limit
                     </h2>
                     <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                      Your daily allowance of <strong className="text-white">10 free anime episodes</strong> resets automatically at{' '}
+                      Your daily episode allowance resets automatically at{' '}
                       <strong className="text-madder-300">8:00 AM West Africa Time</strong> — in{' '}
                       <strong className="font-mono text-white">
                         {formatTimeUntilReset(Date.now(), nextResetTimestampMs)}
                       </strong>.
                     </p>
                     <p className="text-xs text-slate-400 leading-relaxed">
-                      You can still reopen and finish any of the 10 episodes you already started today, or enjoy unlimited Manga and Novel chapters while you wait. Verified Jaystarbliss Studios students receive unlimited daily episodes.
+                      You can still reopen and finish any episodes you already started today, or enjoy unlimited Manga and Novel chapters while you wait. Verified Jaystarbliss Studios students receive unlimited daily episodes.
                     </p>
                     <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                       <button

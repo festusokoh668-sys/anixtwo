@@ -30,7 +30,8 @@ describe('dailyAllowanceLogic', () => {
     assert.equal(nextReset2, Date.UTC(2026, 11, 1, 7, 0, 0));
   });
 
-  it('allows up to 10 distinct episodes per day and does not double-count re-opened episodes', () => {
+  it('allows at least 2000 distinct episodes per day and does not double-count re-opened episodes', () => {
+    assert.ok(DAILY_FREE_EPISODE_LIMIT >= 2000);
     let started: string[] = [];
     for (let i = 1; i <= DAILY_FREE_EPISODE_LIMIT; i += 1) {
       const key = buildDailyEpisodeAllowanceKey('solo-leveling', `ep-${i}`);
@@ -45,7 +46,7 @@ describe('dailyAllowanceLogic', () => {
       started = res.updatedStartedEpisodeKeys;
     }
 
-    // Reopening the 10th (or 1st) episode when remainingCount is 0 MUST still be allowed
+    // Reopening the 1st episode when remainingCount is 0 MUST still be allowed
     const reopenFirst = evaluateEpisodeAllowance({
       startedEpisodeKeys: started,
       targetEpisodeKey: buildDailyEpisodeAllowanceKey('solo-leveling', 'ep-1'),
@@ -56,15 +57,18 @@ describe('dailyAllowanceLogic', () => {
     assert.equal(reopenFirst.newlyConsumed, false);
     assert.equal(reopenFirst.remainingCount, 0);
 
-    // Attempting to start an 11th distinct episode on the same day MUST be blocked
-    const eleventh = evaluateEpisodeAllowance({
+    // Attempting to start an episode past the limit MUST be blocked
+    const overLimit = evaluateEpisodeAllowance({
       startedEpisodeKeys: started,
-      targetEpisodeKey: buildDailyEpisodeAllowanceKey('solo-leveling', 'ep-11'),
+      targetEpisodeKey: buildDailyEpisodeAllowanceKey(
+        'solo-leveling',
+        `ep-${DAILY_FREE_EPISODE_LIMIT + 1}`
+      ),
       isUnlimited: false,
     });
-    assert.equal(eleventh.allowed, false);
-    assert.equal(eleventh.reason, 'allowance_exhausted');
-    assert.equal(eleventh.remainingCount, 0);
+    assert.equal(overLimit.allowed, false);
+    assert.equal(overLimit.reason, 'allowance_exhausted');
+    assert.equal(overLimit.remainingCount, 0);
   });
 
   it('grants unlimited episode access to verified Jaystarbliss Studios students', () => {

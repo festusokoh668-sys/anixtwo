@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useState } from 'react';
-import { Star } from 'lucide-react';
+import { Download, Star } from 'lucide-react';
+import { useOffline } from '../context/OfflineContext';
 import type { Anime } from '../types/anime';
 import { formatSeasonSummary, getCardBadges } from '../utils/catalogLogic';
 import { ANIME_CONTEXT_MENU_EVENT, AnimeContextMenu } from './AnimeContextMenu';
@@ -31,6 +32,7 @@ export function AnimePosterCard({
     setImgError(false);
   }, [anime.id, anime.posterImage, anime.fallbackPosterImage]);
 
+  const { openBatchDownloader } = useOffline();
   const badges = getCardBadges(anime);
   const seasonLabel = formatSeasonSummary(anime);
   const briefGenres = anime.genres.slice(0, 2).join(', ');
@@ -84,12 +86,18 @@ export function AnimePosterCard({
         />
 
         {!directWatchOnly && (
-          <div className="pointer-events-none absolute top-1.5 inset-x-2 sm:top-2.5 sm:inset-x-2.5 flex items-start justify-between gap-1.5 z-10">
-            <div className="flex flex-wrap gap-2">
-              {badges.map((badge) => (
+          <div className="pointer-events-none absolute top-1.5 inset-x-1.5 sm:top-2.5 sm:inset-x-2.5 flex items-start justify-between gap-1 z-10">
+            <div
+              className={`items-center gap-x-1.5 gap-y-0.5 min-w-0 flex-1 overflow-hidden ${
+                !homepageMode ? 'hidden sm:flex flex-wrap' : 'flex flex-wrap'
+              }`}
+            >
+              {badges.map((badge, idx) => (
                 <span
                   key={badge}
-                  className={`p-0 bg-transparent border-0 text-[9px] sm:text-[10px] font-bold tracking-wider uppercase drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] ${
+                  className={`p-0 bg-transparent border-0 text-[8.5px] sm:text-[10px] font-bold tracking-wider uppercase truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] ${
+                    idx > 0 ? 'hidden sm:inline' : ''
+                  } ${
                     badge === 'TRENDING'
                       ? 'text-madder-400'
                       : badge === 'NEW'
@@ -103,10 +111,25 @@ export function AnimePosterCard({
             </div>
 
             {!homepageMode && (
-              <span className="inline-flex items-center gap-1 p-0 bg-transparent border-0 text-[10px] sm:text-[11px] font-mono tabular-nums font-semibold text-amber-300 shrink-0 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-                <Star className="w-2.5 h-2.5 sm:w-3 sm:h-3 fill-current" />
-                {anime.communityRating.toFixed(1)}
-              </span>
+              <div className="pointer-events-auto inline-flex items-center gap-1 sm:gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  aria-label={`Download ${anime.title}`}
+                  title={`Download ${anime.title} episodes`}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openBatchDownloader(anime);
+                  }}
+                  className="inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-full bg-[#04140E]/85 hover:bg-madder-600 text-emerald-200 hover:text-white border border-emerald-400/35 hover:border-madder-400 backdrop-blur-sm transition-colors shadow-md cursor-pointer"
+                >
+                  <Download className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                </button>
+                <span className="inline-flex items-center gap-0.5 sm:gap-1 p-0 bg-transparent border-0 text-[10px] sm:text-[11px] font-mono tabular-nums font-semibold text-amber-300 shrink-0 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                  <Star className="w-2.5 h-2.5 sm:w-3 sm:h-3 fill-current" />
+                  {anime.communityRating.toFixed(1)}
+                </span>
+              </div>
             )}
           </div>
         )}

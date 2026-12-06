@@ -34,6 +34,7 @@ import {
   type SaveOfflineMangaChapterParams,
   type SaveOfflineNovelChapterParams,
 } from '../lib/offlineStorage';
+import type { Anime } from '../types/anime';
 import type { LightNovel } from '../types/novel';
 import type { NovelChapterMeta } from '../lib/novels/types';
 import {
@@ -46,10 +47,23 @@ import {
 export interface ActiveOfflineDownload {
   id: string;
   kind: 'episode' | 'manga' | 'novel' | 'novel_batch';
+  animeSlug?: string;
+  posterImage?: string;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  audioTrack?: 'sub' | 'dub';
+  quality?: string;
   title: string;
   subtitle: string;
   progress: number;
-  phase: 'preparing' | 'downloading' | 'saving';
+  phase: 'queued' | 'preparing' | 'downloading' | 'saving' | 'failed';
+  errorMessage?: string;
+  receivedBytes?: number;
+  estimatedTotalBytes?: number;
+  completedSegments?: number;
+  totalSegments?: number;
+  speedBytesPerSec?: number;
+  startedAt?: number;
 }
 
 export interface PWAGateState {
@@ -71,7 +85,11 @@ interface OfflineContextValue {
   isOnline: boolean;
   isInstalled: boolean;
   isInstallable: boolean;
+  installAcceptedPending: boolean;
+  clearInstallPending: () => void;
   isIOS: boolean;
+  isAndroid: boolean;
+  isInAppBrowser: boolean;
   installPWA: () => Promise<boolean>;
 
   // PWA Install Gate Modal state
@@ -106,8 +124,18 @@ interface OfflineContextValue {
   getSavedNovelChaptersForSlug: (novelSlug: string) => OfflineNovelChapterRecord[];
   getActiveDownload: (id: string) => ActiveOfflineDownload | undefined;
 
+  // Batch episode download modal state
+  batchModalAnime: Anime | null;
+  openBatchDownloader: (anime: Anime) => void;
+  closeBatchDownloader: () => void;
+
   // Actions
   saveEpisodeOffline: (params: Omit<SaveOfflineEpisodeParams, 'signal' | 'onProgress'>) => Promise<void>;
+  queueEpisodeBatchOffline: (
+    episodes: Array<Omit<SaveOfflineEpisodeParams, 'signal' | 'onProgress'>>
+  ) => void;
+  retryOfflineDownload: (id: string) => void;
+  cancelAllActiveDownloads: () => void;
   saveChapterOffline: (params: Omit<SaveOfflineMangaChapterParams, 'signal' | 'onProgress'>) => Promise<void>;
   saveNovelChapterOffline: (params: Omit<SaveOfflineNovelChapterParams, 'signal'>) => Promise<void>;
   saveNovelBatchOffline: (params: SaveNovelBatchParams) => Promise<void>;
@@ -138,7 +166,16 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   const { firebaseUser, openSignInGate } = useAuth();
   const { notify } = useLibrary();
   const isOnline = useOnlineStatus();
-  const { isInstalled, isInstallable, isIOS, install } = usePWAInstall();
+  const {
+    isInstalled,
+    isInstallable,
+    installAcceptedPending,
+    clearInstallPending,
+    isIOS,
+    isAndroid,
+    isInAppBrowser,
+    install,
+  } = usePWAInstall();
 
   const [offlineEpisodes, setOfflineEpisodes] = useState<OfflineEpisodeRecord[]>([]);
   const [offlineChapters, setOfflineChapters] = useState<OfflineMangaChapterRecord[]>([]);
@@ -146,6 +183,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   const [storageSummary, setStorageSummary] = useState<OfflineStorageSummary>(EMPTY_SUMMARY);
   const [loadingOfflineIndex, setLoadingOfflineIndex] = useState<boolean>(true);
   const [activeDownloads, setActiveDownloads] = useState<Record<string, ActiveOfflineDownload>>({});
+  const [batchModalAnime, setBatchModalAnime] = useState<Anime | null>(null);
 
   const [pwaGate, setPwaGate] = useState<PWAGateState>({
     open: false,
@@ -155,6 +193,11 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
 
   const pendingActionRef = useRef<(() => void) | null>(null);
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const episodeParamsByIdRef = useRef<
+    Map<string, Omit<SaveOfflineEpisodeParams, 'signal' | 'onProgress'>>
+  >(new Map());
+  const episodeQueueRef = useRef<string[]>([]);
+  const runningEpisodesCountRef = useRef<number>(0);
 
   const refreshOfflineIndex = useCallback(async () => {
     if (!isIndexedDBAvailable()) {
@@ -206,26 +249,37 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
 
   const closePWAGate = useCallback(() => {
     pendingActionRef.current = null;
+    clearInstallPending();
     setPwaGate((prev) => ({ ...prev, open: false }));
-  }, []);
+  }, [clearInstallPending]);
 
   const installPWA = useCallback(async (): Promise<boolean> => {
     const accepted = await install();
     if (accepted) {
-      setPwaGate((prev) => ({ ...prev, open: false }));
-      notify('success', 'Sora app installed! Offline downloads are now unlocked.');
-      const nextAction = pendingActionRef.current;
-      pendingActionRef.current = null;
-      if (nextAction) {
-        window.setTimeout(() => nextAction(), 150);
+      if (isAndroid) {
+        // Keep Android home-screen/app-drawer help visible so users know where to find the icon
+        setPwaGate({
+          open: true,
+          reason:
+            'Sora was sent to your device installer. If you do not see the icon on your Home screen yet, follow the quick steps below.',
+          actionLabel: 'Install Sora App',
+        });
+      } else {
+        setPwaGate((prev) => ({ ...prev, open: false }));
+        notify('success', 'Sora app installed! Offline downloads are now unlocked.');
+        const nextAction = pendingActionRef.current;
+        pendingActionRef.current = null;
+        if (nextAction) {
+          window.setTimeout(() => nextAction(), 150);
+        }
       }
     }
     return accepted;
-  }, [install, notify]);
+  }, [install, isAndroid, notify]);
 
-  // If app gets installed via browser menu while modal is open, close modal and run pending action
+  // If app gets installed via browser menu while modal is open, close modal (except Android troubleshooting state) and run pending action
   useEffect(() => {
-    if (isInstalled && pwaGate.open) {
+    if (isInstalled && pwaGate.open && !installAcceptedPending) {
       setPwaGate((prev) => ({ ...prev, open: false }));
       const nextAction = pendingActionRef.current;
       pendingActionRef.current = null;
@@ -233,7 +287,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         window.setTimeout(() => nextAction(), 150);
       }
     }
-  }, [isInstalled, pwaGate.open]);
+  }, [isInstalled, pwaGate.open, installAcceptedPending]);
 
   const requirePWAForOffline = useCallback(
     (reason: string, onInstalled?: () => void): boolean => {
@@ -294,7 +348,17 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     [activeDownloads]
   );
 
+  const openBatchDownloader = useCallback((anime: Anime) => {
+    setBatchModalAnime(anime);
+  }, []);
+
+  const closeBatchDownloader = useCallback(() => {
+    setBatchModalAnime(null);
+  }, []);
+
   const cancelOfflineDownload = useCallback((id: string) => {
+    episodeQueueRef.current = episodeQueueRef.current.filter((queuedId) => queuedId !== id);
+    episodeParamsByIdRef.current.delete(id);
     const ctrl = abortControllersRef.current.get(id);
     if (ctrl) {
       ctrl.abort();
@@ -308,28 +372,60 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const runEpisodeDownload = useCallback(
-    async (params: Omit<SaveOfflineEpisodeParams, 'signal' | 'onProgress'>) => {
+  const cancelAllActiveDownloads = useCallback(() => {
+    episodeQueueRef.current = [];
+    episodeParamsByIdRef.current.clear();
+    for (const ctrl of abortControllersRef.current.values()) {
+      ctrl.abort();
+    }
+    abortControllersRef.current.clear();
+    runningEpisodesCountRef.current = 0;
+    setActiveDownloads({});
+    notify('info', 'Cancelled all active and queued downloads.');
+  }, [notify]);
+
+  const executeQueuedEpisode = useCallback(
+    async (id: string, suppressIndividualToast = false) => {
+      const params = episodeParamsByIdRef.current.get(id);
+      if (!params) return;
       if (!isOnline) {
-        notify('error', 'Connect to the internet to download new episodes.');
+        setActiveDownloads((prev) => {
+          const existing = prev[id];
+          if (!existing) return prev;
+          return {
+            ...prev,
+            [id]: {
+              ...existing,
+              phase: 'failed',
+              errorMessage: 'No internet connection.',
+            },
+          };
+        });
         return;
       }
-      const audioTrack = params.audioTrack || 'sub';
-      const id = buildOfflineEpisodeKey(params.animeSlug, params.episodeId, audioTrack);
-      if (abortControllersRef.current.has(id)) return;
 
+      const audioTrack = params.audioTrack || 'sub';
       const controller = new AbortController();
       abortControllersRef.current.set(id, controller);
+      const startedAt = Date.now();
 
       setActiveDownloads((prev) => ({
         ...prev,
         [id]: {
           id,
           kind: 'episode',
+          animeSlug: params.animeSlug,
+          posterImage: params.posterImage,
+          seasonNumber: params.seasonNumber,
+          episodeNumber: params.episodeNumber,
+          audioTrack,
+          quality: params.quality || '720p',
           title: params.animeTitle,
           subtitle: `S${params.seasonNumber} · Ep ${params.episodeNumber} (${audioTrack.toUpperCase()})`,
-          progress: 1,
+          progress: 2,
           phase: 'preparing',
+          startedAt,
+          errorMessage: undefined,
         },
       }));
 
@@ -338,62 +434,217 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           ...params,
           audioTrack,
           signal: controller.signal,
-          onProgress: (percent, phase) => {
+          onProgress: (percent, phase, details) => {
             setActiveDownloads((prev) => {
               const existing = prev[id];
               if (!existing) return prev;
+              const elapsedSec = Math.max(0.4, (Date.now() - startedAt) / 1000);
+              const receivedBytes = details?.receivedBytes ?? existing.receivedBytes;
+              const speedBytesPerSec =
+                receivedBytes && receivedBytes > 0 ? receivedBytes / elapsedSec : existing.speedBytesPerSec;
               return {
                 ...prev,
-                [id]: { ...existing, progress: percent, phase },
+                [id]: {
+                  ...existing,
+                  progress: percent,
+                  phase,
+                  receivedBytes,
+                  estimatedTotalBytes: details?.estimatedTotalBytes ?? existing.estimatedTotalBytes,
+                  completedSegments: details?.completedSegments ?? existing.completedSegments,
+                  totalSegments: details?.totalSegments ?? existing.totalSegments,
+                  speedBytesPerSec,
+                },
               };
             });
           },
         });
+
         await refreshOfflineIndex();
-        notify(
-          'success',
-          `Saved ${params.animeTitle} Ep ${params.episodeNumber} for offline viewing.`
-        );
-      } catch (err) {
-        if (!controller.signal.aborted) {
-          const message =
-            err instanceof Error
-              ? err.message
-              : 'Unable to save this episode offline right now.';
-          notify('error', message);
-        }
-      } finally {
-        abortControllersRef.current.delete(id);
+        episodeParamsByIdRef.current.delete(id);
         setActiveDownloads((prev) => {
           if (!prev[id]) return prev;
           const next = { ...prev };
           delete next[id];
           return next;
         });
+
+        if (!suppressIndividualToast) {
+          notify(
+            'success',
+            `Saved ${params.animeTitle} Ep ${params.episodeNumber} for offline viewing.`
+          );
+        }
+      } catch (err) {
+        if (controller.signal.aborted) {
+          episodeParamsByIdRef.current.delete(id);
+          setActiveDownloads((prev) => {
+            if (!prev[id]) return prev;
+            const next = { ...prev };
+            delete next[id];
+            return next;
+          });
+        } else {
+          const message =
+            err instanceof Error
+              ? err.message
+              : 'Unable to save this episode offline right now.';
+          setActiveDownloads((prev) => {
+            const existing = prev[id];
+            if (!existing) return prev;
+            return {
+              ...prev,
+              [id]: {
+                ...existing,
+                phase: 'failed',
+                errorMessage: message,
+              },
+            };
+          });
+          if (!suppressIndividualToast) {
+            notify('error', message);
+          }
+        }
+      } finally {
+        abortControllersRef.current.delete(id);
       }
     },
     [isOnline, notify, refreshOfflineIndex]
   );
 
+  const pumpEpisodeQueue = useCallback(
+    (suppressIndividualToast = false) => {
+      const MAX_CONCURRENT = 2;
+      while (
+        runningEpisodesCountRef.current < MAX_CONCURRENT &&
+        episodeQueueRef.current.length > 0
+      ) {
+        const nextId = episodeQueueRef.current.shift();
+        if (!nextId) break;
+        if (!episodeParamsByIdRef.current.has(nextId)) continue;
+        runningEpisodesCountRef.current += 1;
+        void executeQueuedEpisode(nextId, suppressIndividualToast).finally(() => {
+          runningEpisodesCountRef.current = Math.max(0, runningEpisodesCountRef.current - 1);
+          pumpEpisodeQueue(suppressIndividualToast);
+        });
+      }
+    },
+    [executeQueuedEpisode]
+  );
+
+  const queueEpisodeBatchOffline = useCallback(
+    (episodes: Array<Omit<SaveOfflineEpisodeParams, 'signal' | 'onProgress'>>) => {
+      if (!isOnline) {
+        notify('error', 'Connect to the internet to download episodes.');
+        return;
+      }
+      if (!episodes.length) return;
+
+      const addedIds: string[] = [];
+      const initialActive: Record<string, ActiveOfflineDownload> = {};
+
+      for (const params of episodes) {
+        const audioTrack = params.audioTrack || 'sub';
+        const id = buildOfflineEpisodeKey(params.animeSlug, params.episodeId, audioTrack);
+        const alreadySaved = offlineEpisodes.some((ep) => ep.id === id);
+        if (alreadySaved) continue;
+        if (
+          abortControllersRef.current.has(id) ||
+          episodeQueueRef.current.includes(id)
+        ) {
+          continue;
+        }
+
+        episodeParamsByIdRef.current.set(id, { ...params, audioTrack });
+        episodeQueueRef.current.push(id);
+        addedIds.push(id);
+        initialActive[id] = {
+          id,
+          kind: 'episode',
+          animeSlug: params.animeSlug,
+          posterImage: params.posterImage,
+          seasonNumber: params.seasonNumber,
+          episodeNumber: params.episodeNumber,
+          audioTrack,
+          quality: params.quality || '720p',
+          title: params.animeTitle,
+          subtitle: `S${params.seasonNumber} · Ep ${params.episodeNumber} (${audioTrack.toUpperCase()})`,
+          progress: 0,
+          phase: 'queued',
+        };
+      }
+
+      if (addedIds.length === 0) {
+        notify('info', 'Selected episodes are already saved or downloading.');
+        return;
+      }
+
+      setActiveDownloads((prev) => ({ ...prev, ...initialActive }));
+      notify(
+        'success',
+        addedIds.length === 1
+          ? `Added Episode ${episodes[0].episodeNumber} to Downloads.`
+          : `Queued ${addedIds.length} episodes for offline download.`
+      );
+      pumpEpisodeQueue(addedIds.length > 1);
+    },
+    [isOnline, notify, offlineEpisodes, pumpEpisodeQueue]
+  );
+
+  const retryOfflineDownload = useCallback(
+    (id: string) => {
+      if (!episodeParamsByIdRef.current.has(id)) return;
+      if (episodeQueueRef.current.includes(id) || abortControllersRef.current.has(id)) return;
+      episodeQueueRef.current.push(id);
+      setActiveDownloads((prev) => {
+        const existing = prev[id];
+        if (!existing) return prev;
+        return {
+          ...prev,
+          [id]: {
+            ...existing,
+            phase: 'queued',
+            progress: 0,
+            errorMessage: undefined,
+          },
+        };
+      });
+      pumpEpisodeQueue(false);
+    },
+    [pumpEpisodeQueue]
+  );
+
   const saveEpisodeOffline = useCallback(
     async (params: Omit<SaveOfflineEpisodeParams, 'signal' | 'onProgress'>) => {
-      if (!firebaseUser) {
-        openSignInGate('offline_download');
+      if (!isOnline) {
+        notify('error', 'Connect to the internet to download new episodes.');
         return;
       }
-      if (
-        !requirePWAForOffline(
-          `Install the Sora app to save "${params.animeTitle} · Episode ${params.episodeNumber}" and watch offline inside the app.`,
-          () => {
-            void runEpisodeDownload(params);
-          }
-        )
-      ) {
-        return;
-      }
-      await runEpisodeDownload(params);
+      const audioTrack = params.audioTrack || 'sub';
+      const id = buildOfflineEpisodeKey(params.animeSlug, params.episodeId, audioTrack);
+      if (abortControllersRef.current.has(id) || episodeQueueRef.current.includes(id)) return;
+
+      episodeParamsByIdRef.current.set(id, { ...params, audioTrack });
+      episodeQueueRef.current.push(id);
+      setActiveDownloads((prev) => ({
+        ...prev,
+        [id]: {
+          id,
+          kind: 'episode',
+          animeSlug: params.animeSlug,
+          posterImage: params.posterImage,
+          seasonNumber: params.seasonNumber,
+          episodeNumber: params.episodeNumber,
+          audioTrack,
+          quality: params.quality || '720p',
+          title: params.animeTitle,
+          subtitle: `S${params.seasonNumber} · Ep ${params.episodeNumber} (${audioTrack.toUpperCase()})`,
+          progress: 1,
+          phase: 'queued',
+        },
+      }));
+      pumpEpisodeQueue(false);
     },
-    [firebaseUser, openSignInGate, requirePWAForOffline, runEpisodeDownload]
+    [isOnline, notify, pumpEpisodeQueue]
   );
 
   const runChapterDownload = useCallback(
@@ -745,7 +996,11 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       isOnline,
       isInstalled,
       isInstallable,
+      installAcceptedPending,
+      clearInstallPending,
       isIOS,
+      isAndroid,
+      isInAppBrowser,
       installPWA,
       pwaGate,
       openPWAGate,
@@ -757,12 +1012,18 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       storageSummary,
       activeDownloads,
       loadingOfflineIndex,
+      batchModalAnime,
+      openBatchDownloader,
+      closeBatchDownloader,
       getSavedEpisode,
       getSavedChapter,
       getSavedNovelChapter,
       getSavedNovelChaptersForSlug,
       getActiveDownload,
       saveEpisodeOffline,
+      queueEpisodeBatchOffline,
+      retryOfflineDownload,
+      cancelAllActiveDownloads,
       saveChapterOffline,
       saveNovelChapterOffline,
       saveNovelBatchOffline,
@@ -778,7 +1039,11 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       isOnline,
       isInstalled,
       isInstallable,
+      installAcceptedPending,
+      clearInstallPending,
       isIOS,
+      isAndroid,
+      isInAppBrowser,
       installPWA,
       pwaGate,
       openPWAGate,
@@ -790,12 +1055,18 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       storageSummary,
       activeDownloads,
       loadingOfflineIndex,
+      batchModalAnime,
+      openBatchDownloader,
+      closeBatchDownloader,
       getSavedEpisode,
       getSavedChapter,
       getSavedNovelChapter,
       getSavedNovelChaptersForSlug,
       getActiveDownload,
       saveEpisodeOffline,
+      queueEpisodeBatchOffline,
+      retryOfflineDownload,
+      cancelAllActiveDownloads,
       saveChapterOffline,
       saveNovelChapterOffline,
       saveNovelBatchOffline,

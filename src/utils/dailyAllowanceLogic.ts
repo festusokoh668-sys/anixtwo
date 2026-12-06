@@ -1,4 +1,4 @@
-export const DAILY_FREE_EPISODE_LIMIT = 10;
+export const DAILY_FREE_EPISODE_LIMIT = 2000;
 
 /**
  * Africa/Lagos (West Africa Time, WAT) is permanently UTC+1 (no DST).

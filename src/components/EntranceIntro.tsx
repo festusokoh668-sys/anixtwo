@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
 import {
+  SORA_LOWER_EXTRUDE_PATH,
+  SORA_LOWER_SPECULAR_PATH,
   SORA_LOWER_WING_PATH,
-  SORA_STAR_PATH,
+  SORA_UPPER_EXTRUDE_PATH,
+  SORA_UPPER_SPECULAR_PATH,
   SORA_UPPER_WING_PATH,
 } from './BrandLogo';
 
@@ -81,8 +83,13 @@ export function EntranceIntro({ onComplete }: EntranceIntroProps) {
     };
   }, [triggerExit]);
 
+  const tileBaseId = `sora-intro-tile-${uid}`;
+  const glassSheenId = `sora-intro-glass-${uid}`;
+  const tileClipId = `sora-intro-clip-${uid}`;
+  const rimGradId = `sora-intro-rim-${uid}`;
   const upperGradId = `sora-intro-upper-${uid}`;
   const lowerGradId = `sora-intro-lower-${uid}`;
+  const extrudeGradId = `sora-intro-extrude-${uid}`;
   const ringGradId = `sora-intro-ring-${uid}`;
 
   return (
@@ -169,27 +176,63 @@ export function EntranceIntro({ onComplete }: EntranceIntroProps) {
               className="h-16 w-16 drop-shadow-[0_12px_32px_rgba(16,185,129,0.42)] sm:h-20 sm:w-20"
             >
               <defs>
-                <linearGradient id={upperGradId} x1="8.5" y1="7.5" x2="25" y2="17.5" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stopColor="#A7F3D0" />
-                  <stop offset="48%" stopColor="#34D399" />
-                  <stop offset="100%" stopColor="#059669" />
+                <clipPath id={tileClipId}>
+                  <rect width="36" height="36" rx="9" />
+                </clipPath>
+                <linearGradient id={tileBaseId} x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#0E3B2B" />
+                  <stop offset="48%" stopColor="#061E15" />
+                  <stop offset="100%" stopColor="#020C08" />
                 </linearGradient>
-                <linearGradient id={lowerGradId} x1="11" y1="18.5" x2="27.5" y2="28.5" gradientUnits="userSpaceOnUse">
+                <linearGradient id={glassSheenId} x1="18" y1="0" x2="18" y2="18" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#ECFDF5" stopOpacity="0.14" />
+                  <stop offset="55%" stopColor="#6EE7B7" stopOpacity="0.03" />
+                  <stop offset="100%" stopColor="#04140E" stopOpacity="0" />
+                </linearGradient>
+                <linearGradient id={rimGradId} x1="2" y1="1" x2="34" y2="35" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#D1FAE5" stopOpacity="0.62" />
+                  <stop offset="35%" stopColor="#34D399" stopOpacity="0.34" />
+                  <stop offset="75%" stopColor="#065F46" stopOpacity="0.45" />
+                  <stop offset="100%" stopColor="#022C22" stopOpacity="0.65" />
+                </linearGradient>
+                <linearGradient id={upperGradId} x1="8" y1="7" x2="23" y2="17.5" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#FFFFFF" />
+                  <stop offset="24%" stopColor="#A7F3D0" />
+                  <stop offset="68%" stopColor="#10B981" />
+                  <stop offset="100%" stopColor="#047857" />
+                </linearGradient>
+                <linearGradient id={lowerGradId} x1="13" y1="18.5" x2="28" y2="29" gradientUnits="userSpaceOnUse">
                   <stop offset="0%" stopColor="#047857" />
-                  <stop offset="52%" stopColor="#10B981" />
-                  <stop offset="100%" stopColor="#6EE7B7" />
+                  <stop offset="34%" stopColor="#10B981" />
+                  <stop offset="76%" stopColor="#A7F3D0" />
+                  <stop offset="100%" stopColor="#ECFDF5" />
+                </linearGradient>
+                <linearGradient id={extrudeGradId} x1="9" y1="13" x2="27" y2="23" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#022C22" />
+                  <stop offset="50%" stopColor="#064E3B" />
+                  <stop offset="100%" stopColor="#022C22" />
                 </linearGradient>
               </defs>
 
-              <rect width="36" height="36" rx="9" fill="#082117" />
-              <rect
-                x="0.75"
-                y="0.75"
-                width="34.5"
-                height="34.5"
-                rx="8.25"
+              <rect width="36" height="36" rx="9" fill={`url(#${tileBaseId})`} />
+              <g clipPath={`url(#${tileClipId})`}>
+                <ellipse cx="18" cy="4.5" rx="22" ry="12" fill={`url(#${glassSheenId})`} />
+              </g>
+              <circle
+                cx="18"
+                cy="18"
+                r="13.2"
                 stroke="#34D399"
-                strokeOpacity="0.4"
+                strokeOpacity="0.16"
+                strokeWidth="0.55"
+              />
+              <rect
+                x="0.65"
+                y="0.65"
+                width="34.7"
+                height="34.7"
+                rx="8.35"
+                stroke={`url(#${rimGradId})`}
                 strokeWidth="1.2"
               />
 
@@ -197,7 +240,7 @@ export function EntranceIntro({ onComplete }: EntranceIntroProps) {
               <path
                 d={SORA_UPPER_WING_PATH}
                 stroke="#A7F3D0"
-                strokeWidth="0.9"
+                strokeWidth="0.85"
                 strokeLinejoin="round"
                 fill="none"
                 className="sora-crest-stroke"
@@ -205,29 +248,35 @@ export function EntranceIntro({ onComplete }: EntranceIntroProps) {
               <path
                 d={SORA_LOWER_WING_PATH}
                 stroke="#6EE7B7"
-                strokeWidth="0.9"
+                strokeWidth="0.85"
                 strokeLinejoin="round"
                 fill="none"
                 className="sora-crest-stroke"
               />
 
-              {/* Sculpted gradient ribbon fills */}
-              <path
-                d={SORA_UPPER_WING_PATH}
-                fill={`url(#${upperGradId})`}
-                className="sora-wing-fill"
-              />
-              <path
-                d={SORA_LOWER_WING_PATH}
-                fill={`url(#${lowerGradId})`}
-                className="sora-wing-fill"
-              />
-
-              <path
-                d={SORA_STAR_PATH}
-                fill="#ECFDF5"
-                className="sora-star-pop"
-              />
+              {/* 3D extruded bevel thickness & precision-lit wings */}
+              <g className="sora-wing-fill">
+                <path d={SORA_UPPER_EXTRUDE_PATH} fill={`url(#${extrudeGradId})`} />
+                <path d={SORA_LOWER_EXTRUDE_PATH} fill={`url(#${extrudeGradId})`} />
+                <path d={SORA_UPPER_WING_PATH} fill={`url(#${upperGradId})`} />
+                <path d={SORA_LOWER_WING_PATH} fill={`url(#${lowerGradId})`} />
+                <path
+                  d={SORA_UPPER_SPECULAR_PATH}
+                  stroke="#FFFFFF"
+                  strokeOpacity="0.82"
+                  strokeWidth="0.46"
+                  strokeLinecap="round"
+                  fill="none"
+                />
+                <path
+                  d={SORA_LOWER_SPECULAR_PATH}
+                  stroke="#ECFDF5"
+                  strokeOpacity="0.62"
+                  strokeWidth="0.46"
+                  strokeLinecap="round"
+                  fill="none"
+                />
+              </g>
             </svg>
           </div>
         </div>
@@ -250,16 +299,6 @@ export function EntranceIntro({ onComplete }: EntranceIntroProps) {
           <div className="sora-progress-fill h-full w-full rounded-full bg-gradient-to-r from-[#047857] via-[#10B981] to-[#A7F3D0]" />
         </div>
       </div>
-
-      {/* Skip Intro Action */}
-      <button
-        type="button"
-        onClick={triggerExit}
-        className="absolute right-5 bottom-6 z-20 inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-emerald-400/25 bg-[#082117]/80 px-4 py-2 text-xs font-semibold text-emerald-100 backdrop-blur-md transition-colors hover:border-emerald-400/50 hover:bg-[#0C2E20] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 sm:right-8 sm:bottom-8 cursor-pointer"
-      >
-        <span>Enter Sora</span>
-        <ArrowRight className="h-3.5 w-3.5 text-emerald-400" />
-      </button>
     </div>
   );
 }

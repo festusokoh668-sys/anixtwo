@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { LibraryProvider } from './context/LibraryContext';
 import { MangaProvider } from './context/MangaContext';
@@ -12,8 +12,8 @@ import { Footer } from './components/Footer';
 import { ToastContainer } from './components/ToastContainer';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { OfflineIndicator, PWAInstallGateModal } from './components/PWAInstallUI';
+import { BatchDownloadModal } from './components/BatchDownloadModal';
 import { EntranceIntro } from './components/EntranceIntro';
-import { WelcomeAllowanceModal } from './components/WelcomeAllowanceModal';
 import { SignInGateModal } from './components/SignInGateModal';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { HomePage } from './pages/HomePage';
@@ -37,6 +37,7 @@ import {
   computeHorizontalWheelScroll,
   findHorizontalScrollContainer,
 } from './utils/horizontalWheelScroll';
+import { resolveSearchReturnPath, shouldHideNavChrome } from './utils/routeChromeLogic';
 
 const WATCH_ORIGIN_STORAGE_KEY = 'anix_watch_origin';
 
@@ -88,6 +89,11 @@ function AppShell() {
     search: window.location.search || '',
   }));
   const [watchOrigin, setWatchOrigin] = useState<WatchOriginState | null>(() => readStoredWatchOrigin());
+  const searchReturnPathRef = useRef<string>(
+    typeof window !== 'undefined' && !window.location.pathname.startsWith('/search')
+      ? `${window.location.pathname || '/'}${window.location.search || ''}`
+      : '/'
+  );
 
   useEffect(() => {
     const onPopState = () => {
@@ -145,6 +151,10 @@ function AppShell() {
       const currentFull = `${window.location.pathname || '/'}${window.location.search || ''}`;
       const targetFull = `${url.pathname}${url.search}`;
 
+      if (!window.location.pathname.startsWith('/search') && url.pathname.startsWith('/search')) {
+        searchReturnPathRef.current = currentFull;
+      }
+
       // Remember the exact origin page & scroll position whenever starting playback from outside /watch/
       if (!window.location.pathname.startsWith('/watch/') && url.pathname.startsWith('/watch/')) {
         const origin: WatchOriginState = {
@@ -189,11 +199,18 @@ function AppShell() {
     [watchOrigin, navigate]
   );
 
+  const handleReturnFromSearch = useCallback(() => {
+    const target = resolveSearchReturnPath(searchReturnPathRef.current, '/');
+    navigate(target);
+  }, [navigate]);
+
   const { pathname, search } = locationState;
 
   useKeyboardShortcuts({
     pathname,
-    onOpenSearch: () => setSearchOverlayOpen(true),
+    onOpenSearch: () => {
+      if (pathname !== '/search') setSearchOverlayOpen(true);
+    },
     onToggleHelp: () => setShortcutsModalOpen((prev) => !prev),
     onCloseModals: () => {
       setSearchOverlayOpen(false);
@@ -202,7 +219,7 @@ function AppShell() {
     onNavigate: navigate,
   });
 
-  const isReader = pathname.startsWith('/read/') || pathname.startsWith('/read-novel/');
+  const hideNavChrome = shouldHideNavChrome(pathname);
 
   const renderRoute = () => {
     if (pathname === '/' || pathname === '') {
@@ -233,7 +250,13 @@ function AppShell() {
       return <BrowsePage mode="genres" initialSearch={search} onNavigate={navigate} />;
     }
     if (pathname === '/search') {
-      return <SearchPage initialSearch={search} onNavigate={navigate} />;
+      return (
+        <SearchPage
+          initialSearch={search}
+          onNavigate={navigate}
+          onBack={handleReturnFromSearch}
+        />
+      );
     }
     if (pathname === '/my-list') {
       return <MyListPage onNavigate={navigate} />;
@@ -306,7 +329,7 @@ function AppShell() {
 
   return (
     <div className="min-h-screen bg-[#04140E] text-slate-100 flex flex-col overflow-x-clip">
-      {!isReader && (
+      {!hideNavChrome && (
         <Navbar
           currentPath={pathname}
           onNavigate={navigate}
@@ -314,8 +337,8 @@ function AppShell() {
         />
       )}
       <div className="flex-1">{renderRoute()}</div>
-      {!isReader && <Footer onNavigate={navigate} onReplayIntro={() => setIntroActive(true)} />}
-      {!isReader && <MobileBottomNav currentPath={pathname} onNavigate={navigate} />}
+      {!hideNavChrome && <Footer onNavigate={navigate} onReplayIntro={() => setIntroActive(true)} />}
+      {!hideNavChrome && <MobileBottomNav currentPath={pathname} onNavigate={navigate} />}
       <SearchOverlay
         open={searchOverlayOpen}
         onClose={() => setSearchOverlayOpen(false)}
@@ -325,9 +348,9 @@ function AppShell() {
         open={shortcutsModalOpen}
         onClose={() => setShortcutsModalOpen(false)}
       />
-      <WelcomeAllowanceModal blocked={introActive} />
       <SignInGateModal onNavigate={navigate} />
       <PWAInstallGateModal />
+      <BatchDownloadModal onNavigate={navigate} />
       <OfflineIndicator onNavigate={navigate} />
       <ToastContainer />
       {introActive && <EntranceIntro onComplete={() => setIntroActive(false)} />}

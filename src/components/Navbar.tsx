@@ -20,6 +20,7 @@ const NAV_LINKS = [
   { label: 'Manga & Novels', path: '/manga' },
   { label: 'Downloads', path: '/downloads' },
   { label: 'Watchlist', path: '/my-list' },
+  { label: 'Profile', path: '/profile' },
 ];
 
 export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
@@ -94,7 +95,7 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
         </a>
 
         {/* Zone 2: Primary MovieBox-Inspired Navigation Links */}
-        <nav className="hidden lg:flex items-center gap-5 xl:gap-6" aria-label="Main navigation">
+        <nav className="hidden lg:flex items-center gap-4 xl:gap-6" aria-label="Main navigation">
           {NAV_LINKS.map((link) => {
             const active = isNavLinkActive(link.path);
             return (

@@ -11,10 +11,12 @@ import {
   Loader2,
   LogOut,
   Save,
+  Share2,
   Shield,
   Star,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
+import { ShareAppModal } from '../components/ShareAppModal';
 import { PRESET_AVATARS } from '../data/animeCatalog';
 import { useAuth } from '../context/AuthContext';
 import { useLibrary } from '../context/LibraryContext';
@@ -39,7 +41,6 @@ import {
   getPersonalizedRecommendations,
 } from '../utils/catalogLogic';
 import {
-  DAILY_FREE_EPISODE_LIMIT,
   resolvePremiumPricingForCountry,
   SUPPORTED_PRICING_COUNTRIES,
   type CountryPricingTier,
@@ -132,6 +133,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
   const [premiumNote, setPremiumNote] = useState('');
   const [submittingPremium, setSubmittingPremium] = useState(false);
   const [myPremiumApps, setMyPremiumApps] = useState<PremiumApplicationEntry[]>([]);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
 
   useEffect(() => {
     if (profile) {
@@ -426,29 +428,54 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
 
   if (!loading && !firebaseUser) {
     return (
-      <main className="min-h-screen bg-[#04140E] pt-28 pb-20 px-4">
-        <div className="max-w-lg mx-auto py-8 text-center space-y-4">
-          <h1 className="font-display text-2xl font-bold text-white">Member Profile</h1>
-          <p className="text-sm text-slate-400">
-            Sign in to sync Continue Watching across devices, unlock personalized anime recommendations, manage your Watchlist, and customize your account.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-5 pt-1">
-            <button
-              type="button"
-              onClick={() => onNavigate('/login')}
-              className="p-0 bg-transparent border-0 text-sm font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('/register')}
-              className="p-0 bg-transparent border-0 text-sm font-medium text-white hover:text-madder-300 cursor-pointer"
-            >
-              Create Account
-            </button>
+      <main className="min-h-screen bg-[#04140E] pt-28 pb-24 px-4">
+        <div className="max-w-lg mx-auto py-8 text-center space-y-6">
+          <div className="space-y-3">
+            <h1 className="font-display text-2xl font-bold text-white">Member Profile</h1>
+            <p className="text-sm text-slate-400">
+              Sign in to sync Continue Watching across devices, unlock personalized anime recommendations, manage your Watchlist, and customize your account.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-5 pt-1">
+              <button
+                type="button"
+                onClick={() => onNavigate('/login')}
+                className="px-5 py-2.5 rounded-lg bg-madder-600 hover:bg-madder-500 border-0 text-sm font-semibold text-white cursor-pointer transition-colors"
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('/register')}
+                className="px-5 py-2.5 rounded-lg border border-emerald-400/25 bg-[#082117] hover:bg-[#0C2E20] text-sm font-medium text-white cursor-pointer transition-colors"
+              >
+                Create Account
+              </button>
+            </div>
           </div>
+
+          <section className="rounded-2xl border border-emerald-400/20 bg-[#082117] p-5 text-left flex items-center justify-between gap-4">
+            <div className="min-w-0 space-y-1">
+              <h2 className="font-display text-base font-semibold text-white">Share Sora</h2>
+              <p className="text-xs text-slate-400">
+                Invite friends to stream anime, read manga, and explore novels on Sora.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShareModalOpen(true)}
+              className="inline-flex items-center gap-2 rounded-xl bg-madder-600 hover:bg-madder-500 px-4 py-2.5 text-xs font-semibold text-white shrink-0 border-0 cursor-pointer transition-colors"
+            >
+              <Share2 className="w-4 h-4" />
+              <span>Share App</span>
+            </button>
+          </section>
         </div>
+
+        <ShareAppModal
+          open={shareModalOpen}
+          onClose={() => setShareModalOpen(false)}
+          onCopied={() => notify('success', 'Sora link copied to clipboard.')}
+        />
       </main>
     );
   }
@@ -559,12 +586,12 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                 )}
                 {!isAdmin && !isVerifiedStudent && studentVerificationStatus === 'pending' && (
                   <span className="text-[11px] font-semibold text-amber-400">
-                    Student Access Pending · {DAILY_FREE_EPISODE_LIMIT} Free Episodes/Day
+                    Student Access Pending
                   </span>
                 )}
                 {!isAdmin && !isVerifiedStudent && studentVerificationStatus !== 'pending' && (
                   <span className="text-[11px] font-medium text-slate-400">
-                    Regular Member · {DAILY_FREE_EPISODE_LIMIT} Free Episodes/Day (Resets 8:00 AM WAT)
+                    Sora Member
                   </span>
                 )}
               </div>
@@ -579,6 +606,14 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-5">
+            <button
+              type="button"
+              onClick={() => setShareModalOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-emerald-400/25 bg-[#082117] hover:bg-[#0C2E20] px-3.5 py-2 text-xs sm:text-sm font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+            >
+              <Share2 className="w-4 h-4 text-madder-400" />
+              <span>Share App</span>
+            </button>
             <button
               type="button"
               onClick={() => setActiveSection('membership')}
@@ -627,6 +662,27 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               <span>Sign Out</span>
             </button>
           </div>
+        </section>
+
+        {/* Share Sora Card */}
+        <section className="rounded-2xl border border-emerald-400/20 bg-[#082117] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <BrandLogo size={38} />
+            <div className="min-w-0">
+              <h2 className="font-display text-base font-bold text-white">Share Sora with Friends</h2>
+              <p className="text-xs text-slate-400">
+                Send the official Sora link via WhatsApp, Telegram, X, Facebook, Messages, or copy it directly.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShareModalOpen(true)}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-madder-600 hover:bg-madder-500 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shrink-0 border-0 cursor-pointer transition-colors"
+          >
+            <Share2 className="w-4 h-4" />
+            <span>Share App</span>
+          </button>
         </section>
 
         {/* Continue Watching Rail */}
@@ -963,7 +1019,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                 </div>
 
                 <ul className="mt-4 space-y-1.5 text-xs text-slate-300">
-                  <li>· Unlimited daily anime episode streaming without the 10-episode daily cap</li>
+                  <li>· Unlimited anime streaming with priority member support</li>
                   <li>· Full 1080p, 720p, 480p, 360p, 240p &amp; Auto adaptive video quality</li>
                   <li>· Synchronized Watch Parties, Manga Reader &amp; Novels Library</li>
                 </ul>
@@ -1098,7 +1154,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                         Access Request Pending Admin Review
                       </p>
                       <p className="text-xs text-slate-400">
-                        Until an administrator approves your request, your account continues with the standard {DAILY_FREE_EPISODE_LIMIT} free episodes per day (resetting at 8:00 AM WAT).
+                        Your account remains active with full standard Sora access while an administrator reviews your request.
                       </p>
                     </div>
                   ) : studentVerificationStatus === 'rejected' ? (
@@ -1483,6 +1539,12 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
           onViewAll={() => onNavigate('/discover')}
         />
       </div>
+
+      <ShareAppModal
+        open={shareModalOpen}
+        onClose={() => setShareModalOpen(false)}
+        onCopied={() => notify('success', 'Sora link copied to clipboard.')}
+      />
     </main>
   );
 }

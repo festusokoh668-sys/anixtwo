@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Flame, Home, Loader2, Search, X } from 'lucide-react';
+import { ArrowLeft, Clock, Download, Flame, Loader2, Search, X } from 'lucide-react';
 import { POPULAR_ANIME_SEARCHES } from '../data/animeCatalog';
 import { useLibrary } from '../context/LibraryContext';
+import { useOffline } from '../context/OfflineContext';
 import type { Anime } from '../types/anime';
 import {
   mapAniListMediaToAnime,
@@ -27,6 +28,7 @@ export function SearchOverlay({ open, onClose, onNavigate }: SearchOverlayProps)
     clearRecentSearches,
     cacheExternalAnime,
   } = useLibrary();
+  const { openBatchDownloader } = useOffline();
 
   const [query, setQuery] = useState('');
   const [liveResults, setLiveResults] = useState<Anime[]>([]);
@@ -141,11 +143,11 @@ export function SearchOverlay({ open, onClose, onNavigate }: SearchOverlayProps)
       role="dialog"
       aria-modal="true"
       aria-label="Search Sora anime catalog"
-      className="fixed inset-0 z-[60] bg-[#04140E]/92 backdrop-blur-md overflow-y-auto"
+      className="fixed inset-0 z-[60] bg-[#04140E] overflow-y-auto"
     >
       <div className="max-w-5xl mx-auto px-4 sm:px-8 py-6 sm:py-10 space-y-8">
         {/* Top Search Bar */}
-        <form onSubmit={handleSubmit} className="flex items-center gap-3">
+        <form onSubmit={handleSubmit} className="flex items-center gap-3 border-b border-emerald-400/20 focus-within:border-madder-400 transition-colors pb-1">
           <div className="relative flex-1">
             <Search className="w-5 h-5 text-madder-400 absolute left-0 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -176,15 +178,12 @@ export function SearchOverlay({ open, onClose, onNavigate }: SearchOverlayProps)
           </button>
           <button
             type="button"
-            aria-label="Go to Home"
-            onClick={() => {
-              onClose();
-              onNavigate('/');
-            }}
-            className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-sm font-semibold text-slate-200 hover:text-madder-400 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            aria-label="Close search"
+            onClick={onClose}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#082117] border border-emerald-400/20 text-xs sm:text-sm font-semibold text-slate-200 hover:text-white hover:border-madder-400/50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Home className="w-4 h-4" />
-            <span>Home</span>
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back</span>
           </button>
         </form>
 
@@ -273,13 +272,15 @@ export function SearchOverlay({ open, onClose, onNavigate }: SearchOverlayProps)
             {suggestions.length > 0 && (
               <div className="divide-y divide-white/[0.06]">
                 {suggestions.map((item) => (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
-                    onClick={() => openDetails(item)}
-                    className="w-full flex items-center justify-between gap-3 py-2.5 bg-transparent border-0 hover:text-madder-300 text-left transition-colors cursor-pointer"
+                    className="w-full flex items-center justify-between gap-3 py-2.5"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => openDetails(item)}
+                      className="flex items-center gap-3 min-w-0 flex-1 bg-transparent border-0 p-0 text-left hover:text-madder-300 transition-colors cursor-pointer"
+                    >
                       <img
                         src={item.posterImage || item.fallbackPosterImage || ''}
                         alt={item.title}
@@ -300,11 +301,25 @@ export function SearchOverlay({ open, onClose, onNavigate }: SearchOverlayProps)
                           {item.alternativeTitle} · {item.genres.join(', ')}
                         </p>
                       </div>
+                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        aria-label={`Download ${item.title}`}
+                        title={`Download ${item.title} episodes`}
+                        onClick={() => {
+                          if (query.trim()) addRecentSearch(query.trim());
+                          openBatchDownloader(item);
+                        }}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#0C2E20] hover:bg-madder-600 text-emerald-200 hover:text-white border border-emerald-400/30 transition-colors cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="text-xs font-mono text-amber-300 tabular-nums shrink-0">
+                        {item.communityRating.toFixed(1)} ★
+                      </span>
                     </div>
-                    <span className="text-xs font-mono text-amber-300 shrink-0">
-                      {item.communityRating.toFixed(1)} ★
-                    </span>
-                  </button>
+                  </div>
                 ))}
               </div>
             )}

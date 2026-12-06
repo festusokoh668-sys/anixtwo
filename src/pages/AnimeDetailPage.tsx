@@ -71,6 +71,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
     getActiveDownload,
     saveEpisodeOffline,
     cancelOfflineDownload,
+    openBatchDownloader,
   } = useOffline();
 
   const [loadingExternal, setLoadingExternal] = useState(false);
@@ -609,6 +610,15 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                   className={`w-4 h-4 ${watchlistEntry?.isFavorite ? 'fill-current' : ''}`}
                 />
                 <span>{watchlistEntry?.isFavorite ? 'Favourited' : 'Favourite'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openBatchDownloader(anime)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C2E20] hover:bg-madder-600/30 border border-emerald-400/30 hover:border-madder-500/60 px-3 py-1.5 text-sm font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-madder-400" />
+                <span>Download</span>
               </button>
 
               <button

@@ -1,20 +1,29 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertCircle,
   BookOpen,
   BookText,
   ChevronDown,
   ChevronUp,
+  Clock,
   Download,
   Film,
   HardDrive,
   Play,
+  RotateCcw,
   Smartphone,
+  Star,
   Trash2,
   WifiOff,
   X,
 } from 'lucide-react';
+import { useLibrary } from '../context/LibraryContext';
 import { useOffline } from '../context/OfflineContext';
 import type { OfflineNovelChapterRecord } from '../lib/offlineStorage';
+import {
+  formatDownloadSpeed,
+  pickOtherDownloadableAnime,
+} from '../utils/batchDownloadLogic';
 import { formatOfflineBytes } from '../utils/offlineManifestLogic';
 
 interface DownloadsPageProps {
@@ -31,18 +40,21 @@ interface GroupedOfflineNovel {
 }
 
 export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
+  const { catalog } = useLibrary();
   const {
     isOnline,
     isInstalled,
     isInstallable,
     installPWA,
     openPWAGate,
-    requirePWAForOffline,
     offlineEpisodes,
     offlineChapters,
     offlineNovelChapters,
     storageSummary,
     activeDownloads,
+    openBatchDownloader,
+    retryOfflineDownload,
+    cancelAllActiveDownloads,
     removeOfflineEpisode,
     removeOfflineChapter,
     removeOfflineNovelChapter,
@@ -54,8 +66,58 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
   const [tab, setTab] = useState<'episodes' | 'manga' | 'novels'>('episodes');
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [expandedNovelSlugs, setExpandedNovelSlugs] = useState<Record<string, boolean>>({});
+  const [showAllQueue, setShowAllQueue] = useState(false);
 
-  const activeList = useMemo(() => Object.values(activeDownloads), [activeDownloads]);
+  const activeList = useMemo(() => {
+    const orderRank: Record<string, number> = {
+      downloading: 0,
+      saving: 1,
+      preparing: 2,
+      failed: 3,
+      queued: 4,
+    };
+    return Object.values(activeDownloads).sort((a, b) => {
+      const rankDiff = (orderRank[a.phase] ?? 5) - (orderRank[b.phase] ?? 5);
+      if (rankDiff !== 0) return rankDiff;
+      return (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0);
+    });
+  }, [activeDownloads]);
+
+  const savedAnimeSlugs = useMemo(
+    () => new Set(offlineEpisodes.map((ep) => ep.animeSlug)),
+    [offlineEpisodes]
+  );
+
+  const activeAnimeSlugs = useMemo(
+    () =>
+      new Set(
+        activeList
+          .map((dl) => dl.animeSlug)
+          .filter((slug): slug is string => Boolean(slug))
+      ),
+    [activeList]
+  );
+
+  const otherAnimeToDownload = useMemo(
+    () => pickOtherDownloadableAnime(catalog, savedAnimeSlugs, activeAnimeSlugs, 8),
+    [catalog, savedAnimeSlugs, activeAnimeSlugs]
+  );
+
+  const activeRunningOrFailed = useMemo(
+    () => activeList.filter((d) => d.phase !== 'queued'),
+    [activeList]
+  );
+
+  const queuedOnlyList = useMemo(
+    () => activeList.filter((d) => d.phase === 'queued'),
+    [activeList]
+  );
+
+  const visibleQueueList = useMemo(() => {
+    if (showAllQueue || queuedOnlyList.length <= 4) return activeList;
+    return [...activeRunningOrFailed, ...queuedOnlyList.slice(0, 4)];
+  }, [activeList, activeRunningOrFailed, queuedOnlyList, showAllQueue]);
+
   const totalSaved =
     offlineEpisodes.length + offlineChapters.length + offlineNovelChapters.length;
 
@@ -86,60 +148,33 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
   const handleOpenEpisodeOffline = (
     animeSlug: string,
     episodeId: string,
-    audioTrack: 'sub' | 'dub',
-    title: string
+    audioTrack: 'sub' | 'dub'
   ) => {
     const targetUrl = `/watch/${encodeURIComponent(animeSlug)}/${encodeURIComponent(
       episodeId
     )}?offline=1&audio=${audioTrack}`;
-    if (
-      !requirePWAForOffline(
-        `Install the Sora app to watch "${title}" offline inside the app.`,
-        () => onNavigate(targetUrl)
-      )
-    ) {
-      return;
-    }
     onNavigate(targetUrl);
   };
 
   const handleOpenChapterOffline = (
     mangaSlug: string,
-    chapterId: string,
-    title: string
+    chapterId: string
   ) => {
     const targetUrl = `/read/${encodeURIComponent(mangaSlug)}/${encodeURIComponent(
       chapterId
     )}?offline=1`;
-    if (
-      !requirePWAForOffline(
-        `Install the Sora app to read "${title}" offline inside the app.`,
-        () => onNavigate(targetUrl)
-      )
-    ) {
-      return;
-    }
     onNavigate(targetUrl);
   };
 
   const handleOpenNovelOffline = (
     novelSlug: string,
     chapterId: string,
-    sourceId: string,
-    title: string
+    sourceId: string
   ) => {
     const srcPart = sourceId ? `&source=${encodeURIComponent(sourceId)}` : '';
     const targetUrl = `/read-novel/${encodeURIComponent(novelSlug)}/${encodeURIComponent(
       chapterId
     )}?offline=1${srcPart}`;
-    if (
-      !requirePWAForOffline(
-        `Install the Sora app to read "${title}" offline inside the app.`,
-        () => onNavigate(targetUrl)
-      )
-    ) {
-      return;
-    }
     onNavigate(targetUrl);
   };
 
@@ -241,45 +276,184 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
           </section>
         )}
 
-        {/* Active Downloads Progress List */}
+        {/* Active Downloads Progress & Queue Details */}
         {activeList.length > 0 && (
-          <section className="space-y-2.5">
-            <h2 className="text-xs font-mono uppercase tracking-wider text-slate-400">
-              Downloading ({activeList.length})
-            </h2>
-            <div className="space-y-2">
-              {activeList.map((dl) => (
-                <div
-                  key={dl.id}
-                  className="rounded-lg border border-emerald-400/20 bg-[#082117] px-4 py-3 flex items-center justify-between gap-4"
+          <section className="space-y-3" aria-label="Active downloads queue">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-xs font-mono uppercase tracking-wider text-madder-300 font-semibold">
+                  Download Queue ({activeList.length})
+                </h2>
+                <span className="text-[11px] font-mono text-slate-400">
+                  {activeList.filter((d) => d.phase === 'downloading' || d.phase === 'preparing' || d.phase === 'saving').length} active
+                  {' · '}
+                  {activeList.filter((d) => d.phase === 'queued').length} queued
+                </span>
+              </div>
+              {activeList.length > 1 && (
+                <button
+                  type="button"
+                  onClick={cancelAllActiveDownloads}
+                  className="text-xs font-medium text-slate-400 hover:text-amber-300 bg-transparent border-0 p-0 cursor-pointer"
                 >
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-white truncate">
-                        {dl.title} — <span className="text-slate-400 font-normal">{dl.subtitle}</span>
-                      </span>
-                      <span className="font-mono text-madder-400 tabular-nums shrink-0">
-                        {dl.phase === 'preparing' ? 'Preparing...' : `${dl.progress}%`}
-                      </span>
+                  Cancel All
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              {visibleQueueList.map((dl) => {
+                const speedLabel = formatDownloadSpeed(dl.speedBytesPerSec);
+                const receivedLabel = dl.receivedBytes ? formatOfflineBytes(dl.receivedBytes) : '';
+                const totalEstLabel = dl.estimatedTotalBytes
+                  ? formatOfflineBytes(dl.estimatedTotalBytes)
+                  : '';
+                const segmentLabel =
+                  dl.totalSegments && dl.totalSegments > 1
+                    ? `${dl.completedSegments ?? 0}/${dl.totalSegments} segments`
+                    : '';
+
+                return (
+                  <div
+                    key={dl.id}
+                    className={`rounded-xl border px-3.5 py-3 flex items-center justify-between gap-3.5 bg-[#082117] ${
+                      dl.phase === 'failed'
+                        ? 'border-amber-500/35'
+                        : dl.phase === 'queued'
+                        ? 'border-emerald-400/15 opacity-90'
+                        : 'border-emerald-400/30'
+                    }`}
+                  >
+                    {/* Thumbnail */}
+                    <div className="w-11 h-15 rounded-lg overflow-hidden bg-[#0C2E20] shrink-0 hidden xs:block sm:block">
+                      {dl.posterImage ? (
+                        <img
+                          src={dl.posterImage}
+                          alt={dl.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-slate-500">
+                          <Film className="w-4 h-4" />
+                        </div>
+                      )}
                     </div>
-                    <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
-                      <div
-                        className="h-full bg-madder-500 transition-all duration-200"
-                        style={{ width: `${Math.max(4, dl.progress)}%` }}
-                      />
+
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0 flex items-center gap-2">
+                          <span className="font-semibold text-white truncate">{dl.title}</span>
+                          <span className="text-slate-400 font-mono text-[11px] shrink-0">
+                            {dl.subtitle}
+                            {dl.quality ? ` · ${dl.quality}` : ''}
+                          </span>
+                        </div>
+                        <span
+                          className={`font-mono text-[11px] tabular-nums shrink-0 font-semibold ${
+                            dl.phase === 'failed'
+                              ? 'text-amber-300'
+                              : dl.phase === 'queued'
+                              ? 'text-slate-400'
+                              : 'text-madder-400'
+                          }`}
+                        >
+                          {dl.phase === 'queued'
+                            ? 'Queued'
+                            : dl.phase === 'preparing'
+                            ? 'Preparing...'
+                            : dl.phase === 'saving'
+                            ? 'Saving...'
+                            : dl.phase === 'failed'
+                            ? 'Failed'
+                            : `${dl.progress}%`}
+                        </span>
+                      </div>
+
+                      <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-200 ${
+                            dl.phase === 'failed'
+                              ? 'bg-amber-500'
+                              : dl.phase === 'queued'
+                              ? 'bg-slate-500/40'
+                              : 'bg-madder-500'
+                          }`}
+                          style={{
+                            width: `${dl.phase === 'queued' ? 0 : Math.max(4, dl.progress)}%`,
+                          }}
+                        />
+                      </div>
+
+                      {/* Detailed Telemetry Row */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+                        {dl.phase === 'failed' ? (
+                          <span className="inline-flex items-center gap-1 text-amber-300/90 truncate">
+                            <AlertCircle className="w-3 h-3 shrink-0" />
+                            <span className="truncate">
+                              {dl.errorMessage || 'Download interrupted.'}
+                            </span>
+                          </span>
+                        ) : dl.phase === 'queued' ? (
+                          <span className="inline-flex items-center gap-1 text-slate-400">
+                            <Clock className="w-3 h-3" />
+                            <span>Waiting in queue</span>
+                          </span>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                            {receivedLabel && (
+                              <span>
+                                {receivedLabel}
+                                {totalEstLabel ? ` / ~${totalEstLabel}` : ''}
+                              </span>
+                            )}
+                            {segmentLabel && <span>{segmentLabel}</span>}
+                            {speedLabel && <span className="text-emerald-300">{speedLabel}</span>}
+                            {!receivedLabel && !segmentLabel && (
+                              <span>Connecting to media stream...</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {dl.phase === 'failed' && dl.kind === 'episode' && (
+                        <button
+                          type="button"
+                          onClick={() => retryOfflineDownload(dl.id)}
+                          aria-label={`Retry download for ${dl.title}`}
+                          title="Retry download"
+                          className="p-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/30 text-amber-300 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => cancelOfflineDownload(dl.id)}
+                        aria-label={`Cancel download for ${dl.title}`}
+                        title="Remove from queue"
+                        className="p-1.5 bg-transparent border-0 text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => cancelOfflineDownload(dl.id)}
-                    aria-label={`Cancel download for ${dl.title}`}
-                    className="p-1.5 bg-transparent border-0 text-slate-400 hover:text-white cursor-pointer shrink-0"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
+            {queuedOnlyList.length > 4 && (
+              <button
+                type="button"
+                onClick={() => setShowAllQueue((prev) => !prev)}
+                className="w-full py-2 rounded-lg border border-emerald-400/20 bg-[#082117] hover:bg-[#0C2E20] text-xs font-medium text-emerald-200 hover:text-white transition-colors cursor-pointer"
+              >
+                {showAllQueue
+                  ? 'Show Fewer Queued Episodes'
+                  : `Show All ${queuedOnlyList.length} Queued Episodes`}
+              </button>
+            )}
           </section>
         )}
 
@@ -380,8 +554,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                           handleOpenEpisodeOffline(
                             ep.animeSlug,
                             ep.episodeId,
-                            ep.audioTrack,
-                            `${ep.animeTitle} Ep ${ep.episodeNumber}`
+                            ep.audioTrack
                           )
                         }
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
@@ -461,8 +634,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                         onClick={() =>
                           handleOpenChapterOffline(
                             ch.mangaSlug,
-                            ch.chapterId,
-                            `${ch.mangaTitle} Ch. ${ch.chapterNumber}`
+                            ch.chapterId
                           )
                         }
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
@@ -552,8 +724,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                           handleOpenNovelOffline(
                             book.novelSlug,
                             first.chapterId,
-                            first.sourceId,
-                            `${book.novelTitle} Ch. ${first.chapterNumber}`
+                            first.sourceId
                           )
                         }
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
@@ -605,8 +776,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                               handleOpenNovelOffline(
                                 ch.novelSlug,
                                 ch.chapterId,
-                                ch.sourceId,
-                                `${ch.novelTitle} Ch. ${ch.chapterNumber}`
+                                ch.sourceId
                               )
                             }
                             className="min-w-0 flex-1 text-left bg-transparent border-0 p-0 text-slate-200 hover:text-madder-300 cursor-pointer truncate"
@@ -637,6 +807,96 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
               );
             })}
           </div>
+        )}
+        {/* Other Anime You Can Download */}
+        {isOnline && otherAnimeToDownload.length > 0 && (
+          <section className="pt-4 border-t border-emerald-400/15 space-y-4" aria-label="Other anime you can download">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg sm:text-xl font-bold text-white">
+                  Other Anime to Download
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Pick any title below to download episodes in 50-episode packs (1–50, 51–100)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('/anime')}
+                className="text-xs font-semibold text-madder-400 hover:text-madder-300 bg-transparent border-0 p-0 cursor-pointer"
+              >
+                Explore All Anime →
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
+              {otherAnimeToDownload.map((anime) => (
+                <article
+                  key={anime.id}
+                  className="rounded-xl border border-emerald-400/15 bg-[#082117] overflow-hidden flex flex-col"
+                >
+                  <div className="relative aspect-[3/4] w-full bg-[#0C2E20] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(`/anime/${anime.slug}`)}
+                      aria-label={`Open ${anime.title}`}
+                      className="w-full h-full block p-0 border-0 bg-transparent cursor-pointer"
+                    >
+                      <img
+                        src={anime.posterImage || anime.fallbackPosterImage || ''}
+                        alt={anime.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
+                      />
+                    </button>
+
+                    <div className="pointer-events-none absolute top-2 right-2 flex items-center gap-1.5 z-10">
+                      <button
+                        type="button"
+                        aria-label={`Download ${anime.title}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openBatchDownloader(anime);
+                        }}
+                        className="pointer-events-auto inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#04140E]/85 hover:bg-madder-600 text-emerald-200 hover:text-white border border-emerald-400/35 cursor-pointer shadow-md"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="inline-flex items-center gap-0.5 text-[11px] font-mono font-semibold text-amber-300 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                        <Star className="w-3 h-3 fill-current" />
+                        {anime.communityRating.toFixed(1)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="p-3 flex-1 flex flex-col justify-between gap-2.5">
+                    <div className="space-y-0.5">
+                      <button
+                        type="button"
+                        onClick={() => onNavigate(`/anime/${anime.slug}`)}
+                        className="text-left w-full p-0 bg-transparent border-0 text-sm font-semibold text-white hover:text-madder-300 truncate cursor-pointer"
+                      >
+                        {anime.title}
+                      </button>
+                      <p className="text-[11px] font-mono text-slate-400 truncate">
+                        {anime.type === 'Movie' ? 'Movie' : `${anime.episodeCount} Eps`} ·{' '}
+                        {anime.genres.slice(0, 2).join(', ')}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => openBatchDownloader(anime)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0C2E20] hover:bg-madder-600 border border-emerald-400/25 hover:border-madder-500 py-1.5 text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download</span>
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
         )}
       </div>
     </main>

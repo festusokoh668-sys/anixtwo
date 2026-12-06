@@ -283,46 +283,20 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
     onNavigate(ep ? `/watch/${anime.slug}/${ep.id}` : `/anime/${anime.slug}`);
   };
 
-  const pageHeading =
-    mode === 'movies'
-      ? 'Anime Movies'
-      : mode === 'series'
-      ? 'Anime Series & OVAs'
-      : mode === 'genres'
-      ? 'Anime by Genre'
-      : 'Discover Anime';
-
   return (
     <main className="min-h-screen bg-[#04140E] pt-20 sm:pt-24 pb-20 lg:pb-16">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-8 space-y-6 sm:space-y-8">
-        {/* Unified Content Switcher: Anime · Manga · Novels */}
+        {/* Content Switcher & View Controls */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <MediaCategorySwitcher active="anime" onNavigate={onNavigate} />
-          <span className="text-xs font-medium text-slate-400">
-            Unified Sora Library · Switch between Anime, Manga &amp; Novels
-          </span>
-        </div>
-
-        {/* Header Row */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div>
-            <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
-              {pageHeading}
-            </h1>
-            <p className="text-sm text-slate-400 mt-1 flex items-center gap-2">
-              <span>
-                {filtered.length} Japanese anime {filtered.length === 1 ? 'title' : 'titles'}
-              </span>
-              {loadingAniList && (
-                <span className="inline-flex items-center gap-1 text-xs text-madder-300 font-mono">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Loading library...</span>
-                </span>
-              )}
-            </p>
-          </div>
 
           <div className="flex items-center gap-4">
+            {loadingAniList && (
+              <span className="inline-flex items-center gap-1 text-xs text-madder-300 font-mono">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Loading library...</span>
+              </span>
+            )}
             <button
               type="button"
               aria-label="Grid view"

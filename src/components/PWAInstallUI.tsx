@@ -2,6 +2,7 @@ import React from 'react';
 import {
   CheckCircle2,
   Download,
+  ExternalLink,
   HardDriveDownload,
   Share,
   Smartphone,
@@ -55,10 +56,19 @@ export function PWAInstallButton({ compact = false, className = '' }: PWAInstall
 
 /**
  * Modal gate triggered whenever a user tries to download or watch/read offline
- * without having installed the AniXTwo PWA yet.
+ * or taps Install App when browser prompt isn't directly available (e.g. Android/iOS).
  */
 export function PWAInstallGateModal() {
-  const { pwaGate, closePWAGate, isInstallable, isIOS, installPWA } = useOffline();
+  const {
+    pwaGate,
+    closePWAGate,
+    isInstallable,
+    installAcceptedPending,
+    isIOS,
+    isAndroid,
+    isInAppBrowser,
+    installPWA,
+  } = useOffline();
 
   if (!pwaGate.open) return null;
 
@@ -68,18 +78,20 @@ export function PWAInstallGateModal() {
       aria-modal="true"
       aria-labelledby="pwa-gate-title"
       onClick={closePWAGate}
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-[#020B08]/80 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[80] flex items-start sm:items-center justify-center overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] bg-[#020B08]/80 backdrop-blur-sm p-3 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-xl bg-[#082117] border border-emerald-400/20 shadow-2xl overflow-hidden"
+        className="my-auto w-full max-w-md rounded-xl bg-[#082117] border border-emerald-400/20 shadow-2xl flex flex-col max-h-[calc(100dvh-1.5rem)] sm:max-h-[88dvh]"
       >
-        <div className="px-5 pt-5 pb-4 flex items-start justify-between gap-3 border-b border-emerald-400/15">
+        <div className="shrink-0 px-4 sm:px-5 pt-4 pb-3.5 sm:pt-5 sm:pb-4 flex items-start justify-between gap-3 border-b border-emerald-400/15">
           <div className="flex items-center gap-3">
             <BrandLogo size={36} />
             <div>
               <h2 id="pwa-gate-title" className="font-display text-base font-bold text-white">
-                Install Sora for Offline Access
+                {installAcceptedPending && isAndroid
+                  ? 'Find Sora on Your Phone'
+                  : 'Install Sora for Offline Access'}
               </h2>
               <p className="text-[11px] font-mono text-madder-400">
                 App required for offline playback &amp; reading
@@ -96,25 +108,39 @@ export function PWAInstallGateModal() {
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] p-4 sm:p-5 space-y-4">
           <p className="text-sm text-slate-300 leading-relaxed">{pwaGate.reason}</p>
 
-          <ul className="space-y-2 text-xs text-slate-300">
-            <li className="flex items-start gap-2">
-              <CheckCircle2 className="w-4 h-4 text-madder-400 shrink-0 mt-0.5" />
-              <span>Cache anime episode video segments locally on your device for offline watching.</span>
-            </li>
-            <li className="flex items-start gap-2">
-              <CheckCircle2 className="w-4 h-4 text-madder-400 shrink-0 mt-0.5" />
-              <span>Save full manga chapters locally to read anywhere with zero internet connection.</span>
-            </li>
-            <li className="flex items-start gap-2">
-              <CheckCircle2 className="w-4 h-4 text-madder-400 shrink-0 mt-0.5" />
-              <span>Launches full-screen from your Home Screen or desktop like a native app.</span>
-            </li>
-          </ul>
+          {!installAcceptedPending && (
+            <ul className="space-y-2 text-xs text-slate-300">
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-madder-400 shrink-0 mt-0.5" />
+                <span>Cache anime episode video segments locally on your device for offline watching.</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-madder-400 shrink-0 mt-0.5" />
+                <span>Save full manga chapters locally to read anywhere with zero internet connection.</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-madder-400 shrink-0 mt-0.5" />
+                <span>Launches full-screen from your Home Screen or desktop like a native app.</span>
+              </li>
+            </ul>
+          )}
 
-          {isInstallable ? (
+          {isInAppBrowser ? (
+            <div className="rounded-lg bg-[#0C2E20]/75 border border-emerald-400/20 p-3.5 space-y-2 text-xs text-slate-200">
+              <p className="font-semibold text-white flex items-center gap-1.5">
+                <ExternalLink className="w-3.5 h-3.5 text-madder-400" />
+                <span>Open in Chrome or Safari First</span>
+              </p>
+              <p className="text-slate-300 leading-relaxed">
+                You opened Sora inside an in-app browser, which cannot add real apps to your Home Screen. Tap the top-right menu (⋮ or Share) and choose{' '}
+                <strong className="text-white">Open in Chrome</strong> (Android) or{' '}
+                <strong className="text-white">Open in Safari</strong> (iPhone), then install from there.
+              </p>
+            </div>
+          ) : isInstallable ? (
             <button
               type="button"
               onClick={() => void installPWA()}
@@ -134,10 +160,28 @@ export function PWAInstallGateModal() {
                   Tap the <strong className="text-white">Share</strong> button in Safari&apos;s toolbar.
                 </li>
                 <li>
-                  Scroll down and tap <strong className="text-white">Add to Home Screen</strong>.
+                  Scroll down and tap <strong className="text-white">Add to Home Screen</strong>, then tap <strong className="text-white">Add</strong>.
                 </li>
                 <li>
-                  Open <strong className="text-white">Sora</strong> from your Home Screen to save &amp; watch offline.
+                  Swipe to the last Home Screen page or App Library to open <strong className="text-white">Sora</strong>.
+                </li>
+              </ol>
+            </div>
+          ) : isAndroid ? (
+            <div className="rounded-lg bg-[#0C2E20]/75 border border-emerald-400/20 p-3.5 space-y-2.5 text-xs text-slate-200">
+              <p className="font-semibold text-white flex items-center gap-1.5">
+                <Smartphone className="w-3.5 h-3.5 text-madder-400" />
+                <span>Phone says &ldquo;Added&rdquo; but icon is missing?</span>
+              </p>
+              <ol className="list-decimal list-inside space-y-1.5 text-slate-300 leading-relaxed">
+                <li>
+                  <strong className="text-white">Check your App Drawer:</strong> Swipe up on your Home Screen and search for <strong className="text-white">Sora</strong> (some Android launchers add new web apps there instead of Page 1). Press &amp; drag it to your Home Screen.
+                </li>
+                <li>
+                  <strong className="text-white">Allow Home Screen Shortcuts:</strong> On Xiaomi, Tecno, Infinix, Oppo, or Vivo phones, go to <strong className="text-white">Settings → Apps → Chrome → Permissions → Home screen shortcuts → Always allow</strong>.
+                </li>
+                <li>
+                  <strong className="text-white">Or pin a direct shortcut:</strong> Tap Chrome&apos;s <strong className="text-white">⋮</strong> menu → <strong className="text-white">Add to Home screen</strong> → <strong className="text-white">Create shortcut</strong>.
                 </li>
               </ol>
             </div>
@@ -161,12 +205,23 @@ export function PWAInstallGateModal() {
             </div>
           )}
 
+          {isAndroid && isInstallable && !isInAppBrowser && (
+            <div className="rounded-lg bg-[#0C2E20]/55 border border-emerald-400/15 p-3 space-y-1.5 text-[11px] text-slate-300">
+              <p className="font-semibold text-emerald-200">
+                If your phone says &ldquo;Added&rdquo; but no icon shows:
+              </p>
+              <p className="leading-relaxed">
+                Swipe up to open your <strong className="text-white">App Drawer</strong> for <strong className="text-white">Sora</strong>, or enable <strong className="text-white">Home screen shortcuts</strong> under <strong className="text-white">Settings → Apps → Chrome → Permissions</strong>.
+              </p>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={closePWAGate}
             className="w-full rounded-lg border border-emerald-400/20 bg-transparent hover:bg-[#0C2E20]/75 py-2 text-xs font-medium text-slate-300 hover:text-white transition-colors cursor-pointer"
           >
-            Not Now
+            {installAcceptedPending ? 'Done' : 'Not Now'}
           </button>
         </div>
       </div>

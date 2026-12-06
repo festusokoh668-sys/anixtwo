@@ -7,55 +7,134 @@ interface BrandLogoProps {
 }
 
 /**
- * Shared sculpted Sora monogram geometry (36x36 viewBox):
- * Twin symmetrical sky-ribbon wings forming an architectural "S" separated by
- * a crisp diagonal horizon slit, paired with a 4-point celestial star.
+ * Shared sculpted 3D Sora monogram geometry (36x36 viewBox, exact 180° rotational symmetry around (18, 18)):
+ * Precision-beveled twin sky-wings with 3D extruded under-lip and studio specular catchlights.
  */
 export const SORA_UPPER_WING_PATH =
-  'M25.4 10.0 C21.8 6.6 11.4 6.8 9.0 11.8 C7.4 15.1 10.6 17.2 18.4 17.3 L20.4 14.3 C14.6 14.1 13.4 12.9 14.2 11.5 C15.4 9.7 20.8 9.7 23.6 12.1 Z';
+  'M24.8 9.4 C20.4 6.2 11.4 6.6 8.8 11.2 C7.3 13.9 9.8 16.9 20.6 17.5 C15.2 15.8 13.0 13.6 13.8 11.4 C14.6 9.4 19.6 9.3 24.8 9.4 Z';
+
+export const SORA_UPPER_EXTRUDE_PATH =
+  'M8.5 12.6 C8.0 15.2 11.2 17.6 20.6 17.5 C16.0 17.0 11.8 15.5 8.5 12.6 Z';
 
 export const SORA_LOWER_WING_PATH =
-  'M10.6 26.0 C14.2 29.4 24.6 29.2 27.0 24.2 C28.6 20.9 25.4 18.8 17.6 18.7 L15.6 21.7 C21.4 21.9 22.6 23.1 21.8 24.5 C20.6 26.3 15.2 26.3 12.4 23.9 Z';
+  'M11.2 26.6 C15.6 29.8 24.6 29.4 27.2 24.8 C28.7 22.1 26.2 19.1 15.4 18.5 C20.8 20.2 23.0 22.4 22.2 24.6 C21.4 26.6 16.4 26.7 11.2 26.6 Z';
 
-export const SORA_STAR_PATH =
-  'M27.6 6.4 L28.25 8.15 L30.0 8.8 L28.25 9.45 L27.6 11.2 L26.95 9.45 L25.2 8.8 L26.95 8.15 Z';
+export const SORA_LOWER_EXTRUDE_PATH =
+  'M27.5 23.4 C28.0 20.8 24.8 18.4 15.4 18.5 C20.0 19.0 24.2 20.5 27.5 23.4 Z';
+
+export const SORA_UPPER_SPECULAR_PATH =
+  'M23.6 9.1 C19.5 6.8 12.0 7.2 9.4 11.1';
+
+export const SORA_LOWER_SPECULAR_PATH =
+  'M12.4 26.9 C16.5 29.2 24.0 28.8 26.6 24.9';
 
 /**
- * Sora bespoke emblem: twin sculpted emerald-mint sky ribbons forming an
- * unmistakable geometric "S" with a crisp celestial star glint inside an
- * obsidian-emerald tile.
+ * Sora precision-lit 3D emblem: machined obsidian-emerald housing, glass top
+ * reflection, recessed optical ring, and beveled metallic-emerald wings.
  */
 export function BrandLogo({ size = 30, className = '', variant = 'tile' }: BrandLogoProps) {
   const uid = useId().replace(/:/g, '');
+  const tileBaseId = `sora-tile-base-${uid}`;
+  const tileGlowId = `sora-tile-glow-${uid}`;
+  const glassSheenId = `sora-glass-sheen-${uid}`;
+  const rimGradId = `sora-rim-${uid}`;
+  const wellGradId = `sora-well-${uid}`;
   const upperGradId = `sora-upper-${uid}`;
   const lowerGradId = `sora-lower-${uid}`;
-  const tileGlowId = `sora-glow-${uid}`;
+  const extrudeGradId = `sora-extrude-${uid}`;
+  const dropShadowId = `sora-shadow-${uid}`;
+  const tileClipId = `sora-tile-clip-${uid}`;
 
   const defs = (
     <defs>
-      <linearGradient id={upperGradId} x1="8.5" y1="7.5" x2="25" y2="17.5" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#A7F3D0" />
-        <stop offset="48%" stopColor="#34D399" />
-        <stop offset="100%" stopColor="#059669" />
+      <clipPath id={tileClipId}>
+        <rect width="36" height="36" rx="9" />
+      </clipPath>
+
+      <linearGradient id={tileBaseId} x1="2" y1="2" x2="34" y2="34" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#0E3B2B" />
+        <stop offset="48%" stopColor="#061E15" />
+        <stop offset="100%" stopColor="#020C08" />
       </linearGradient>
-      <linearGradient id={lowerGradId} x1="11" y1="18.5" x2="27.5" y2="28.5" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#047857" />
-        <stop offset="52%" stopColor="#10B981" />
-        <stop offset="100%" stopColor="#6EE7B7" />
-      </linearGradient>
-      <radialGradient id={tileGlowId} cx="28%" cy="22%" r="76%">
-        <stop offset="0%" stopColor="#10B981" stopOpacity="0.24" />
-        <stop offset="100%" stopColor="#082117" stopOpacity="0" />
+
+      <radialGradient id={tileGlowId} cx="30%" cy="22%" r="72%">
+        <stop offset="0%" stopColor="#34D399" stopOpacity="0.24" />
+        <stop offset="55%" stopColor="#059669" stopOpacity="0.07" />
+        <stop offset="100%" stopColor="#020C08" stopOpacity="0" />
       </radialGradient>
+
+      <linearGradient id={glassSheenId} x1="18" y1="0" x2="18" y2="18" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#ECFDF5" stopOpacity="0.14" />
+        <stop offset="55%" stopColor="#6EE7B7" stopOpacity="0.03" />
+        <stop offset="100%" stopColor="#04140E" stopOpacity="0" />
+      </linearGradient>
+
+      <linearGradient id={rimGradId} x1="2" y1="1" x2="34" y2="35" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#D1FAE5" stopOpacity="0.62" />
+        <stop offset="35%" stopColor="#34D399" stopOpacity="0.34" />
+        <stop offset="75%" stopColor="#065F46" stopOpacity="0.45" />
+        <stop offset="100%" stopColor="#022C22" stopOpacity="0.65" />
+      </linearGradient>
+
+      <radialGradient id={wellGradId} cx="50%" cy="50%" r="50%">
+        <stop offset="66%" stopColor="#020B07" stopOpacity="0.42" />
+        <stop offset="100%" stopColor="#34D399" stopOpacity="0.11" />
+      </radialGradient>
+
+      <linearGradient id={upperGradId} x1="8" y1="7" x2="23" y2="17.5" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#FFFFFF" />
+        <stop offset="24%" stopColor="#A7F3D0" />
+        <stop offset="68%" stopColor="#10B981" />
+        <stop offset="100%" stopColor="#047857" />
+      </linearGradient>
+
+      <linearGradient id={lowerGradId} x1="13" y1="18.5" x2="28" y2="29" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#047857" />
+        <stop offset="34%" stopColor="#10B981" />
+        <stop offset="76%" stopColor="#A7F3D0" />
+        <stop offset="100%" stopColor="#ECFDF5" />
+      </linearGradient>
+
+      <linearGradient id={extrudeGradId} x1="9" y1="13" x2="27" y2="23" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#022C22" />
+        <stop offset="50%" stopColor="#064E3B" />
+        <stop offset="100%" stopColor="#022C22" />
+      </linearGradient>
+
+      <filter id={dropShadowId} x="-22%" y="-22%" width="144%" height="148%">
+        <feDropShadow dx="0" dy="1.05" stdDeviation="0.85" floodColor="#010906" floodOpacity="0.78" />
+      </filter>
     </defs>
   );
 
   const markGeometry = () => (
-    <>
+    <g filter={`url(#${dropShadowId})`}>
+      {/* 3D extruded bevel thickness along wing undersides */}
+      <path d={SORA_UPPER_EXTRUDE_PATH} fill={`url(#${extrudeGradId})`} />
+      <path d={SORA_LOWER_EXTRUDE_PATH} fill={`url(#${extrudeGradId})`} />
+
+      {/* Main precision-lit sculpted metallic-emerald wings */}
       <path d={SORA_UPPER_WING_PATH} fill={`url(#${upperGradId})`} />
       <path d={SORA_LOWER_WING_PATH} fill={`url(#${lowerGradId})`} />
-      <path d={SORA_STAR_PATH} fill="#ECFDF5" />
-    </>
+
+      {/* Studio crown specular highlights */}
+      <path
+        d={SORA_UPPER_SPECULAR_PATH}
+        stroke="#FFFFFF"
+        strokeOpacity="0.82"
+        strokeWidth="0.46"
+        strokeLinecap="round"
+        fill="none"
+      />
+      <path
+        d={SORA_LOWER_SPECULAR_PATH}
+        stroke="#ECFDF5"
+        strokeOpacity="0.62"
+        strokeWidth="0.46"
+        strokeLinecap="round"
+        fill="none"
+      />
+    </g>
   );
 
   if (variant === 'mark') {
@@ -63,7 +142,7 @@ export function BrandLogo({ size = 30, className = '', variant = 'tile' }: Brand
       <svg
         width={size}
         height={size}
-        viewBox="5 5 26 26"
+        viewBox="4.5 4.5 27 27"
         fill="none"
         aria-hidden="true"
         className={`shrink-0 ${className}`}
@@ -85,17 +164,34 @@ export function BrandLogo({ size = 30, className = '', variant = 'tile' }: Brand
     >
       {defs}
 
-      {/* Obsidian-Emerald Crest Tile */}
-      <rect width="36" height="36" rx="9" fill="#082117" />
+      {/* Machined obsidian-emerald glass housing */}
+      <rect width="36" height="36" rx="9" fill={`url(#${tileBaseId})`} />
       <rect width="36" height="36" rx="9" fill={`url(#${tileGlowId})`} />
-      <rect
-        x="0.75"
-        y="0.75"
-        width="34.5"
-        height="34.5"
-        rx="8.25"
+
+      {/* Curved upper optical glass reflection clipped cleanly to tile */}
+      <g clipPath={`url(#${tileClipId})`}>
+        <ellipse cx="18" cy="4.5" rx="22" ry="12" fill={`url(#${glassSheenId})`} />
+      </g>
+
+      {/* Recessed circular optical well */}
+      <circle
+        cx="18"
+        cy="18"
+        r="13.2"
+        fill={`url(#${wellGradId})`}
         stroke="#34D399"
-        strokeOpacity="0.35"
+        strokeOpacity="0.16"
+        strokeWidth="0.55"
+      />
+
+      {/* Continuous anodized metallic chamfer rim */}
+      <rect
+        x="0.65"
+        y="0.65"
+        width="34.7"
+        height="34.7"
+        rx="8.35"
+        stroke={`url(#${rimGradId})`}
         strokeWidth="1.2"
       />
 

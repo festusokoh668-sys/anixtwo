@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, Bookmark, Compass, Download, Home } from 'lucide-react';
+import { BookOpen, Bookmark, Compass, Download, Home, User } from 'lucide-react';
 
 interface MobileBottomNavProps {
   currentPath: string;
@@ -12,6 +12,7 @@ const MOBILE_TABS = [
   { label: 'Read', path: '/manga', icon: BookOpen },
   { label: 'Downloads', path: '/downloads', icon: Download },
   { label: 'My List', path: '/my-list', icon: Bookmark },
+  { label: 'Profile', path: '/profile', icon: User },
 ] as const;
 
 export function MobileBottomNav({ currentPath, onNavigate }: MobileBottomNavProps) {

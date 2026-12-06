@@ -114,8 +114,8 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
                 <li className="flex items-start gap-3">
                   <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-madder-400" />
                   <span>
-                    Manage the daily 10-episode free viewing allowance (resetting at 8:00 AM West
-                    Africa Time) and unlimited access for verified Jaystarbliss Studios students
+                    Manage viewing preferences, fair-use limits, and verified Jaystarbliss Studios
+                    student access
                   </span>
                 </li>
                 <li className="flex items-start gap-3">
@@ -201,32 +201,10 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
               </p>
             </section>
 
-            {/* 7. Educational & Practical Software Development Project Notice */}
+            {/* 7. Changes to This Policy */}
             <section className="py-6 sm:py-7">
               <h2 className="font-display text-lg font-bold text-white sm:text-xl">
                 <span className="mr-1.5 text-madder-400">7.</span>
-                Educational &amp; Practical Software Development Project
-              </h2>
-              <p className="mt-2.5 text-slate-300">
-                Sora is an educational and practical software development project created by{' '}
-                <a
-                  href="https://jaystarblissstudios.com"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-semibold text-white underline decoration-madder-400/70 underline-offset-2 hover:text-madder-300"
-                >
-                  Jaystarbliss Studios
-                </a>{' '}
-                to test and evaluate multi-resolution video-streaming methods, adaptive media
-                delivery, platform architecture, and user experience in a real-world web
-                environment.
-              </p>
-            </section>
-
-            {/* 8. Changes to This Policy */}
-            <section className="py-6 sm:py-7">
-              <h2 className="font-display text-lg font-bold text-white sm:text-xl">
-                <span className="mr-1.5 text-madder-400">8.</span>
                 Changes to This Policy
               </h2>
               <p className="mt-2.5 text-slate-300">
@@ -235,10 +213,10 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
               </p>
             </section>
 
-            {/* 9. Contact Us */}
+            {/* 8. Contact Us */}
             <section className="py-6 sm:py-7">
               <h2 className="font-display text-lg font-bold text-white sm:text-xl">
-                <span className="mr-1.5 text-madder-400">9.</span>
+                <span className="mr-1.5 text-madder-400">8.</span>
                 Contact Us
               </h2>
               <p className="mt-2 text-slate-300">
@@ -252,14 +230,6 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
                 >
                   <Mail className="h-4 w-4 text-madder-400" />
                   <span>support@sora-stream.app</span>
-                </a>
-                <a
-                  href="https://jaystarblissstudios.com"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs font-mono text-slate-400 underline decoration-white/20 underline-offset-2 transition-colors hover:text-white"
-                >
-                  jaystarblissstudios.com
                 </a>
               </div>
             </section>

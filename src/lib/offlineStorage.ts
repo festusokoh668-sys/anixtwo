@@ -455,6 +455,13 @@ function buildProxiedMediaUrl(url: string, referer?: string): string {
   return referer ? `${base}&referer=${encodeURIComponent(referer)}` : base;
 }
 
+export interface OfflineDownloadProgressDetails {
+  receivedBytes?: number;
+  estimatedTotalBytes?: number;
+  completedSegments?: number;
+  totalSegments?: number;
+}
+
 export interface SaveOfflineEpisodeParams {
   animeId: string;
   animeSlug: string;
@@ -468,7 +475,11 @@ export interface SaveOfflineEpisodeParams {
   audioTrack?: 'sub' | 'dub';
   quality?: string;
   signal?: AbortSignal;
-  onProgress?: (percent: number, phase: 'preparing' | 'downloading' | 'saving') => void;
+  onProgress?: (
+    percent: number,
+    phase: 'preparing' | 'downloading' | 'saving',
+    details?: OfflineDownloadProgressDetails
+  ) => void;
 }
 
 /**
@@ -499,7 +510,7 @@ export async function downloadEpisodeForOffline(
 
   onProgress?.(1, 'preparing');
 
-  // Resolve working stream silently
+  // Resolve working stream silently (with /api/stream/resolve fallback)
   const search = new URLSearchParams({
     title: animeTitle,
     season: String(seasonNumber),
@@ -508,10 +519,33 @@ export async function downloadEpisodeForOffline(
   });
   if (anilistId) search.set('anilistId', String(anilistId));
 
-  const streamRes = await fetch(`/api/stream?${search.toString()}`, { signal });
-  const streamData = (await streamRes.json()) as StreamApiResponse;
-  if (!streamRes.ok || !streamData.sources?.length) {
-    throw new Error('This episode is temporarily unavailable for offline download.');
+  let streamData: StreamApiResponse | null = null;
+  let streamOk = false;
+  try {
+    const streamRes = await fetch(`/api/stream?${search.toString()}`, { signal });
+    const parsed = (await streamRes.json()) as StreamApiResponse;
+    if (streamRes.ok && parsed.sources?.length) {
+      streamData = parsed;
+      streamOk = true;
+    }
+  } catch (err) {
+    if (signal?.aborted) throw err;
+  }
+
+  if (!streamOk || !streamData?.sources?.length) {
+    const resolveSearch = new URLSearchParams({
+      slug: animeSlug,
+      season: String(seasonNumber),
+      episode: String(episodeNumber),
+      audio: audioTrack,
+    });
+    if (anilistId) resolveSearch.set('anilistId', String(anilistId));
+    const fallbackRes = await fetch(`/api/stream/resolve?${resolveSearch.toString()}`, { signal });
+    const fallbackParsed = (await fallbackRes.json()) as StreamApiResponse;
+    if (!fallbackRes.ok || !fallbackParsed.sources?.length) {
+      throw new Error('This episode is temporarily unavailable for offline download.');
+    }
+    streamData = fallbackParsed;
   }
 
   const source = streamData.sources[0];
@@ -568,7 +602,18 @@ export async function downloadEpisodeForOffline(
             received += value.byteLength;
             if (contentLength > 0) {
               const pct = Math.min(95, Math.max(10, Math.round((received / contentLength) * 90)));
-              onProgress?.(pct, 'downloading');
+              onProgress?.(pct, 'downloading', {
+                receivedBytes: received,
+                estimatedTotalBytes: contentLength,
+                completedSegments: 0,
+                totalSegments: 1,
+              });
+            } else {
+              onProgress?.(50, 'downloading', {
+                receivedBytes: received,
+                completedSegments: 0,
+                totalSegments: 1,
+              });
             }
           }
         }
@@ -581,7 +626,12 @@ export async function downloadEpisodeForOffline(
         fullBuffer = merged.buffer;
       }
 
-      onProgress?.(98, 'saving');
+      onProgress?.(98, 'saving', {
+        receivedBytes: fullBuffer.byteLength,
+        estimatedTotalBytes: fullBuffer.byteLength,
+        completedSegments: 1,
+        totalSegments: 1,
+      });
       await putVideoSegmentsBatch([
         {
           key: buildSegmentStorageKey(episodeKey, 'direct', 0),
@@ -731,10 +781,22 @@ export async function downloadEpisodeForOffline(
 
       completedSegments += batchRecords.length;
       const pct = Math.min(97, Math.max(3, Math.round((completedSegments / totalSegments) * 96)));
-      onProgress?.(pct, 'downloading');
+      const avgPerSeg = completedSegments > 0 ? totalBytes / completedSegments : 0;
+      const estimatedTotalBytes = avgPerSeg > 0 ? Math.round(avgPerSeg * totalSegments) : undefined;
+      onProgress?.(pct, 'downloading', {
+        receivedBytes: totalBytes,
+        estimatedTotalBytes,
+        completedSegments,
+        totalSegments,
+      });
     }
 
-    onProgress?.(99, 'saving');
+    onProgress?.(99, 'saving', {
+      receivedBytes: totalBytes,
+      estimatedTotalBytes: totalBytes,
+      completedSegments: totalSegments,
+      totalSegments,
+    });
     const record: OfflineEpisodeRecord = {
       id: episodeKey,
       animeId,

@@ -880,7 +880,7 @@ async function startServer() {
       stripeConfigured: false,
       pricing: tier,
       message:
-        'Your Premium Membership application has been recorded. Live Stripe checkout credentials are being finalized; your account remains on the 10 free daily episodes plan until payment verification is completed.',
+        'Your Premium Membership application has been recorded. Live Stripe checkout credentials are being finalized; your account remains active on the standard plan until payment verification is completed.',
     });
   });
 
@@ -1184,8 +1184,49 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    const manifestFile = path.join(distDir, 'manifest.webmanifest');
+    const swFile = path.join(distDir, 'sw.js');
+
+    app.get(['/manifest.webmanifest', '/manifest.json'], (_req, res) => {
+      if (!fs.existsSync(manifestFile)) {
+        res.status(404).end();
+        return;
+      }
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      res.sendFile(manifestFile);
+    });
+
+    app.get('/sw.js', (_req, res) => {
+      if (!fs.existsSync(swFile)) {
+        res.status(404).end();
+        return;
+      }
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Service-Worker-Allowed', '/');
+      res.sendFile(swFile);
+    });
+
+    app.use(
+      express.static(distDir, {
+        setHeaders(res, filePath) {
+          if (/\.(?:png|svg|ico|webmanifest)$/i.test(filePath)) {
+            res.setHeader('Access-Control-Allow-Origin', '*');
+          }
+          if (filePath.endsWith('.webmanifest')) {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+          }
+        },
+      })
+    );
+
     app.get('*', (req, res) => {
+      if (/\.(?:png|jpg|jpeg|webp|svg|ico|webmanifest|json|js|css|map|woff2?)$/i.test(req.path)) {
+        res.status(404).end();
+        return;
+      }
       const indexHtml = path.join(distDir, 'index.html');
       if (fs.existsSync(indexHtml)) {
         const origin = resolveRequestOrigin({

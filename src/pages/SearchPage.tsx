@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Flame, Home, Loader2, Search, X } from 'lucide-react';
+import { ArrowLeft, Clock, Download, Flame, Loader2, Search, X } from 'lucide-react';
 import { POPULAR_ANIME_SEARCHES } from '../data/animeCatalog';
 import { useLibrary } from '../context/LibraryContext';
+import { useOffline } from '../context/OfflineContext';
 import type { Anime } from '../types/anime';
 import {
   mapAniListMediaToAnime,
@@ -15,9 +16,10 @@ import { AnimePosterCard } from '../components/AnimePosterCard';
 interface SearchPageProps {
   initialSearch?: string;
   onNavigate: (path: string) => void;
+  onBack?: () => void;
 }
 
-export function SearchPage({ initialSearch = '', onNavigate }: SearchPageProps) {
+export function SearchPage({ initialSearch = '', onNavigate, onBack }: SearchPageProps) {
   const {
     catalog,
     recentSearches,
@@ -26,6 +28,7 @@ export function SearchPage({ initialSearch = '', onNavigate }: SearchPageProps) 
     clearRecentSearches,
     cacheExternalAnime,
   } = useLibrary();
+  const { openBatchDownloader } = useOffline();
 
   const [query, setQuery] = useState(() => new URLSearchParams(initialSearch).get('q') || '');
   const [liveResults, setLiveResults] = useState<Anime[]>([]);
@@ -128,20 +131,41 @@ export function SearchPage({ initialSearch = '', onNavigate }: SearchPageProps) 
     addRecentSearch(term);
   };
 
+  const handleBack = () => {
+    if (onBack) {
+      onBack();
+    } else {
+      onNavigate('/');
+    }
+  };
+
   return (
-    <main className="min-h-screen bg-[#04140E] pt-20 sm:pt-24 pb-20 lg:pb-16">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 space-y-8">
+    <main className="min-h-screen bg-[#04140E] pt-5 sm:pt-8 pb-12">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 space-y-6 sm:space-y-8">
         <div className="space-y-4">
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-            Search Anime
-          </h1>
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                aria-label="Go back"
+                onClick={handleBack}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#082117] border border-emerald-400/20 text-xs sm:text-sm font-semibold text-slate-200 hover:text-white hover:border-madder-400/50 transition-colors cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back</span>
+              </button>
+              <h1 className="font-display text-xl sm:text-3xl font-bold text-white">
+                Search Anime
+              </h1>
+            </div>
+          </div>
 
           <form
             onSubmit={(e) => {
               e.preventDefault();
               if (query.trim()) addRecentSearch(query.trim());
             }}
-            className="flex items-center gap-3 max-w-3xl"
+            className="flex items-center gap-3 max-w-3xl border-b border-emerald-400/20 focus-within:border-madder-400 transition-colors pb-1"
           >
             <div className="relative flex-1">
               <Search className="w-5 h-5 text-madder-400 absolute left-0 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -165,15 +189,6 @@ export function SearchPage({ initialSearch = '', onNavigate }: SearchPageProps) 
                 </button>
               )}
             </div>
-            <button
-              type="button"
-              aria-label="Go to Home"
-              onClick={() => onNavigate('/')}
-              className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-sm font-semibold text-slate-200 hover:text-madder-400 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Home className="w-4 h-4" />
-              <span>Home</span>
-            </button>
           </form>
         </div>
 
@@ -261,13 +276,15 @@ export function SearchPage({ initialSearch = '', onNavigate }: SearchPageProps) 
             {suggestions.length > 0 && (
               <div className="max-w-3xl divide-y divide-white/[0.06]">
                 {suggestions.map((item) => (
-                  <button
+                  <div
                     key={item.id}
-                    type="button"
-                    onClick={() => handleOpenDetails(item)}
-                    className="w-full flex items-center justify-between gap-3 py-2.5 bg-transparent border-0 hover:text-madder-300 text-left transition-colors cursor-pointer"
+                    className="w-full flex items-center justify-between gap-3 py-2.5"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenDetails(item)}
+                      className="flex items-center gap-3 min-w-0 flex-1 bg-transparent border-0 p-0 text-left hover:text-madder-300 transition-colors cursor-pointer"
+                    >
                       <img
                         src={item.posterImage || item.fallbackPosterImage || ''}
                         alt={item.title}
@@ -288,11 +305,25 @@ export function SearchPage({ initialSearch = '', onNavigate }: SearchPageProps) 
                           {item.alternativeTitle} · {item.genres.join(', ')}
                         </p>
                       </div>
+                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        aria-label={`Download ${item.title}`}
+                        title={`Download ${item.title} episodes`}
+                        onClick={() => {
+                          if (query.trim()) addRecentSearch(query.trim());
+                          openBatchDownloader(item);
+                        }}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#0C2E20] hover:bg-madder-600 text-emerald-200 hover:text-white border border-emerald-400/30 transition-colors cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="text-xs font-mono text-amber-300 tabular-nums shrink-0">
+                        {item.communityRating.toFixed(1)} ★
+                      </span>
                     </div>
-                    <span className="text-xs font-mono text-amber-300 shrink-0">
-                      {item.communityRating.toFixed(1)} ★
-                    </span>
-                  </button>
+                  </div>
                 ))}
               </div>
             )}

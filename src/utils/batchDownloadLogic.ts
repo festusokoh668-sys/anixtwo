@@ -1,0 +1,153 @@
+import type { Anime, Episode, Season } from '../types/anime';
+
+export interface EpisodeBatchRange {
+  index: number;
+  label: string;
+  startEpisode: number;
+  endEpisode: number;
+  episodes: Episode[];
+}
+
+export const BATCH_RANGE_SIZE = 50;
+
+function makePlaceholderEpisode(
+  anime: Anime,
+  seasonNumber: number,
+  episodeNumber: number
+): Episode {
+  return {
+    id: `${anime.slug}-s${seasonNumber}-e${episodeNumber}`,
+    seasonNumber,
+    episodeNumber,
+    title: anime.type === 'Movie' ? anime.title : `Episode ${episodeNumber}`,
+    description: '',
+    durationSeconds: 1440,
+    thumbnail: anime.coverImage || anime.posterImage || '',
+    airedDate: '',
+    sources: {
+      sourceType: 'unavailable',
+      url1080p: '',
+      url720p: '',
+      url480p: '',
+      embedUrl: '',
+      licenseNote: '',
+    },
+    subtitles: [],
+  };
+}
+
+/**
+ * Splits a season's episodes into clean MovieBox-style buckets of 50 (e.g., 1–50, 51–100).
+ */
+export function buildEpisodeRanges(
+  episodes: Episode[],
+  chunkSize: number = BATCH_RANGE_SIZE
+): EpisodeBatchRange[] {
+  if (!Array.isArray(episodes) || episodes.length === 0) return [];
+  const safeChunk = Math.max(1, Math.floor(chunkSize));
+  const sorted = [...episodes].sort((a, b) => a.episodeNumber - b.episodeNumber);
+  const ranges: EpisodeBatchRange[] = [];
+
+  for (let i = 0; i < sorted.length; i += safeChunk) {
+    const slice = sorted.slice(i, i + safeChunk);
+    const startEp = slice[0].episodeNumber;
+    const endEp = slice[slice.length - 1].episodeNumber;
+    ranges.push({
+      index: ranges.length,
+      label: startEp === endEp ? `Ep ${startEp}` : `${startEp}–${endEp}`,
+      startEpisode: startEp,
+      endEpisode: endEp,
+      episodes: slice,
+    });
+  }
+
+  return ranges;
+}
+
+/**
+ * Resolves the downloadable episode list for a given season.
+ * If an anime reports more episodes than are currently hydrated (e.g., before live seasons finish),
+ * fills missing episode numbers sequentially so batch ranges 1-50, 51-100 remain complete.
+ */
+export function resolveDownloadableSeasonEpisodes(
+  anime: Anime,
+  seasonNumber: number
+): { season: Season | undefined; episodes: Episode[] } {
+  const season =
+    anime.seasons.find((s) => s.seasonNumber === seasonNumber) || anime.seasons[0];
+
+  if (!season) {
+    const fallbackTotal = Math.max(1, Math.min(2000, anime.episodeCount || 1));
+    const generated: Episode[] = Array.from({ length: fallbackTotal }, (_, idx) =>
+      makePlaceholderEpisode(anime, 1, idx + 1)
+    );
+    return { season: undefined, episodes: generated };
+  }
+
+  const sorted = [...season.episodes].sort((a, b) => a.episodeNumber - b.episodeNumber);
+  if (anime.seasons.length === 1 && anime.episodeCount > sorted.length && sorted.length > 0) {
+    const byNum = new Map<number, Episode>();
+    for (const ep of sorted) {
+      byNum.set(ep.episodeNumber, ep);
+    }
+    const maxCount = Math.min(2000, anime.episodeCount);
+    const completed: Episode[] = [];
+    for (let epNum = 1; epNum <= maxCount; epNum += 1) {
+      const existing = byNum.get(epNum);
+      completed.push(
+        existing || makePlaceholderEpisode(anime, season.seasonNumber, epNum)
+      );
+    }
+    return { season, episodes: completed };
+  }
+
+  return { season, episodes: sorted };
+}
+
+/**
+ * Formats instantaneous download speed (bytes/sec) into a readable label.
+ */
+export function formatDownloadSpeed(bytesPerSec?: number): string {
+  if (!bytesPerSec || !Number.isFinite(bytesPerSec) || bytesPerSec <= 0) {
+    return '';
+  }
+  if (bytesPerSec < 1024) {
+    return `${Math.round(bytesPerSec)} B/s`;
+  }
+  const kb = bytesPerSec / 1024;
+  if (kb < 1024) {
+    return `${Math.round(kb)} KB/s`;
+  }
+  const mb = kb / 1024;
+  return `${mb >= 10 ? mb.toFixed(0) : mb.toFixed(1)} MB/s`;
+}
+
+/**
+ * Picks other recommended anime for the Downloads page discovery shelf,
+ * prioritizing titles the user has not yet saved or queued.
+ */
+export function pickOtherDownloadableAnime(
+  catalog: Anime[],
+  savedSlugs: Set<string>,
+  activeSlugs: Set<string>,
+  limit: number = 8
+): Anime[] {
+  if (!Array.isArray(catalog) || catalog.length === 0 || limit <= 0) return [];
+
+  const notDownloaded = catalog.filter(
+    (a) => !savedSlugs.has(a.slug) && !activeSlugs.has(a.slug)
+  );
+  const remaining = catalog.filter(
+    (a) => savedSlugs.has(a.slug) || activeSlugs.has(a.slug)
+  );
+
+  const scoreAnime = (a: Anime) =>
+    (a.isTrending ? 50 : 0) +
+    a.communityRating * 10 +
+    Math.min(20, Math.log10(Math.max(1, a.episodeCount)) * 6);
+
+  const rankedPrimary = [...notDownloaded].sort((a, b) => scoreAnime(b) - scoreAnime(a));
+  const rankedSecondary = [...remaining].sort((a, b) => scoreAnime(b) - scoreAnime(a));
+
+  return [...rankedPrimary, ...rankedSecondary].slice(0, limit);
+}
