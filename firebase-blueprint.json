@@ -395,7 +395,7 @@
     },
     "SiteCatalogSettings": {
       "title": "SiteCatalogSettings",
-      "description": "Platform-wide managed genre list configured by admins.",
+      "description": "Platform-wide managed genre list configured by the single owner admin.",
       "type": "object",
       "properties": {
         "genres": { "type": "array", "items": { "type": "string" } },
@@ -403,6 +403,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["genres", "updatedBy", "updatedAt"]
+    },
+    "LiveSyncSettings": {
+      "title": "LiveSyncSettings",
+      "description": "Real-time cross-app web sync state pushed from AI Studio Admin Console to all connected Sora web and PWA apps.",
+      "type": "object",
+      "properties": {
+        "catalogRevision": { "type": "integer", "minimum": 0 },
+        "mangaRevision": { "type": "integer", "minimum": 0 },
+        "settingsRevision": { "type": "integer", "minimum": 0 },
+        "appBuildVersion": { "type": "string", "maxLength": 64 },
+        "mainWebUrl": { "type": "string", "maxLength": 300 },
+        "announcementEnabled": { "type": "boolean" },
+        "announcementTitle": { "type": "string", "maxLength": 100 },
+        "announcementMessage": { "type": "string", "maxLength": 300 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["catalogRevision", "mangaRevision", "settingsRevision", "appBuildVersion", "mainWebUrl", "announcementEnabled", "announcementTitle", "announcementMessage", "updatedBy", "updatedAt"]
     },
     "AdminRegistryEntry": {
       "title": "AdminRegistryEntry",
@@ -545,7 +563,7 @@
     },
     "/siteSettings/{settingId}": {
       "schema": { "$ref": "#/entities/SiteCatalogSettings" },
-      "description": "Platform genre registry and catalog configuration managed by admins."
+      "description": "Platform genre registry (catalog) and live cross-app web sync channel (appSync) managed exclusively by the owner admin."
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminRegistryEntry" },

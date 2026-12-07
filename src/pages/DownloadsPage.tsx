@@ -22,8 +22,10 @@ import { useOffline } from '../context/OfflineContext';
 import type { OfflineNovelChapterRecord } from '../lib/offlineStorage';
 import {
   formatDownloadSpeed,
+  formatMbSize,
   pickOtherDownloadableAnime,
 } from '../utils/batchDownloadLogic';
+import { calculateDeviceStorageBreakdown } from '../utils/offlineDownloadResumeLogic';
 import { formatOfflineBytes } from '../utils/offlineManifestLogic';
 
 interface DownloadsPageProps {
@@ -45,6 +47,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
     isOnline,
     isInstalled,
     isInstallable,
+    isBackgroundFetchSupported,
     installPWA,
     openPWAGate,
     offlineEpisodes,
@@ -54,6 +57,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
     activeDownloads,
     openBatchDownloader,
     retryOfflineDownload,
+    resumeAllPausedDownloads,
     cancelAllActiveDownloads,
     removeOfflineEpisode,
     removeOfflineChapter,
@@ -70,14 +74,16 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
 
   const activeList = useMemo(() => {
     const orderRank: Record<string, number> = {
-      downloading: 0,
-      saving: 1,
-      preparing: 2,
-      failed: 3,
-      queued: 4,
+      background: 0,
+      downloading: 1,
+      saving: 2,
+      preparing: 3,
+      paused: 4,
+      failed: 5,
+      queued: 6,
     };
     return Object.values(activeDownloads).sort((a, b) => {
-      const rankDiff = (orderRank[a.phase] ?? 5) - (orderRank[b.phase] ?? 5);
+      const rankDiff = (orderRank[a.phase] ?? 7) - (orderRank[b.phase] ?? 7);
       if (rankDiff !== 0) return rankDiff;
       return (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0);
     });
@@ -241,6 +247,60 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
           )}
         </div>
 
+        {/* Device Storage Remaining Card */}
+        {(() => {
+          const ds = calculateDeviceStorageBreakdown(
+            storageSummary.browserQuotaBytes,
+            storageSummary.browserUsageBytes
+          );
+          return (
+            <div className="rounded-xl border border-emerald-500/25 bg-[#072118]/80 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <span className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                  <HardDrive className="w-5 h-5 text-emerald-400" />
+                </span>
+                <div className="space-y-0.5">
+                  <h2 className="text-sm font-semibold text-white">Device Storage Remaining</h2>
+                  <p className="text-xs text-slate-300">
+                    {ds.hasDeviceQuota && ds.availableBytes !== null ? (
+                      <>
+                        <span className="text-emerald-300 font-semibold">
+                          {formatOfflineBytes(ds.availableBytes)} available
+                        </span>{' '}
+                        ({formatOfflineBytes(storageSummary.browserUsageBytes || 0)} used of{' '}
+                        {formatOfflineBytes(storageSummary.browserQuotaBytes || 0)} total device quota)
+                      </>
+                    ) : (
+                      <>
+                        Sora local library usage:{' '}
+                        <span className="text-emerald-300 font-semibold">
+                          {formatOfflineBytes(storageSummary.totalOfflineBytes)}
+                        </span>
+                      </>
+                    )}
+                  </p>
+                </div>
+              </div>
+              {ds.hasDeviceQuota && ds.usedPercent !== null && (
+                <div className="w-full sm:w-48 space-y-1">
+                  <div className="flex justify-between text-[11px] text-slate-400 font-mono">
+                    <span>Used</span>
+                    <span>{ds.usedPercent}%</span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-emerald-950 overflow-hidden border border-emerald-500/20">
+                    <div
+                      className="h-full bg-gradient-to-r from-emerald-500 to-madder-500 rounded-full transition-all duration-500"
+                      style={{
+                        width: `${Math.min(100, Math.max(2, ds.usedPercent))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {/* PWA Install Prompt Banner (shown whenever not running as installed PWA) */}
         {!isInstalled && (
           <section className="rounded-xl border border-madder-500/35 bg-gradient-to-r from-madder-950/55 via-[#0C2E20] to-[#082117] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -280,26 +340,47 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
         {activeList.length > 0 && (
           <section className="space-y-3" aria-label="Active downloads queue">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-xs font-mono uppercase tracking-wider text-madder-300 font-semibold">
                   Download Queue ({activeList.length})
                 </h2>
                 <span className="text-[11px] font-mono text-slate-400">
-                  {activeList.filter((d) => d.phase === 'downloading' || d.phase === 'preparing' || d.phase === 'saving').length} active
+                  {activeList.filter((d) => d.phase === 'background' || d.phase === 'downloading' || d.phase === 'preparing' || d.phase === 'saving').length} active
                   {' · '}
                   {activeList.filter((d) => d.phase === 'queued').length} queued
+                  {activeList.some((d) => d.phase === 'paused')
+                    ? ` · ${activeList.filter((d) => d.phase === 'paused').length} paused`
+                    : ''}
                 </span>
               </div>
-              {activeList.length > 1 && (
-                <button
-                  type="button"
-                  onClick={cancelAllActiveDownloads}
-                  className="text-xs font-medium text-slate-400 hover:text-amber-300 bg-transparent border-0 p-0 cursor-pointer"
-                >
-                  Cancel All
-                </button>
-              )}
+              <div className="flex items-center gap-3">
+                {activeList.some((d) => d.phase === 'paused') && isOnline && (
+                  <button
+                    type="button"
+                    onClick={resumeAllPausedDownloads}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-madder-400 hover:text-madder-300 bg-transparent border-0 p-0 cursor-pointer"
+                  >
+                    <Play className="w-3 h-3 fill-current" />
+                    <span>Resume All</span>
+                  </button>
+                )}
+                {activeList.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={cancelAllActiveDownloads}
+                    className="text-xs font-medium text-slate-400 hover:text-amber-300 bg-transparent border-0 p-0 cursor-pointer"
+                  >
+                    Cancel All
+                  </button>
+                )}
+              </div>
             </div>
+
+            <p className="text-[11px] text-slate-400">
+              {isBackgroundFetchSupported
+                ? 'Background download mode enabled — active episodes continue downloading even when you leave Sora.'
+                : 'Resumable queue enabled — saved segments are preserved if you leave Sora and auto-resume when you return.'}
+            </p>
 
             <div className="space-y-2.5">
               {visibleQueueList.map((dl) => {
@@ -317,7 +398,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                   <div
                     key={dl.id}
                     className={`rounded-xl border px-3.5 py-3 flex items-center justify-between gap-3.5 bg-[#082117] ${
-                      dl.phase === 'failed'
+                      dl.phase === 'failed' || dl.phase === 'paused'
                         ? 'border-amber-500/35'
                         : dl.phase === 'queued'
                         ? 'border-emerald-400/15 opacity-90'
@@ -341,9 +422,9 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                     </div>
 
                     <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <div className="min-w-0 flex items-center gap-2">
-                          <span className="font-semibold text-white truncate">{dl.title}</span>
+                      <div className="flex items-start justify-between gap-2 text-xs">
+                        <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span className="font-semibold text-white truncate max-w-full">{dl.title}</span>
                           <span className="text-slate-400 font-mono text-[11px] shrink-0">
                             {dl.subtitle}
                             {dl.quality ? ` · ${dl.quality}` : ''}
@@ -351,7 +432,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                         </div>
                         <span
                           className={`font-mono text-[11px] tabular-nums shrink-0 font-semibold ${
-                            dl.phase === 'failed'
+                            dl.phase === 'failed' || dl.phase === 'paused'
                               ? 'text-amber-300'
                               : dl.phase === 'queued'
                               ? 'text-slate-400'
@@ -364,8 +445,12 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                             ? 'Preparing...'
                             : dl.phase === 'saving'
                             ? 'Saving...'
+                            : dl.phase === 'paused'
+                            ? `Paused · ${dl.progress}%`
                             : dl.phase === 'failed'
                             ? 'Failed'
+                            : dl.phase === 'background'
+                            ? `Background · ${dl.progress}%`
                             : `${dl.progress}%`}
                         </span>
                       </div>
@@ -373,7 +458,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                       <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
                         <div
                           className={`h-full transition-all duration-200 ${
-                            dl.phase === 'failed'
+                            dl.phase === 'failed' || dl.phase === 'paused'
                               ? 'bg-amber-500'
                               : dl.phase === 'queued'
                               ? 'bg-slate-500/40'
@@ -387,29 +472,42 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
 
                       {/* Detailed Telemetry Row */}
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
-                        {dl.phase === 'failed' ? (
+                        {dl.phase === 'failed' || dl.phase === 'paused' ? (
                           <span className="inline-flex items-center gap-1 text-amber-300/90 truncate">
                             <AlertCircle className="w-3 h-3 shrink-0" />
                             <span className="truncate">
-                              {dl.errorMessage || 'Download interrupted.'}
+                              {dl.errorMessage ||
+                                (dl.phase === 'paused'
+                                  ? 'Paused while away — auto-resumes on return.'
+                                  : 'Download interrupted.')}
                             </span>
                           </span>
                         ) : dl.phase === 'queued' ? (
                           <span className="inline-flex items-center gap-1 text-slate-400">
                             <Clock className="w-3 h-3" />
-                            <span>Waiting in queue</span>
+                            <span>
+                              Waiting in background queue
+                              {dl.estimatedTotalBytes ? ` · ${formatMbSize(dl.estimatedTotalBytes)}` : ''}
+                            </span>
                           </span>
                         ) : (
                           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                            {receivedLabel && (
+                            {dl.phase === 'background' && (
+                              <span className="text-emerald-300">Active in background</span>
+                            )}
+                            {receivedLabel ? (
                               <span>
                                 {receivedLabel}
                                 {totalEstLabel ? ` / ~${totalEstLabel}` : ''}
                               </span>
-                            )}
+                            ) : dl.estimatedTotalBytes ? (
+                              <span className="text-emerald-300">
+                                {formatMbSize(dl.estimatedTotalBytes)}
+                              </span>
+                            ) : null}
                             {segmentLabel && <span>{segmentLabel}</span>}
                             {speedLabel && <span className="text-emerald-300">{speedLabel}</span>}
-                            {!receivedLabel && !segmentLabel && (
+                            {!receivedLabel && !segmentLabel && dl.phase !== 'background' && (
                               <span>Connecting to media stream...</span>
                             )}
                           </div>
@@ -418,15 +516,19 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
-                      {dl.phase === 'failed' && dl.kind === 'episode' && (
+                      {(dl.phase === 'failed' || dl.phase === 'paused') && (
                         <button
                           type="button"
                           onClick={() => retryOfflineDownload(dl.id)}
-                          aria-label={`Retry download for ${dl.title}`}
-                          title="Retry download"
+                          aria-label={`${dl.phase === 'paused' ? 'Resume' : 'Retry'} download for ${dl.title}`}
+                          title={dl.phase === 'paused' ? 'Resume download' : 'Retry download'}
                           className="p-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/30 text-amber-300 cursor-pointer"
                         >
-                          <RotateCcw className="w-3.5 h-3.5" />
+                          {dl.phase === 'paused' ? (
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                          ) : (
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          )}
                         </button>
                       )}
                       <button

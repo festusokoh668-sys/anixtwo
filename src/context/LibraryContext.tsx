@@ -5,21 +5,33 @@ import {
 } from '../data/animeCatalog';
 import { useAuth } from './AuthContext';
 import {
+  bumpLiveAppSync,
   fetchAnimeCatalogOverridesCached,
+  fetchLiveSyncSettings,
   fetchSiteCatalogSettingsCached,
   fetchVideoSourcesCached,
+  invalidateAnimeCatalogCache,
+  invalidateSiteSettingsCache,
+  invalidateVideoSourcesCache,
+  publishLiveAppSync,
   removeWatchlistEntry,
   saveAnimeCatalogItem,
   saveAuthorizedVideoSource,
   saveSiteGenres,
   saveWatchProgress,
   subscribeAnimeCatalogOverrides,
+  subscribeLiveSyncSettings,
   subscribeSiteCatalogSettings,
   subscribeVideoSources,
   subscribeWatchHistory,
   subscribeWatchlist,
   upsertWatchlistEntry,
 } from '../lib/firestoreService';
+import {
+  DEFAULT_APP_LIVE_SYNC_STATE,
+  evaluateRemoteSyncDiff,
+  type AppLiveSyncState,
+} from '../utils/liveSyncLogic';
 import type {
   Anime,
   AppNotification,
@@ -93,6 +105,15 @@ interface LibraryContextValue {
   saveAdminAnime: (anime: Anime) => Promise<void>;
   deleteAdminAnime: (anime: Anime) => Promise<void>;
   saveManagedGenres: (genres: string[]) => Promise<void>;
+  liveSyncState: AppLiveSyncState;
+  announcementDismissed: boolean;
+  dismissAnnouncement: () => void;
+  broadcastSyncToApps: (options?: {
+    announcementEnabled?: boolean;
+    announcementTitle?: string;
+    announcementMessage?: string;
+    mainWebUrl?: string;
+  }) => Promise<void>;
 }
 
 const LOCAL_HISTORY_KEY = 'anix_guest_watch_history_v1';
@@ -161,6 +182,15 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     return {};
   });
   const [videoSourcesMap, setVideoSourcesMap] = useState<Record<string, EpisodeStreamSources>>({});
+  const [liveSyncState, setLiveSyncState] = useState<AppLiveSyncState>(DEFAULT_APP_LIVE_SYNC_STATE);
+  const [dismissedAnnouncementKey, setDismissedAnnouncementKey] = useState<string>(() => {
+    try {
+      return localStorage.getItem('sora_dismissed_announcement') || '';
+    } catch {
+      return '';
+    }
+  });
+  const lastAppliedSyncRef = useRef<AppLiveSyncState | null>(null);
   const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -223,7 +253,8 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   // Load admin-managed anime catalog, genres, and video sources:
-  // Admins subscribe live; regular viewers & guests use 15-min cached reads (0 always-on listeners).
+  // Admins subscribe live; all connected Sora apps subscribe to the single lightweight
+  // siteSettings/appSync doc and immediately invalidate/refresh whenever Studio pushes updates.
   useEffect(() => {
     if (isAdmin) {
       const unsubCatalog = subscribeAnimeCatalogOverrides(
@@ -244,15 +275,53 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
           // Non-fatal fallback to bundled catalog sources
         }
       );
+      const unsubSync = subscribeLiveSyncSettings(
+        (syncState) => {
+          lastAppliedSyncRef.current = syncState;
+          setLiveSyncState(syncState);
+        },
+        () => {
+          // Non-fatal
+        }
+      );
 
       return () => {
         unsubCatalog();
         unsubSettings();
         unsubSources();
+        unsubSync();
       };
     }
 
     let cancelled = false;
+
+    const refreshCatalogFromNetwork = (opts: {
+      refreshCatalog: boolean;
+      refreshSettings: boolean;
+      refreshSources: boolean;
+    }) => {
+      if (opts.refreshCatalog) invalidateAnimeCatalogCache();
+      if (opts.refreshSettings) invalidateSiteSettingsCache();
+      if (opts.refreshSources) invalidateVideoSourcesCache();
+
+      void Promise.allSettled([
+        opts.refreshCatalog ? fetchAnimeCatalogOverridesCached() : Promise.resolve(null),
+        opts.refreshSettings ? fetchSiteCatalogSettingsCached() : Promise.resolve(null),
+        opts.refreshSources ? fetchVideoSourcesCached() : Promise.resolve(null),
+      ]).then(([catalogRes, settingsRes, sourcesRes]) => {
+        if (cancelled) return;
+        if (opts.refreshCatalog && catalogRes.status === 'fulfilled' && catalogRes.value) {
+          setCatalogOverrides(catalogRes.value);
+        }
+        if (opts.refreshSettings && settingsRes.status === 'fulfilled') {
+          setManagedGenres(settingsRes.value);
+        }
+        if (opts.refreshSources && sourcesRes.status === 'fulfilled' && sourcesRes.value) {
+          setVideoSourcesMap(sourcesRes.value);
+        }
+      });
+    };
+
     void Promise.allSettled([
       fetchAnimeCatalogOverridesCached(),
       fetchSiteCatalogSettingsCached(),
@@ -264,8 +333,41 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       if (sourcesRes.status === 'fulfilled') setVideoSourcesMap(sourcesRes.value);
     });
 
+    const handleSyncSnapshot = (nextSync: AppLiveSyncState) => {
+      if (cancelled) return;
+      setLiveSyncState(nextSync);
+      const diff = evaluateRemoteSyncDiff(lastAppliedSyncRef.current, nextSync);
+      const hadPrev = lastAppliedSyncRef.current !== null;
+      lastAppliedSyncRef.current = nextSync;
+
+      if (diff.hasAnyChange && (hadPrev || nextSync.catalogRevision > 0 || nextSync.settingsRevision > 0)) {
+        refreshCatalogFromNetwork({
+          refreshCatalog: diff.shouldRefreshCatalog,
+          refreshSettings: diff.shouldRefreshSettings,
+          refreshSources: diff.shouldRefreshCatalog,
+        });
+      }
+    };
+
+    const unsubSync = subscribeLiveSyncSettings(handleSyncSnapshot, () => {
+      // Non-fatal fallback to cached reads
+    });
+
+    const recheckOnResume = () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      void fetchLiveSyncSettings()
+        .then(handleSyncSnapshot)
+        .catch(() => {});
+    };
+
+    window.addEventListener('focus', recheckOnResume);
+    window.addEventListener('online', recheckOnResume);
+
     return () => {
       cancelled = true;
+      unsubSync();
+      window.removeEventListener('focus', recheckOnResume);
+      window.removeEventListener('online', recheckOnResume);
     };
   }, [isAdmin]);
 
@@ -653,6 +755,64 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     [firebaseUser, notify]
   );
 
+  const announcementKey = liveSyncState.announcementEnabled
+    ? `${liveSyncState.announcementTitle}::${liveSyncState.announcementMessage}`
+    : '';
+  const announcementDismissed =
+    !liveSyncState.announcementEnabled ||
+    (!liveSyncState.announcementTitle && !liveSyncState.announcementMessage) ||
+    dismissedAnnouncementKey === announcementKey;
+
+  const dismissAnnouncement = useCallback(() => {
+    if (!announcementKey) return;
+    setDismissedAnnouncementKey(announcementKey);
+    try {
+      localStorage.setItem('sora_dismissed_announcement', announcementKey);
+    } catch {
+      // ignore
+    }
+  }, [announcementKey]);
+
+  const broadcastSyncToApps = useCallback(
+    async (options?: {
+      announcementEnabled?: boolean;
+      announcementTitle?: string;
+      announcementMessage?: string;
+      mainWebUrl?: string;
+    }) => {
+      if (!firebaseUser) {
+        notify('error', 'Admin authentication required.');
+        return;
+      }
+      if (options) {
+        const next = await publishLiveAppSync({
+          updatedBy: firebaseUser.uid,
+          catalogRevision: liveSyncState.catalogRevision + 1,
+          mangaRevision: liveSyncState.mangaRevision + 1,
+          settingsRevision: liveSyncState.settingsRevision + 1,
+          appBuildVersion: new Date().toISOString().slice(0, 19),
+          mainWebUrl: options.mainWebUrl ?? liveSyncState.mainWebUrl,
+          announcementEnabled: options.announcementEnabled,
+          announcementTitle: options.announcementTitle,
+          announcementMessage: options.announcementMessage,
+        });
+        setLiveSyncState(next);
+        notify('success', 'Published live update across all connected Sora apps.');
+      } else {
+        const next = await bumpLiveAppSync({
+          updatedBy: firebaseUser.uid,
+          bumpCatalog: true,
+          bumpManga: true,
+          bumpSettings: true,
+          appBuildVersion: new Date().toISOString().slice(0, 19),
+        });
+        setLiveSyncState(next);
+        notify('success', 'All connected Sora apps synced with latest catalog & settings.');
+      }
+    },
+    [firebaseUser, liveSyncState, notify]
+  );
+
   const value = useMemo<LibraryContextValue>(
     () => ({
       catalog,
@@ -690,6 +850,10 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       saveAdminAnime,
       deleteAdminAnime,
       saveManagedGenres,
+      liveSyncState,
+      announcementDismissed,
+      dismissAnnouncement,
+      broadcastSyncToApps,
     }),
     [
       catalog,
@@ -727,6 +891,10 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       saveAdminAnime,
       deleteAdminAnime,
       saveManagedGenres,
+      liveSyncState,
+      announcementDismissed,
+      dismissAnnouncement,
+      broadcastSyncToApps,
     ]
   );
 

@@ -4,6 +4,7 @@ import {
   CheckSquare,
   Download,
   Film,
+  HardDrive,
   LayoutGrid,
   List,
   Loader2,
@@ -14,9 +15,13 @@ import { useOffline } from '../context/OfflineContext';
 import type { Episode } from '../types/anime';
 import {
   buildEpisodeRanges,
+  calculateSelectedEpisodesBytes,
+  estimateEpisodeDownloadBytes,
+  formatMbSize,
   resolveDownloadableSeasonEpisodes,
 } from '../utils/batchDownloadLogic';
-import { buildOfflineEpisodeKey } from '../utils/offlineManifestLogic';
+import { calculateDeviceStorageBreakdown } from '../utils/offlineDownloadResumeLogic';
+import { buildOfflineEpisodeKey, formatOfflineBytes } from '../utils/offlineManifestLogic';
 
 interface BatchDownloadModalProps {
   onNavigate: (path: string) => void;
@@ -32,6 +37,8 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     getActiveDownload,
     queueEpisodeBatchOffline,
     activeDownloads,
+    storageSummary,
+    refreshOfflineIndex,
   } = useOffline();
   const { getAnimeBySlug, loadLiveSeasons, isLoadingLiveSeasons } = useLibrary();
 
@@ -43,12 +50,12 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
   const [selectedSeason, setSelectedSeason] = useState(1);
   const [rangeIndex, setRangeIndex] = useState(0);
   const [audioTrack, setAudioTrack] = useState<'sub' | 'dub'>('sub');
-  const [quality, setQuality] = useState<string>('720p');
+  const [quality, setQuality] = useState<string>('1080p');
   const [selectedEpisodeIds, setSelectedEpisodeIds] = useState<Set<string>>(new Set());
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [queuedNotice, setQueuedNotice] = useState<number>(0);
 
-  // Hydrate full season/episode list when modal opens
+  // Hydrate full season/episode list & device storage when modal opens
   useEffect(() => {
     if (!anime) return;
     setSelectedSeason(anime.seasons[0]?.seasonNumber ?? 1);
@@ -57,7 +64,8 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     setSelectedEpisodeIds(new Set());
     setQueuedNotice(0);
     void loadLiveSeasons(anime);
-  }, [anime?.id, loadLiveSeasons]);
+    void refreshOfflineIndex();
+  }, [anime?.id, loadLiveSeasons, refreshOfflineIndex]);
 
   useEffect(() => {
     if (!anime) return;
@@ -73,6 +81,36 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     return resolveDownloadableSeasonEpisodes(anime, selectedSeason);
   }, [anime, selectedSeason]);
 
+  const allSeasonEpisodes = useMemo(() => {
+    if (!anime) return [] as Array<{ ep: Episode; seasonNum: number; title: string; alId?: number }>;
+    const collected: Array<{ ep: Episode; seasonNum: number; title: string; alId?: number }> = [];
+    for (const s of anime.seasons) {
+      const resolved = resolveDownloadableSeasonEpisodes(anime, s.seasonNumber);
+      for (const ep of resolved.episodes) {
+        collected.push({
+          ep,
+          seasonNum: s.anilistId ? 1 : s.seasonNumber,
+          title: s.streamTitle || anime.title,
+          alId: s.anilistId || anime.anilistId,
+        });
+      }
+    }
+    if (collected.length === 0) {
+      const fallbackSeasonNum = currentSeason?.anilistId
+        ? 1
+        : currentSeason?.seasonNumber || selectedSeason;
+      for (const ep of seasonEpisodes) {
+        collected.push({
+          ep,
+          seasonNum: fallbackSeasonNum,
+          title: anime.title,
+          alId: anime.anilistId,
+        });
+      }
+    }
+    return collected;
+  }, [anime, currentSeason, seasonEpisodes, selectedSeason]);
+
   const ranges = useMemo(() => buildEpisodeRanges(seasonEpisodes, 50), [seasonEpisodes]);
 
   const safeRangeIndex = ranges.length > 0 ? Math.min(rangeIndex, ranges.length - 1) : 0;
@@ -85,9 +123,6 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
   if (!anime) return null;
 
   const loadingSeasons = isLoadingLiveSeasons(anime.id);
-  const effectiveSeasonNumber = currentSeason?.anilistId
-    ? 1
-    : currentSeason?.seasonNumber || selectedSeason;
 
   const isEpisodeSaved = (ep: Episode) =>
     Boolean(getSavedEpisode(anime.slug, ep.id, audioTrack));
@@ -99,6 +134,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
 
   const toggleEpisode = (ep: Episode) => {
     if (isEpisodeSaved(ep) || getEpisodeActiveState(ep)) return;
+    setQueuedNotice(0);
     setSelectedEpisodeIds((prev) => {
       const next = new Set(prev);
       if (next.has(ep.id)) {
@@ -120,6 +156,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
 
   const handleToggleSelectRange = () => {
     if (!activeRange) return;
+    setQueuedNotice(0);
     setSelectedEpisodeIds((prev) => {
       const next = new Set(prev);
       if (allInRangeSelected) {
@@ -133,6 +170,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
 
   const handleSelectFirstTen = () => {
     if (!activeRange) return;
+    setQueuedNotice(0);
     setSelectedEpisodeIds((prev) => {
       const next = new Set(prev);
       let added = 0;
@@ -150,31 +188,6 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
   const handleDownloadSelected = () => {
     if (selectedEpisodeIds.size === 0) return;
 
-    const allSeasonEpisodes: Array<{ ep: Episode; seasonNum: number; title: string; alId?: number }> = [];
-    for (const s of anime.seasons) {
-      const resolved = resolveDownloadableSeasonEpisodes(anime, s.seasonNumber);
-      for (const ep of resolved.episodes) {
-        allSeasonEpisodes.push({
-          ep,
-          seasonNum: s.anilistId ? 1 : s.seasonNumber,
-          title: s.streamTitle || anime.title,
-          alId: s.anilistId || anime.anilistId,
-        });
-      }
-    }
-
-    // Fallback if anime had zero pre-populated seasons
-    if (allSeasonEpisodes.length === 0) {
-      for (const ep of seasonEpisodes) {
-        allSeasonEpisodes.push({
-          ep,
-          seasonNum: effectiveSeasonNumber,
-          title: anime.title,
-          alId: anime.anilistId,
-        });
-      }
-    }
-
     const toQueue = allSeasonEpisodes
       .filter(({ ep }) => selectedEpisodeIds.has(ep.id))
       .sort((a, b) => a.ep.episodeNumber - b.ep.episodeNumber)
@@ -188,6 +201,8 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
         seasonNumber: seasonNum,
         episodeNumber: ep.episodeNumber,
         episodeTitle: ep.title,
+        durationSeconds: ep.durationSeconds,
+        estimatedTotalBytes: estimateEpisodeDownloadBytes(ep, quality),
         audioTrack,
         quality,
       }));
@@ -199,9 +214,37 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     setSelectedEpisodeIds(new Set());
   };
 
-  const activeForThisAnimeCount = Object.values(activeDownloads).filter(
+  const selectedTotalBytes = calculateSelectedEpisodesBytes(
+    allSeasonEpisodes.map((item) => item.ep),
+    selectedEpisodeIds,
+    quality
+  );
+  const selectedTotalLabel = formatMbSize(selectedTotalBytes);
+
+  const activeForThisAnime = Object.values(activeDownloads).filter(
     (dl) => dl.animeSlug === anime.slug
-  ).length;
+  );
+  const activeForThisAnimeBytes = activeForThisAnime.reduce(
+    (sum, dl) =>
+      sum + (dl.estimatedTotalBytes || estimateEpisodeDownloadBytes(undefined, dl.quality || quality)),
+    0
+  );
+  const activeAvgProgress =
+    activeForThisAnime.length > 0
+      ? Math.round(
+          activeForThisAnime.reduce((sum, dl) => sum + (dl.progress || 0), 0) /
+            activeForThisAnime.length
+        )
+      : 0;
+
+  const deviceStorage = calculateDeviceStorageBreakdown(
+    storageSummary.browserQuotaBytes,
+    storageSummary.browserUsageBytes
+  );
+  const exceedsRemainingSpace =
+    deviceStorage.availableBytes !== null &&
+    selectedTotalBytes > 0 &&
+    selectedTotalBytes > deviceStorage.availableBytes;
 
   return (
     <div
@@ -248,19 +291,32 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                 {anime.title}
               </h2>
               <p className="text-xs text-slate-400 font-mono">
-                {seasonEpisodes.length} {seasonEpisodes.length === 1 ? 'Episode' : 'Episodes'} · Select range or individual episodes
+                {seasonEpisodes.length} {seasonEpisodes.length === 1 ? 'Episode' : 'Episodes'} · Continues downloading in background
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={closeBatchDownloader}
-            aria-label="Close batch download dialog"
-            className="p-1.5 rounded-lg bg-transparent border-0 text-slate-400 hover:text-white cursor-pointer shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                closeBatchDownloader();
+                onNavigate('/downloads');
+              }}
+              aria-label="Open Downloads manager"
+              className="px-2.5 py-1.5 rounded-lg border border-emerald-400/20 bg-[#0C2E20] hover:bg-[#113D2B] text-[11px] font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+            >
+              Downloads
+            </button>
+            <button
+              type="button"
+              onClick={closeBatchDownloader}
+              aria-label="Close batch download dialog"
+              className="p-1.5 rounded-lg bg-transparent border-0 text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Selection Body */}
@@ -434,8 +490,10 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                 )}
               </div>
 
-              <span className="text-[11px] font-mono text-slate-400">
-                {selectedEpisodeIds.size} selected
+              <span className="text-[11px] font-mono text-emerald-300 font-semibold">
+                {selectedEpisodeIds.size > 0
+                  ? `${selectedEpisodeIds.size} selected · ${selectedTotalLabel}`
+                  : '0 selected · 0 MB'}
               </span>
             </div>
           )}
@@ -448,6 +506,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                   const saved = isEpisodeSaved(ep);
                   const active = getEpisodeActiveState(ep);
                   const selected = selectedEpisodeIds.has(ep.id);
+                  const estBytes = active?.estimatedTotalBytes || estimateEpisodeDownloadBytes(ep, quality);
 
                   return (
                     <button
@@ -455,8 +514,8 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                       type="button"
                       disabled={saved || Boolean(active)}
                       onClick={() => toggleEpisode(ep)}
-                      title={`Episode ${ep.episodeNumber}: ${ep.title}`}
-                      className={`relative h-12 rounded-xl border font-mono text-sm font-semibold transition-all flex flex-col items-center justify-center ${
+                      title={`Episode ${ep.episodeNumber}: ${ep.title} (${formatMbSize(estBytes)})`}
+                      className={`relative h-14 rounded-xl border font-mono text-xs font-semibold transition-all flex flex-col items-center justify-center p-1 ${
                         saved
                           ? 'bg-emerald-950/70 border-emerald-500/45 text-emerald-300 cursor-default'
                           : active
@@ -466,17 +525,19 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                           : 'bg-[#0C2E20]/75 border-emerald-400/20 text-slate-200 hover:border-madder-400 hover:text-white cursor-pointer'
                       }`}
                     >
-                      <span>{ep.episodeNumber}</span>
+                      <span className="text-sm leading-tight">{ep.episodeNumber}</span>
+                      <span className="text-[9px] opacity-85 font-mono leading-tight">
+                        {active
+                          ? active.phase === 'queued'
+                            ? `${formatMbSize(estBytes)} · Q`
+                            : `${formatMbSize(estBytes)} · ${active.progress}%`
+                          : formatMbSize(estBytes)}
+                      </span>
                       {saved && (
                         <Check
                           className="w-3 h-3 text-emerald-400 absolute top-1 right-1"
                           aria-label="Saved offline"
                         />
-                      )}
-                      {active && (
-                        <span className="text-[9px] leading-none text-madder-300">
-                          {active.phase === 'queued' ? 'Q' : `${active.progress}%`}
-                        </span>
                       )}
                     </button>
                   );
@@ -488,6 +549,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                   const saved = isEpisodeSaved(ep);
                   const active = getEpisodeActiveState(ep);
                   const selected = selectedEpisodeIds.has(ep.id);
+                  const estBytes = active?.estimatedTotalBytes || estimateEpisodeDownloadBytes(ep, quality);
 
                   return (
                     <button
@@ -519,16 +581,14 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                           </p>
                         </div>
                       </div>
-                      <span className="text-[11px] font-mono shrink-0 text-slate-400">
+                      <span className="text-[11px] font-mono shrink-0 text-slate-300">
                         {saved
                           ? 'Saved'
                           : active
                           ? active.phase === 'queued'
-                            ? 'Queued'
-                            : `${active.progress}%`
-                          : selected
-                          ? 'Selected'
-                          : 'Tap'}
+                            ? `${formatMbSize(estBytes)} · Queued`
+                            : `${formatMbSize(estBytes)} · ${active.progress}%`
+                          : formatMbSize(estBytes)}
                       </span>
                     </button>
                   );
@@ -542,49 +602,97 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
           )}
         </div>
 
-        {/* Pinned Footer CTA */}
-        <div className="shrink-0 px-4 sm:px-5 py-3.5 border-t border-emerald-400/15 bg-[#061A12] flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            {queuedNotice > 0 || activeForThisAnimeCount > 0 ? (
-              <p className="text-xs text-emerald-300 font-medium">
-                {activeForThisAnimeCount > 0
-                  ? `${activeForThisAnimeCount} episode${activeForThisAnimeCount === 1 ? '' : 's'} active in Downloads`
-                  : `Added ${queuedNotice} episode${queuedNotice === 1 ? '' : 's'} to queue`}
-              </p>
-            ) : (
-              <p className="text-xs text-slate-400">
-                {selectedEpisodeIds.size > 0
-                  ? `${selectedEpisodeIds.size} episode${selectedEpisodeIds.size === 1 ? '' : 's'} · ${quality} ${audioTrack.toUpperCase()}`
-                  : 'Tap episode numbers to queue'}
-              </p>
+        {/* Pinned Download Area & Device Storage Remaining */}
+        <div className="shrink-0 px-4 sm:px-5 py-3.5 border-t border-emerald-400/15 bg-[#061A12] space-y-2.5">
+          {/* Device Storage Remaining Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+            <span className="inline-flex items-center gap-1.5 text-slate-300">
+              <HardDrive className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              {deviceStorage.hasDeviceQuota && deviceStorage.availableBytes !== null ? (
+                <span>
+                  Device Storage Remaining:{' '}
+                  <strong className={exceedsRemainingSpace ? 'text-amber-300' : 'text-emerald-300'}>
+                    {formatOfflineBytes(deviceStorage.availableBytes)} free
+                  </strong>
+                </span>
+              ) : (
+                <span>
+                  Sora Offline Used:{' '}
+                  <strong className="text-emerald-300">
+                    {formatOfflineBytes(storageSummary.totalOfflineBytes)}
+                  </strong>
+                </span>
+              )}
+            </span>
+
+            {exceedsRemainingSpace && (
+              <span className="text-amber-300 font-semibold">
+                Selection exceeds free space
+              </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2 ml-auto">
-            <button
-              type="button"
-              onClick={() => {
-                closeBatchDownloader();
-                onNavigate('/downloads');
-              }}
-              className="px-3 py-2 rounded-lg border border-emerald-400/25 bg-[#0C2E20] hover:bg-[#113D2B] text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
-            >
-              View Downloads
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              {selectedEpisodeIds.size > 0 ? (
+                <p className="text-xs text-slate-200 font-medium">
+                  {selectedEpisodeIds.size} episode{selectedEpisodeIds.size === 1 ? '' : 's'} ·{' '}
+                  <span className="text-emerald-300 font-mono font-semibold">{selectedTotalLabel}</span>{' '}
+                  · {quality} {audioTrack.toUpperCase()}
+                </p>
+              ) : activeForThisAnime.length > 0 ? (
+                <p className="text-xs text-emerald-300 font-medium">
+                  Downloading {activeForThisAnime.length} ep{activeForThisAnime.length === 1 ? '' : 's'} ({formatMbSize(activeForThisAnimeBytes)}) · {activeAvgProgress}%
+                </p>
+              ) : queuedNotice > 0 ? (
+                <p className="text-xs text-emerald-300 font-medium">
+                  Added {queuedNotice} episode{queuedNotice === 1 ? '' : 's'} to background queue
+                </p>
+              ) : (
+                <p className="text-xs text-slate-400">
+                  Tap episode numbers to see total MB size
+                </p>
+              )}
+            </div>
 
-            <button
-              type="button"
-              disabled={selectedEpisodeIds.size === 0}
-              onClick={handleDownloadSelected}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 disabled:opacity-45 disabled:hover:bg-madder-600 text-xs font-semibold text-white transition-colors border-0 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>
-                {selectedEpisodeIds.size > 0
-                  ? `Download (${selectedEpisodeIds.size})`
-                  : 'Download Selected'}
-              </span>
-            </button>
+            <div className="flex items-center gap-2 ml-auto">
+              {selectedEpisodeIds.size > 0 ? (
+                <button
+                  type="button"
+                  onClick={handleDownloadSelected}
+                  data-testid="batch-download-primary-btn"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white transition-colors border-0 cursor-pointer shadow-md"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{selectedTotalLabel}</span>
+                </button>
+              ) : activeForThisAnime.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeBatchDownloader();
+                    onNavigate('/downloads');
+                  }}
+                  data-testid="batch-download-primary-btn"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-madder-600/90 hover:bg-madder-500 text-xs font-semibold text-white transition-colors border-0 cursor-pointer shadow-md"
+                >
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>
+                    Downloading {formatMbSize(activeForThisAnimeBytes)} · {activeAvgProgress}%
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  data-testid="batch-download-primary-btn"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-madder-600 opacity-45 text-xs font-semibold text-white border-0 cursor-default"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>0 MB</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

@@ -6,11 +6,15 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   CreditCard,
   Film,
+  Globe,
   Layers,
+  Megaphone,
   MessageSquare,
   Plus,
+  RefreshCw,
   Search,
   Shield,
   Star,
@@ -39,23 +43,17 @@ import { MANGA_GENRES } from '../data/mangaCatalog';
 import { useAuth } from '../context/AuthContext';
 import { useLibrary } from '../context/LibraryContext';
 import { useManga } from '../context/MangaContext';
-import { ADMIN_EMAIL, isPrimaryAdminEmail, normalizeEmail, uploadMediaAsset } from '../lib/firebase';
+import { ADMIN_EMAIL, isPrimaryAdminEmail, uploadMediaAsset } from '../lib/firebase';
 import {
   assignOrRevokeVerifiedStudentBadgeByAdmin,
   deleteReviewById,
-  grantAdminByEmail,
   reviewStudentVerificationByAdmin,
-  revokeAdminByEmail,
-  setAdminRole,
-  subscribeAdminEmails,
-  subscribeAdminRegistry,
   subscribeAllPremiumApplications,
   subscribeAllReviews,
   subscribeAllStudentVerifications,
   subscribeAllUsers,
   subscribeVerifiedStudentsRegistry,
   updateUserAccountStatus,
-  type AdminEmailEntry,
 } from '../lib/firestoreService';
 import {
   subscribeAllMangaReviews,
@@ -90,7 +88,7 @@ interface AdminDashboardPageProps {
   onNavigate: (path: string) => void;
 }
 
-type AdminTab = 'anime' | 'manga' | 'genres' | 'reviews' | 'users' | 'students';
+type AdminTab = 'anime' | 'manga' | 'genres' | 'reviews' | 'users' | 'students' | 'sync';
 
 async function compressImageFile(file: File, maxWidth: number): Promise<string> {
   const objectUrl = URL.createObjectURL(file);
@@ -242,7 +240,7 @@ function createEmptyChapter(mangaId: string, chapterNumber: number): MangaChapte
 }
 
 export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
-  const { firebaseUser, isAdmin, loading } = useAuth();
+  const { firebaseUser, canAccessAdminConsole, loading } = useAuth();
   const {
     catalog,
     activeGenres,
@@ -251,6 +249,8 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
     deleteAdminAnime,
     saveManagedGenres,
     saveVideoSourceOverride,
+    liveSyncState,
+    broadcastSyncToApps,
     notify,
   } = useLibrary();
 
@@ -297,28 +297,41 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
   const [reviewFilter, setReviewFilter] = useState('');
   const [confirmDeleteReviewId, setConfirmDeleteReviewId] = useState<string | null>(null);
 
-  // Users, Roles, Student Verifications & Premium Applications state
+  // Users, Student Verifications & Premium Applications state
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
-  const [adminUids, setAdminUids] = useState<Set<string>>(new Set());
-  const [adminEmails, setAdminEmails] = useState<AdminEmailEntry[]>([]);
-  const [newAdminEmail, setNewAdminEmail] = useState('');
-  const [savingAdminEmail, setSavingAdminEmail] = useState(false);
   const [userSearch, setUserSearch] = useState('');
   const [studentRequests, setStudentRequests] = useState<StudentVerificationRequest[]>([]);
   const [verifiedStudentUids, setVerifiedStudentUids] = useState<Set<string>>(new Set());
   const [premiumApplications, setPremiumApplications] = useState<PremiumApplicationEntry[]>([]);
   const [showAnalytics, setShowAnalytics] = useState(true);
 
+  // Live Cross-App Web Sync state
+  const [syncMainWebUrl, setSyncMainWebUrl] = useState(liveSyncState.mainWebUrl);
+  const [announcementEnabled, setAnnouncementEnabled] = useState(liveSyncState.announcementEnabled);
+  const [announcementTitle, setAnnouncementTitle] = useState(liveSyncState.announcementTitle);
+  const [announcementMessage, setAnnouncementMessage] = useState(liveSyncState.announcementMessage);
+  const [publishingSync, setPublishingSync] = useState(false);
+
   useEffect(() => {
-    if (!isAdmin) return;
+    setSyncMainWebUrl(liveSyncState.mainWebUrl);
+    setAnnouncementEnabled(liveSyncState.announcementEnabled);
+    setAnnouncementTitle(liveSyncState.announcementTitle);
+    setAnnouncementMessage(liveSyncState.announcementMessage);
+  }, [
+    liveSyncState.mainWebUrl,
+    liveSyncState.announcementEnabled,
+    liveSyncState.announcementTitle,
+    liveSyncState.announcementMessage,
+  ]);
+
+  useEffect(() => {
+    if (!canAccessAdminConsole) return;
     const ignoreError = () => {
       // Non-fatal fallback on transient offline/network errors
     };
     const unsubReviews = subscribeAllReviews((list) => setAllReviews(list), ignoreError);
     const unsubMangaReviews = subscribeAllMangaReviews((list) => setAllMangaReviews(list), ignoreError);
     const unsubUsers = subscribeAllUsers((list) => setUsersList(list), ignoreError);
-    const unsubAdmins = subscribeAdminRegistry((uids) => setAdminUids(uids), ignoreError);
-    const unsubAdminEmails = subscribeAdminEmails((list) => setAdminEmails(list), ignoreError);
     const unsubStudentReqs = subscribeAllStudentVerifications(
       (list) => setStudentRequests(list),
       ignoreError
@@ -335,18 +348,11 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
       unsubReviews();
       unsubMangaReviews();
       unsubUsers();
-      unsubAdmins();
-      unsubAdminEmails();
       unsubStudentReqs();
       unsubVerifiedStudents();
       unsubPremiumApps();
     };
-  }, [isAdmin]);
-
-  const adminEmailSet = useMemo(
-    () => new Set(adminEmails.map((entry) => normalizeEmail(entry.email))),
-    [adminEmails]
-  );
+  }, [canAccessAdminConsole]);
 
   const editableGenres = useMemo(
     () => activeGenres.filter((g) => g.toLowerCase() !== 'all'),
@@ -477,13 +483,6 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
   }, [usersList, allReviews, allMangaReviews, studentRequests]);
 
   const analyticsMemberBreakdown = useMemo(() => {
-    const adminKeys = new Set<string>(Array.from(adminUids));
-    for (const entry of adminEmails) {
-      const norm = normalizeEmail(entry.email);
-      const matchedUser = usersList.find((u) => normalizeEmail(u.email) === norm);
-      adminKeys.add(matchedUser ? matchedUser.uid : `email:${norm}`);
-    }
-
     const activeCount = usersList.filter((u) => u.accountStatus !== 'suspended').length;
     const suspendedCount = usersList.filter((u) => u.accountStatus === 'suspended').length;
     const pendingStudents = studentRequests.filter((r) => r.status === 'pending').length;
@@ -493,7 +492,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
       { label: 'Students', count: verifiedStudentUids.size, color: '#059669' },
       { label: 'Pending', count: pendingStudents, color: '#F59E0B' },
       { label: 'Premium', count: premiumApplications.length, color: '#38BDF8' },
-      { label: 'Admins', count: adminKeys.size, color: '#A855F7' },
+      { label: 'Owner', count: 1, color: '#A855F7' },
       { label: 'Suspended', count: suspendedCount, color: '#64748B' },
     ];
   }, [
@@ -501,8 +500,6 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
     verifiedStudentUids,
     studentRequests,
     premiumApplications,
-    adminUids,
-    adminEmails,
   ]);
 
   const analyticsGenreBreakdown = useMemo(() => {
@@ -533,7 +530,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
       .slice(0, 7);
   }, [catalog, mangaCatalog]);
 
-  if (loading || !firebaseUser || !isAdmin) {
+  if (loading || !firebaseUser || !canAccessAdminConsole) {
     return null;
   }
 
@@ -959,7 +956,8 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                   label: `Student Verification (${studentRequests.filter((r) => r.status === 'pending').length})`,
                   icon: Award,
                 },
-                { id: 'users', label: 'Users & Roles', icon: Users },
+                { id: 'users', label: 'Users & Owner Lock', icon: Users },
+                { id: 'sync', label: 'Live App Sync', icon: RefreshCw },
               ] as const
             ).map((item) => {
               const Icon = item.icon;
@@ -3206,103 +3204,20 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
           </section>
         )}
 
-        {/* TAB 4: USERS & ADMIN ROLE MANAGEMENT */}
+        {/* TAB 4: USERS & OWNER LOCK */}
         {tab === 'users' && (
           <section className="space-y-6">
-            {/* Grant Admin Access by Email (Admin-only) */}
-            <div className="space-y-3 border-b border-emerald-400/15 pb-5">
-              <div>
-                <h2 className="font-display text-lg font-bold text-white">
-                  Authorized Administrators
-                </h2>
-                <p className="text-xs text-slate-400">
-                  Only existing verified administrators can grant or revoke admin access.
-                </p>
+            <div className="rounded-xl border border-emerald-400/20 bg-[#082117] p-5 space-y-2">
+              <div className="flex items-center gap-2 text-madder-300 text-xs font-bold uppercase tracking-wider">
+                <Shield className="w-4 h-4" />
+                <span>Single-Owner Admin Lock Active</span>
               </div>
-
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const clean = normalizeEmail(newAdminEmail);
-                  if (!clean) return;
-                  setSavingAdminEmail(true);
-                  try {
-                    const matchedUser = usersList.find(
-                      (u) => normalizeEmail(u.email) === clean
-                    );
-                    await grantAdminByEmail({
-                      email: clean,
-                      grantedBy: firebaseUser.uid,
-                      grantedByEmail: firebaseUser.email || '',
-                      targetUid: matchedUser?.uid,
-                    });
-                    setNewAdminEmail('');
-                    notify('success', `Granted admin access to ${clean}.`);
-                  } catch (err) {
-                    notify(
-                      'error',
-                      err instanceof Error ? err.message : 'Failed to grant admin access.'
-                    );
-                  } finally {
-                    setSavingAdminEmail(false);
-                  }
-                }}
-                className="flex flex-col sm:flex-row sm:items-center gap-3 max-w-xl"
-              >
-                <input
-                  type="email"
-                  value={newAdminEmail}
-                  onChange={(e) => setNewAdminEmail(e.target.value)}
-                  placeholder="Enter user email to make admin..."
-                  className="flex-1 px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
-                />
-                <button
-                  type="submit"
-                  disabled={savingAdminEmail || !newAdminEmail.trim()}
-                  className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 disabled:opacity-50 text-sm font-semibold text-madder-400 hover:text-madder-300 cursor-pointer shrink-0"
-                >
-                  <Shield className="w-4 h-4" />
-                  <span>{savingAdminEmail ? 'Granting...' : 'Make Admin'}</span>
-                </button>
-              </form>
-
-              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1 text-xs">
-                <span className="inline-flex items-center gap-1.5 text-madder-300 font-medium">
-                  <Shield className="w-3.5 h-3.5" />
-                  <span>{ADMIN_EMAIL}</span>
-                  <span className="text-[10px] text-slate-400 uppercase">Primary</span>
-                </span>
-                {adminEmails.map((entry) => {
-                  const isSelfEmail =
-                    normalizeEmail(entry.email) === normalizeEmail(firebaseUser.email || '');
-                  return (
-                    <span
-                      key={entry.email}
-                      className="inline-flex items-center gap-2 text-slate-200 font-medium"
-                    >
-                      <span>{entry.email}</span>
-                      {!isSelfEmail && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const matchedUser = usersList.find(
-                              (u) => normalizeEmail(u.email) === normalizeEmail(entry.email)
-                            );
-                            await revokeAdminByEmail({
-                              email: entry.email,
-                              targetUid: matchedUser?.uid,
-                            });
-                            notify('success', `Revoked admin access from ${entry.email}.`);
-                          }}
-                          className="p-0 bg-transparent border-0 text-[11px] text-amber-300 hover:text-amber-200 cursor-pointer"
-                        >
-                          Revoke
-                        </button>
-                      )}
-                    </span>
-                  );
-                })}
-              </div>
+              <h2 className="font-display text-lg font-bold text-white">
+                Exclusive Studio Administrator: {ADMIN_EMAIL}
+              </h2>
+              <p className="text-xs text-slate-300 leading-relaxed max-w-2xl">
+                Admin privileges are permanently locked to your verified owner account and only appear inside Google AI Studio. Installed Sora apps and shared web apps never display admin controls, and database security rules block admin actions from every other account.
+              </p>
             </div>
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -3324,10 +3239,6 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
             <div className="divide-y divide-white/[0.06]">
               {filteredUsers.map((user) => {
                 const isPrimary = isPrimaryAdminEmail(user.email);
-                const isDelegatedAdmin =
-                  isPrimary ||
-                  adminUids.has(user.uid) ||
-                  adminEmailSet.has(normalizeEmail(user.email));
                 const isSelf = user.uid === firebaseUser.uid;
                 const isSuspended = user.accountStatus === 'suspended';
                 const isVerifiedStudentUser = verifiedStudentUids.has(user.uid);
@@ -3346,9 +3257,9 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           <p className="text-sm font-semibold text-white truncate">
                             {user.displayName}
                           </p>
-                          {isDelegatedAdmin && (
+                          {isPrimary && (
                             <span className="text-[10px] font-semibold text-madder-300">
-                              {isPrimary ? 'PRIMARY ADMIN' : 'ADMIN'}
+                              OWNER ADMIN
                             </span>
                           )}
                           {isVerifiedStudentUser && (
@@ -3436,40 +3347,171 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           )}
                         </button>
                       )}
-
-                      {!isPrimary && (
-                        <button
-                          type="button"
-                          disabled={isSelf}
-                          onClick={async () => {
-                            await setAdminRole({
-                              targetUid: user.uid,
-                              email: user.email,
-                              grantedBy: firebaseUser.uid,
-                              grantedByEmail: firebaseUser.email || '',
-                              makeAdmin: !isDelegatedAdmin,
-                            });
-                            notify(
-                              'success',
-                              !isDelegatedAdmin
-                                ? `Granted admin role to ${user.displayName}.`
-                                : `Revoked admin role from ${user.displayName}.`
-                            );
-                          }}
-                          className={`inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-medium disabled:opacity-40 cursor-pointer ${
-                            isDelegatedAdmin
-                              ? 'text-amber-300 hover:text-amber-200'
-                              : 'text-madder-300 hover:text-madder-200'
-                          }`}
-                        >
-                          <Shield className="w-3.5 h-3.5" />
-                          <span>{isDelegatedAdmin ? 'Revoke Admin' : 'Make Admin'}</span>
-                        </button>
-                      )}
                     </div>
                   </div>
                 );
               })}
+            </div>
+          </section>
+        )}
+
+        {/* TAB 5: LIVE CROSS-APP WEB SYNC */}
+        {tab === 'sync' && (
+          <section className="space-y-6">
+            <div className="rounded-xl border border-emerald-400/20 bg-[#082117] p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-emerald-400/15 pb-4">
+                <div>
+                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-300">
+                    <Globe className="w-4 h-4" />
+                    <span>Connected Web Sync Active</span>
+                  </div>
+                  <h2 className="font-display text-xl font-bold text-white mt-1">
+                    Sync Google AI Studio With All Sora Apps
+                  </h2>
+                  <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
+                    Every anime edit, episode source, genre change, manga chapter, announcement, and deployed web update from Google AI Studio automatically syncs over the web to all installed Sora apps and shared web sessions.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={publishingSync}
+                  onClick={async () => {
+                    setPublishingSync(true);
+                    try {
+                      await broadcastSyncToApps();
+                    } finally {
+                      setPublishingSync(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg bg-madder-600 hover:bg-madder-500 disabled:opacity-50 px-4 py-2.5 text-sm font-semibold text-white cursor-pointer shrink-0"
+                >
+                  <RefreshCw className={`w-4 h-4 ${publishingSync ? 'animate-spin' : ''}`} />
+                  <span>{publishingSync ? 'Syncing...' : 'Sync All Sora Apps Now'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                <div className="rounded-lg bg-[#04140E] border border-emerald-400/15 p-3">
+                  <p className="text-[11px] text-slate-400">Anime & Source Rev</p>
+                  <p className="font-mono text-xl font-bold text-white mt-0.5 tabular-nums">
+                    v{liveSyncState.catalogRevision}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-[#04140E] border border-emerald-400/15 p-3">
+                  <p className="text-[11px] text-slate-400">Manga Rev</p>
+                  <p className="font-mono text-xl font-bold text-amber-300 mt-0.5 tabular-nums">
+                    v{liveSyncState.mangaRevision}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-[#04140E] border border-emerald-400/15 p-3">
+                  <p className="text-[11px] text-slate-400">Genres & Settings Rev</p>
+                  <p className="font-mono text-xl font-bold text-sky-300 mt-0.5 tabular-nums">
+                    v{liveSyncState.settingsRevision}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-[#04140E] border border-emerald-400/15 p-3">
+                  <p className="text-[11px] text-slate-400">Last Web Push</p>
+                  <p className="font-mono text-xs font-semibold text-emerald-300 mt-1.5 truncate">
+                    {liveSyncState.updatedAt
+                      ? new Date(liveSyncState.updatedAt).toLocaleString()
+                      : 'Ready'}
+                  </p>
+                </div>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setPublishingSync(true);
+                  try {
+                    await broadcastSyncToApps({
+                      mainWebUrl: syncMainWebUrl,
+                      announcementEnabled,
+                      announcementTitle,
+                      announcementMessage,
+                    });
+                  } finally {
+                    setPublishingSync(false);
+                  }
+                }}
+                className="space-y-4 pt-2"
+              >
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-300">
+                    Connected Sora Main Web URL
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="url"
+                      value={syncMainWebUrl}
+                      onChange={(e) => setSyncMainWebUrl(e.target.value)}
+                      className="flex-1 rounded-lg bg-[#04140E] border border-emerald-400/20 px-3 py-2 text-xs font-mono text-slate-100 focus:outline-none focus:border-madder-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(syncMainWebUrl).then(() => {
+                          notify('success', 'Main Sora web link copied.');
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/20 bg-[#04140E] hover:bg-emerald-900/30 px-3 py-2 text-xs font-medium text-slate-200 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy URL</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-lg bg-[#04140E] border border-emerald-400/15 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <Megaphone className="w-4 h-4 text-madder-400" />
+                      <span className="text-sm font-semibold text-white">
+                        Live Broadcast Notice on Connected Sora Apps
+                      </span>
+                    </div>
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={announcementEnabled}
+                        onChange={(e) => setAnnouncementEnabled(e.target.checked)}
+                        className="accent-madder-500 w-4 h-4"
+                      />
+                      <span>Show Live Notice</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      maxLength={100}
+                      value={announcementTitle}
+                      onChange={(e) => setAnnouncementTitle(e.target.value)}
+                      placeholder="Notice title (e.g. New Episodes Live)"
+                      className="rounded-lg bg-[#082117] border border-emerald-400/20 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
+                    />
+                    <input
+                      type="text"
+                      maxLength={300}
+                      value={announcementMessage}
+                      onChange={(e) => setAnnouncementMessage(e.target.value)}
+                      placeholder="Short update shown on connected Sora apps..."
+                      className="rounded-lg bg-[#082117] border border-emerald-400/20 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={publishingSync}
+                    className="inline-flex items-center gap-2 rounded-lg border border-emerald-400/30 bg-emerald-500/15 hover:bg-emerald-500/25 px-4 py-2 text-xs sm:text-sm font-semibold text-emerald-200 cursor-pointer"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>Save & Broadcast Notice</span>
+                  </button>
+                </div>
+              </form>
             </div>
           </section>
         )}

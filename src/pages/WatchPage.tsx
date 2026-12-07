@@ -30,6 +30,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLibrary } from '../context/LibraryContext';
 import { useOffline } from '../context/OfflineContext';
+import { estimateEpisodeDownloadBytes, formatMbSize } from '../utils/batchDownloadLogic';
 import { VideoPlayer, type QualityLevelOption } from '../components/VideoPlayer';
 import { WatchPartyPanel, type PartyConnectionStatus } from '../components/WatchPartyPanel';
 import { downloadEpisodeVideo } from '../utils/episodeDownloader';
@@ -142,7 +143,7 @@ interface WatchPageProps {
 }
 
 export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: WatchPageProps) {
-  const { firebaseUser, profile, isAdmin, isVerifiedStudent, openSignInGate } = useAuth();
+  const { firebaseUser, profile, isAdmin, canAccessAdminConsole, isVerifiedStudent, openSignInGate } = useAuth();
   const {
     getAnimeBySlug,
     fetchOrGetAnimeBySlug,
@@ -2700,6 +2701,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       onNavigate('/downloads');
       return;
     }
+    const chosenQuality = streamQuality !== 'auto' ? streamQuality : '720p';
     await saveEpisodeOffline({
       animeId: anime.id,
       animeSlug: anime.slug,
@@ -2710,8 +2712,10 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       seasonNumber: activeSeasonObj?.anilistId ? 1 : episode.seasonNumber,
       episodeNumber: episode.episodeNumber,
       episodeTitle: episode.title,
+      durationSeconds: episode.durationSeconds,
+      estimatedTotalBytes: estimateEpisodeDownloadBytes(episode, chosenQuality),
       audioTrack: resolvedAudioTrack,
-      quality: streamQuality !== 'auto' ? streamQuality : '720p',
+      quality: chosenQuality,
     });
   };
 
@@ -2825,7 +2829,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                 {effectiveSource.licenseNote || 'Authorized Stream'}
               </span>
             )}
-            {isAdmin && (
+            {canAccessAdminConsole && (
               <button
                 type="button"
                 onClick={() => setAdminModalOpen(true)}
@@ -2978,7 +2982,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       initialPositionSeconds={videoPlayerInitialPosition}
                       videoBrightness={brightness}
                       disableInternalClick
-                      isAdmin={isAdmin}
+                      isAdmin={canAccessAdminConsole}
                       onManageSource={() => setAdminModalOpen(true)}
                       onTogglePlay={togglePlayWithFeedback}
                       onQualityLevelsChange={setStreamQualityOptions}
@@ -4363,9 +4367,17 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       <>
                         <Loader2 className="w-3.5 h-3.5 animate-spin text-madder-400" />
                         <span>
-                          {activeOfflineDl.phase === 'preparing'
-                            ? 'Preparing... · Cancel'
-                            : `Saving Offline ${activeOfflineDl.progress}% · Cancel`}
+                          {(() => {
+                            const chosenQ = streamQuality !== 'auto' ? streamQuality : '720p';
+                            const epMb = formatMbSize(
+                              activeOfflineDl.estimatedTotalBytes ||
+                                estimateEpisodeDownloadBytes(episode, chosenQ)
+                            );
+                            if (activeOfflineDl.phase === 'preparing') {
+                              return `Preparing · ${epMb}... · Cancel`;
+                            }
+                            return `Downloading ${epMb} · ${activeOfflineDl.progress}% · Cancel`;
+                          })()}
                         </span>
                       </>
                     ) : savedOfflineEpisode ? (
@@ -4376,7 +4388,15 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                     ) : (
                       <>
                         <Download className="w-3.5 h-3.5 text-madder-400" />
-                        <span>Save Offline</span>
+                        <span>
+                          Download ·{' '}
+                          {formatMbSize(
+                            estimateEpisodeDownloadBytes(
+                              episode,
+                              streamQuality !== 'auto' ? streamQuality : '720p'
+                            )
+                          )}
+                        </span>
                       </>
                     )}
                   </button>
@@ -4679,7 +4699,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       </div>
 
       {/* Admin Authorized Source Manager Modal */}
-      {adminModalOpen && isAdmin && (
+      {adminModalOpen && canAccessAdminConsole && (
         <div
           role="dialog"
           aria-modal="true"

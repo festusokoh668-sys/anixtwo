@@ -15,6 +15,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from './firebase';
+import { bumpLiveAppSync } from './firestoreService';
 import type {
   Manga,
   MangaChapter,
@@ -254,6 +255,7 @@ export async function saveMangaCatalogItem(manga: Manga, updatedBy: string): Pro
   try {
     await setDoc(ref, payload);
     invalidateMangaCatalogCache();
+    void bumpLiveAppSync({ bumpManga: true, updatedBy }).catch(() => {});
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `mangaCatalog/${safeId}`);
   }
@@ -432,18 +434,26 @@ export async function saveMangaChapterWithPages(
       await setDoc(doc(db, 'mangaPages', safePageId), pagePayload);
     }
     invalidateMangaChaptersAndPagesCache();
+    void bumpLiveAppSync({ bumpManga: true, updatedBy }).catch(() => {});
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `mangaChapters/${safeId}`);
   }
 }
 
-export async function deleteMangaChapterById(chapterId: string, pageIds: string[]): Promise<void> {
+export async function deleteMangaChapterById(
+  chapterId: string,
+  pageIds: string[],
+  updatedBy?: string
+): Promise<void> {
   try {
     await deleteDoc(doc(db, 'mangaChapters', chapterId));
     for (const pid of pageIds) {
       await deleteDoc(doc(db, 'mangaPages', pid)).catch(() => {});
     }
     invalidateMangaChaptersAndPagesCache();
+    if (updatedBy) {
+      void bumpLiveAppSync({ bumpManga: true, updatedBy }).catch(() => {});
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `mangaChapters/${chapterId}`);
   }

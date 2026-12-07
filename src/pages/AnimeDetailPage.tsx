@@ -22,6 +22,7 @@ import { useLibrary } from '../context/LibraryContext';
 import { useManga } from '../context/MangaContext';
 import { useNovel } from '../context/NovelContext';
 import { useOffline } from '../context/OfflineContext';
+import { estimateEpisodeDownloadBytes, formatMbSize } from '../utils/batchDownloadLogic';
 import {
   deleteAnimeReview,
   subscribeAnimeReviews,
@@ -67,6 +68,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
   const { getMangaBySlug, fetchOrGetMangaBySlug } = useManga();
   const { getNovelsForAnime, fetchRelatedNovelsForMedia } = useNovel();
   const {
+    activeDownloads,
     getSavedEpisode,
     getActiveDownload,
     saveEpisodeOffline,
@@ -349,6 +351,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
     }
 
     const epSeason = anime.seasons.find((s) => s.seasonNumber === ep.seasonNumber);
+    const estBytes = estimateEpisodeDownloadBytes(ep, '720p');
     await saveEpisodeOffline({
       animeId: anime.id,
       animeSlug: anime.slug,
@@ -359,6 +362,8 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
       seasonNumber: epSeason?.anilistId ? 1 : ep.seasonNumber,
       episodeNumber: ep.episodeNumber,
       episodeTitle: ep.title,
+      durationSeconds: ep.durationSeconds,
+      estimatedTotalBytes: estBytes,
       audioTrack: 'sub',
       quality: '720p',
     });
@@ -612,14 +617,37 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                 <span>{watchlistEntry?.isFavorite ? 'Favourited' : 'Favourite'}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => openBatchDownloader(anime)}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C2E20] hover:bg-madder-600/30 border border-emerald-400/30 hover:border-madder-500/60 px-3 py-1.5 text-sm font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
-              >
-                <Download className="w-4 h-4 text-madder-400" />
-                <span>Download</span>
-              </button>
+              {(() => {
+                const activeForAnime = Object.values(activeDownloads).filter(
+                  (dl) => dl.animeSlug === anime.slug
+                );
+                const activeTotalBytes = activeForAnime.reduce(
+                  (sum, dl) =>
+                    sum +
+                    (dl.estimatedTotalBytes || estimateEpisodeDownloadBytes(undefined, dl.quality || '720p')),
+                  0
+                );
+                const heroEpBytes = estimateEpisodeDownloadBytes(primaryWatchEp, '720p');
+                return (
+                  <button
+                    type="button"
+                    onClick={() => openBatchDownloader(anime)}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C2E20] hover:bg-madder-600/30 border border-emerald-400/30 hover:border-madder-500/60 px-3 py-1.5 text-sm font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+                  >
+                    {activeForAnime.length > 0 ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-madder-400" />
+                        <span>Downloading · {formatMbSize(activeTotalBytes)}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Download className="w-4 h-4 text-madder-400" />
+                        <span>Download · {formatMbSize(heroEpBytes)}/ep</span>
+                      </>
+                    )}
+                  </button>
+                );
+              })()}
 
               <button
                 type="button"
@@ -948,9 +976,19 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                               <>
                                 <Loader2 className="w-3.5 h-3.5 animate-spin text-madder-400" />
                                 <span>
-                                  {activeOffline.phase === 'preparing'
-                                    ? 'Preparing...'
-                                    : `${activeOffline.progress}%`}
+                                  {(() => {
+                                    const epMb = formatMbSize(
+                                      activeOffline.estimatedTotalBytes ||
+                                        estimateEpisodeDownloadBytes(ep, activeOffline.quality || '720p')
+                                    );
+                                    if (activeOffline.phase === 'preparing') {
+                                      return `Preparing · ${epMb}...`;
+                                    }
+                                    if (activeOffline.phase === 'paused') {
+                                      return `Paused (${epMb}) · ${activeOffline.progress}%`;
+                                    }
+                                    return `Downloading ${epMb} · ${activeOffline.progress}%`;
+                                  })()}
                                 </span>
                               </>
                             ) : isSavedOffline ? (
@@ -961,7 +999,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                             ) : (
                               <>
                                 <Download className="w-3.5 h-3.5" />
-                                <span>Save Offline</span>
+                                <span>{formatMbSize(estimateEpisodeDownloadBytes(ep, '720p'))}</span>
                               </>
                             )}
                           </button>

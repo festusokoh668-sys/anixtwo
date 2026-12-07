@@ -8,6 +8,7 @@ import {
   Clock,
   CreditCard,
   Globe,
+  HardDrive,
   Loader2,
   LogOut,
   Save,
@@ -22,6 +23,9 @@ import { useAuth } from '../context/AuthContext';
 import { useLibrary } from '../context/LibraryContext';
 import { useManga } from '../context/MangaContext';
 import { useNovel } from '../context/NovelContext';
+import { useOffline } from '../context/OfflineContext';
+import { calculateDeviceStorageBreakdown } from '../utils/offlineDownloadResumeLogic';
+import { formatOfflineBytes } from '../utils/offlineManifestLogic';
 import {
   submitPremiumApplicationToFirestore,
   submitStudentVerificationRequest,
@@ -74,6 +78,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
     profile,
     loading,
     isAdmin,
+    canAccessAdminConsole,
     isVerifiedStudent,
     studentVerificationStatus,
     studentVerificationRequest,
@@ -98,6 +103,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
     fetchOrGetMangaBySlug,
   } = useManga();
   const { novelCatalog, novelProgress } = useNovel();
+  const { storageSummary } = useOffline();
   const mangaMap = useMemo(() => new Map(allKnownManga.map((m) => [m.id, m])), [allKnownManga]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -454,6 +460,47 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
           </div>
 
           <section className="rounded-2xl border border-emerald-400/20 bg-[#082117] p-5 text-left flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                <HardDrive className="w-5 h-5 text-emerald-400" />
+              </span>
+              <div className="min-w-0 space-y-0.5">
+                <h2 className="font-display text-sm font-semibold text-white">Device Storage Remaining</h2>
+                <p className="text-xs text-slate-300">
+                  {(() => {
+                    const ds = calculateDeviceStorageBreakdown(
+                      storageSummary.browserQuotaBytes,
+                      storageSummary.browserUsageBytes
+                    );
+                    if (ds.hasDeviceQuota && ds.availableBytes !== null) {
+                      return (
+                        <>
+                          <span className="text-emerald-300 font-semibold">
+                            {formatOfflineBytes(ds.availableBytes)} available
+                          </span>{' '}
+                          ({formatOfflineBytes(storageSummary.totalOfflineBytes)} saved in Sora)
+                        </>
+                      );
+                    }
+                    return (
+                      <>
+                        Sora local library: <span className="text-emerald-300 font-semibold">{formatOfflineBytes(storageSummary.totalOfflineBytes)}</span>
+                      </>
+                    );
+                  })()}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('/downloads')}
+              className="px-3 py-2 rounded-lg border border-emerald-400/25 bg-[#0C2E20] hover:bg-[#113D2B] text-xs font-semibold text-emerald-200 hover:text-white transition-colors shrink-0 cursor-pointer"
+            >
+              Downloads
+            </button>
+          </section>
+
+          <section className="rounded-2xl border border-emerald-400/20 bg-[#082117] p-5 text-left flex items-center justify-between gap-4">
             <div className="min-w-0 space-y-1">
               <h2 className="font-display text-base font-semibold text-white">Share Sora</h2>
               <p className="text-xs text-slate-400">
@@ -579,17 +626,17 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                     <span>Student</span>
                   </span>
                 )}
-                {isAdmin && (
+                {canAccessAdminConsole && (
                   <span className="text-[11px] font-semibold text-madder-400">
                     Administrator · Unlimited Episodes
                   </span>
                 )}
-                {!isAdmin && !isVerifiedStudent && studentVerificationStatus === 'pending' && (
+                {!canAccessAdminConsole && !isVerifiedStudent && studentVerificationStatus === 'pending' && (
                   <span className="text-[11px] font-semibold text-amber-400">
                     Student Access Pending
                   </span>
                 )}
-                {!isAdmin && !isVerifiedStudent && studentVerificationStatus !== 'pending' && (
+                {!canAccessAdminConsole && !isVerifiedStudent && studentVerificationStatus !== 'pending' && (
                   <span className="text-[11px] font-medium text-slate-400">
                     Sora Member
                   </span>
@@ -624,7 +671,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                 {isVerifiedStudent ? 'Student Premium Active' : 'Become a Premium Member'}
               </span>
             </button>
-            {firebaseUser && isPrimaryAdminEmail(firebaseUser.email) && !firebaseUser.emailVerified && (
+            {firebaseUser && isPrimaryAdminEmail(firebaseUser.email) && !firebaseUser.emailVerified && canAccessAdminConsole && (
               <button
                 type="button"
                 onClick={async () => {
@@ -640,7 +687,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                 Verify Email for Admin Access
               </button>
             )}
-            {isAdmin && (
+            {canAccessAdminConsole && (
               <button
                 type="button"
                 onClick={() => onNavigate('/admin')}
@@ -664,26 +711,73 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
           </div>
         </section>
 
-        {/* Share Sora Card */}
-        <section className="rounded-2xl border border-emerald-400/20 bg-[#082117] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5 min-w-0">
-            <BrandLogo size={38} />
-            <div className="min-w-0">
-              <h2 className="font-display text-base font-bold text-white">Share Sora with Friends</h2>
-              <p className="text-xs text-slate-400">
-                Send the official Sora link via WhatsApp, Telegram, X, Facebook, Messages, or copy it directly.
-              </p>
+        {/* Device Storage & Share Cards */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <section className="rounded-2xl border border-emerald-500/25 bg-[#072118]/85 p-5 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <span className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                <HardDrive className="w-5 h-5 text-emerald-400" />
+              </span>
+              <div className="min-w-0 space-y-0.5">
+                <h2 className="font-display text-base font-bold text-white">Device Storage Remaining</h2>
+                <p className="text-xs text-slate-300">
+                  {(() => {
+                    const ds = calculateDeviceStorageBreakdown(
+                      storageSummary.browserQuotaBytes,
+                      storageSummary.browserUsageBytes
+                    );
+                    if (ds.hasDeviceQuota && ds.availableBytes !== null) {
+                      return (
+                        <>
+                          <span className="text-emerald-300 font-semibold">
+                            {formatOfflineBytes(ds.availableBytes)} available
+                          </span>{' '}
+                          ({formatOfflineBytes(storageSummary.browserUsageBytes || 0)} used ·{' '}
+                          {formatOfflineBytes(storageSummary.totalOfflineBytes)} in Sora)
+                        </>
+                      );
+                    }
+                    return (
+                      <>
+                        Sora offline storage used:{' '}
+                        <span className="text-emerald-300 font-semibold">
+                          {formatOfflineBytes(storageSummary.totalOfflineBytes)}
+                        </span>
+                      </>
+                    );
+                  })()}
+                </p>
+              </div>
             </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShareModalOpen(true)}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-madder-600 hover:bg-madder-500 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shrink-0 border-0 cursor-pointer transition-colors"
-          >
-            <Share2 className="w-4 h-4" />
-            <span>Share App</span>
-          </button>
-        </section>
+            <button
+              type="button"
+              onClick={() => onNavigate('/downloads')}
+              className="px-3.5 py-2 rounded-xl border border-emerald-400/25 bg-[#0C2E20] hover:bg-[#113D2B] text-xs font-semibold text-emerald-200 hover:text-white shrink-0 transition-colors cursor-pointer"
+            >
+              Downloads
+            </button>
+          </section>
+
+          <section className="rounded-2xl border border-emerald-400/20 bg-[#082117] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <BrandLogo size={38} />
+              <div className="min-w-0">
+                <h2 className="font-display text-base font-bold text-white">Share Sora with Friends</h2>
+                <p className="text-xs text-slate-400">
+                  Send the official Sora link via WhatsApp, Telegram, X, Facebook, Messages, or copy it directly.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShareModalOpen(true)}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-madder-600 hover:bg-madder-500 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shrink-0 border-0 cursor-pointer transition-colors"
+            >
+              <Share2 className="w-4 h-4" />
+              <span>Share App</span>
+            </button>
+          </section>
+        </div>
 
         {/* Continue Watching Rail */}
         <ContinueWatchingRail
@@ -1405,8 +1499,32 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
         {activeSection === 'settings' && (
           <section className="max-w-2xl space-y-6">
             <h2 className="font-display text-xl font-semibold text-white">
-              Edit Profile & Account Settings
+              Edit Profile &amp; Account Settings
             </h2>
+
+            {/* Device Storage Remaining Card */}
+            <div className="rounded-xl border border-emerald-500/25 bg-[#072118]/80 p-4 flex items-center gap-3">
+              <span className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                <HardDrive className="w-4 h-4 text-emerald-400" />
+              </span>
+              <div className="space-y-0.5">
+                <h3 className="text-sm font-semibold text-white">Device Storage Remaining</h3>
+                <p className="text-xs text-slate-300">
+                  {storageSummary.browserQuotaBytes !== null && storageSummary.browserUsageBytes !== null ? (
+                    <>
+                      <span className="text-emerald-300 font-semibold">
+                        {formatOfflineBytes(Math.max(0, storageSummary.browserQuotaBytes - storageSummary.browserUsageBytes))} available
+                      </span>{' '}
+                      ({formatOfflineBytes(storageSummary.browserUsageBytes)} used of {formatOfflineBytes(storageSummary.browserQuotaBytes)} device quota)
+                    </>
+                  ) : (
+                    <>
+                      Sora local library: <span className="text-emerald-300 font-semibold">{formatOfflineBytes(storageSummary.totalOfflineBytes)}</span>
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
 
             <form onSubmit={handleSaveSettings} className="space-y-5">
               <div>

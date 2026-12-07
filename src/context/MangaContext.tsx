@@ -17,6 +17,8 @@ import {
   fetchMangaCatalogOverridesCached,
   fetchMangaChaptersCached,
   fetchMangaPagesCached,
+  invalidateMangaCatalogCache,
+  invalidateMangaChaptersAndPagesCache,
   removeMangaLibraryEntry,
   saveMangaCatalogItem,
   saveMangaChapterWithPages,
@@ -120,7 +122,8 @@ const MangaContext = createContext<MangaContextValue | null>(null);
 
 export function MangaProvider({ children }: { children: React.ReactNode }) {
   const { firebaseUser, isAdmin, profile: userProfile } = useAuth();
-  const { notify } = useLibrary();
+  const { notify, liveSyncState } = useLibrary();
+  const lastMangaRevRef = useRef<number | null>(null);
 
   const [mangaOverrides, setMangaOverrides] = useState<Manga[]>([]);
   const [adminChapters, setAdminChapters] = useState<MangaChapter[]>([]);
@@ -242,6 +245,37 @@ export function MangaProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, [isAdmin]);
+
+  // Immediately invalidate & refresh manga when AI Studio Admin bumps mangaRevision via siteSettings/appSync
+  useEffect(() => {
+    const rev = liveSyncState.mangaRevision;
+    if (isAdmin) {
+      lastMangaRevRef.current = rev;
+      return;
+    }
+    const prev = lastMangaRevRef.current;
+    lastMangaRevRef.current = rev;
+    if (rev <= 0) return;
+    if (prev !== null && prev === rev) return;
+
+    let cancelled = false;
+    invalidateMangaCatalogCache();
+    invalidateMangaChaptersAndPagesCache();
+    void Promise.allSettled([
+      fetchMangaCatalogOverridesCached(),
+      fetchMangaChaptersCached(),
+      fetchMangaPagesCached(),
+    ]).then(([catRes, chRes, pageRes]) => {
+      if (cancelled) return;
+      if (catRes.status === 'fulfilled') setMangaOverrides(catRes.value);
+      if (chRes.status === 'fulfilled') setAdminChapters(chRes.value);
+      if (pageRes.status === 'fulfilled') setAdminPages(pageRes.value);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, liveSyncState.mangaRevision]);
 
   // Subscribe to user Firestore mangaLibrary (or restore guest state when signed out)
   useEffect(() => {
@@ -758,7 +792,7 @@ export function MangaProvider({ children }: { children: React.ReactNode }) {
         notify('error', 'Admin sign-in is required to delete manga chapters.');
         return;
       }
-      await deleteMangaChapterById(chapterId, pageIds);
+      await deleteMangaChapterById(chapterId, pageIds, firebaseUser.uid);
       notify('info', `Chapter removed.`);
     },
     [firebaseUser?.uid, notify]

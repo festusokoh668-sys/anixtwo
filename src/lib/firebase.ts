@@ -74,15 +74,16 @@ export const db = createFirestoreInstance();
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 
-export const ADMIN_EMAIL = 'johnrufai242@gmail.com';
+import { isOwnerAdminEmail, normalizeAdminEmail } from '../utils/adminAccessLogic';
+
+export const ADMIN_EMAIL = 'festusokoh668@gmail.com';
 
 export function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
+  return normalizeAdminEmail(email);
 }
 
 export function isPrimaryAdminEmail(email: string | null | undefined): boolean {
-  if (!email) return false;
-  return normalizeEmail(email) === normalizeEmail(ADMIN_EMAIL);
+  return isOwnerAdminEmail(email);
 }
 
 export async function compressImageFileToDataUrl(file: File, maxWidth = 800): Promise<string> {

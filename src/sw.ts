@@ -1,0 +1,1214 @@
+import { clientsClaim } from 'workbox-core';
+import { CacheableResponsePlugin } from 'workbox-cacheable-response';
+import { ExpirationPlugin } from 'workbox-expiration';
+import {
+  cleanupOutdatedCaches,
+  createHandlerBoundToURL,
+  precacheAndRoute,
+} from 'workbox-precaching';
+import { NavigationRoute, registerRoute } from 'workbox-routing';
+import { CacheFirst } from 'workbox-strategies';
+import {
+  getBgFetchJob,
+  getDownloadQueueJob,
+  getExistingEpisodeSegmentSummary,
+  getExistingMangaPageSummary,
+  listDownloadQueueJobs,
+  putMangaPagesBatch,
+  putVideoSegmentsBatch,
+  removeBgFetchJob,
+  removeDownloadQueueJob,
+  saveBgFetchJob,
+  saveEpisodeRecord,
+  saveMangaChapterRecord,
+  upsertDownloadQueueJob,
+  type BackgroundFetchJobMeta,
+  type BackgroundFetchRequestSlot,
+  type OfflineEpisodeRecord,
+  type OfflineMangaChapterRecord,
+  type OfflineSubtitleTrack,
+  type PersistedDownloadJob,
+  type StoredMangaPage,
+  type StoredVideoSegment,
+} from './lib/offlineDbCore';
+import {
+  buildMangaPageStorageKey,
+  buildOfflineChapterKey,
+  buildOfflineEpisodeKey,
+  buildSegmentStorageKey,
+  isMasterHlsPlaylist,
+  parseMasterHlsVariants,
+  pickPreferredMasterVariant,
+  rewriteMediaPlaylistForOffline,
+} from './utils/offlineManifestLogic';
+import {
+  buildBgFetchId,
+  computeResumedProgress,
+  filterMissingIndices,
+  isSoraBgFetchId,
+  shouldServiceWorkerTakeOverDownloads,
+} from './utils/offlineDownloadResumeLogic';
+import { estimateEpisodeDownloadBytes } from './utils/batchDownloadLogic';
+
+interface PrecacheManifestItem {
+  url: string;
+  revision: string | null;
+}
+
+interface BackgroundFetchRecordLike {
+  request: Request;
+  responseReady: Promise<Response>;
+}
+
+interface BackgroundFetchRegistrationSwLike {
+  id: string;
+  downloaded: number;
+  downloadTotal: number;
+  result: '' | 'success' | 'failure';
+  failureReason: string;
+  matchAll: () => Promise<BackgroundFetchRecordLike[]>;
+}
+
+interface BackgroundFetchManagerSwLike {
+  fetch: (
+    id: string,
+    requests: string[],
+    options?: {
+      title?: string;
+      icons?: Array<{ src: string; sizes?: string; type?: string }>;
+      downloadTotal?: number;
+    }
+  ) => Promise<BackgroundFetchRegistrationSwLike>;
+  get: (id: string) => Promise<BackgroundFetchRegistrationSwLike | undefined>;
+  getIds: () => Promise<string[]>;
+}
+
+interface BackgroundFetchEventLike extends Event {
+  waitUntil: (promise: Promise<unknown>) => void;
+  registration: BackgroundFetchRegistrationSwLike;
+  updateUI?: (options: { title?: string; icons?: Array<{ src: string }> }) => Promise<void>;
+}
+
+interface ExtendableEventLike extends Event {
+  waitUntil: (promise: Promise<unknown>) => void;
+}
+
+interface SyncEventLike extends ExtendableEventLike {
+  tag: string;
+}
+
+interface ExtendableMessageEventLike extends ExtendableEventLike {
+  data: unknown;
+}
+
+interface SwWindowClientLike {
+  url: string;
+  visibilityState?: string;
+  focus?: () => Promise<SwWindowClientLike>;
+  navigate?: (url: string) => Promise<SwWindowClientLike | null>;
+  postMessage: (message: unknown) => void;
+}
+
+interface SwRegistrationLike {
+  backgroundFetch?: BackgroundFetchManagerSwLike;
+  sync?: {
+    register: (tag: string) => Promise<void>;
+  };
+}
+
+interface SwGlobalScopeLike {
+  __WB_MANIFEST: Array<string | PrecacheManifestItem>;
+  skipWaiting: () => Promise<void>;
+  registration?: SwRegistrationLike;
+  clients: {
+    matchAll: (options?: { type?: 'window' | 'all'; includeUncontrolled?: boolean }) => Promise<SwWindowClientLike[]>;
+    openWindow?: (url: string) => Promise<SwWindowClientLike | null>;
+  };
+  addEventListener: (type: string, listener: (event: Event) => void) => void;
+}
+
+declare const self: SwGlobalScopeLike;
+
+void self.skipWaiting();
+clientsClaim();
+cleanupOutdatedCaches();
+
+const wbManifest = self.__WB_MANIFEST || [];
+precacheAndRoute(wbManifest);
+
+// Only bind NavigationRoute to precached /index.html when present (production builds)
+const hasPrecachedIndex = wbManifest.some((entry) => {
+  const url = typeof entry === 'string' ? entry : entry.url;
+  return url === '/index.html' || url === 'index.html';
+});
+
+if (hasPrecachedIndex) {
+  registerRoute(
+    new NavigationRoute(createHandlerBoundToURL('/index.html'), {
+      denylist: [
+        /^\/api\//,
+        /^\/ws\//,
+        /^\/__\//,
+        /\.(?:png|jpg|jpeg|svg|ico|webp|webmanifest|json)$/i,
+      ],
+    })
+  );
+}
+
+registerRoute(
+  /^https:\/\/fonts\.googleapis\.com\/.*/i,
+  new CacheFirst({
+    cacheName: 'google-fonts-cache',
+    plugins: [
+      new ExpirationPlugin({
+        maxEntries: 10,
+        maxAgeSeconds: 60 * 60 * 24 * 365,
+      }),
+      new CacheableResponsePlugin({
+        statuses: [0, 200],
+      }),
+    ],
+  })
+);
+
+registerRoute(
+  /^https:\/\/fonts\.gstatic\.com\/.*/i,
+  new CacheFirst({
+    cacheName: 'gstatic-fonts-cache',
+    plugins: [
+      new ExpirationPlugin({
+        maxEntries: 15,
+        maxAgeSeconds: 60 * 60 * 24 * 365,
+      }),
+      new CacheableResponsePlugin({
+        statuses: [0, 200],
+      }),
+    ],
+  })
+);
+
+function broadcastDownloadEvent(payload: Record<string, unknown>): void {
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel('sora_download_channel');
+      ch.postMessage(payload);
+      ch.close();
+    }
+  } catch {
+    // ignore
+  }
+  void self.clients
+    .matchAll({ type: 'window', includeUncontrolled: true })
+    .then((clients) => {
+      for (const client of clients) {
+        try {
+          client.postMessage(payload);
+        } catch {
+          // ignore
+        }
+      }
+    })
+    .catch(() => {});
+}
+
+function buildProxiedMediaUrlInSw(url: string, referer?: string): string {
+  if (url.startsWith('/api/proxy')) return url;
+  const base = `/api/proxy?url=${encodeURIComponent(url)}`;
+  return referer ? `${base}&referer=${encodeURIComponent(referer)}` : base;
+}
+
+interface SwEpisodePayload {
+  animeId: string;
+  animeSlug: string;
+  animeTitle: string;
+  anilistId?: number;
+  posterImage: string;
+  episodeId: string;
+  seasonNumber: number;
+  episodeNumber: number;
+  episodeTitle: string;
+  durationSeconds?: number;
+  estimatedTotalBytes?: number;
+  audioTrack?: 'sub' | 'dub';
+  quality?: string;
+}
+
+interface SwMangaPayload {
+  manga: {
+    id: string;
+    slug: string;
+    title: string;
+    alternativeTitle?: string;
+    coverImage: string;
+  };
+  chapter: {
+    id: string;
+    chapterNumber: number;
+    title: string;
+    pages?: Array<{ pageNumber: number; imageUrl: string }>;
+  };
+  existingPages?: Array<{ pageNumber: number; imageUrl: string }>;
+}
+
+interface SwResolvedEpisodeStreamPlan {
+  isHls: boolean;
+  entryUrl: string;
+  resolvedQuality: string;
+  subtitles: Array<{ lang: string; url: string }>;
+  manifestText?: string;
+  keyUrls: string[];
+  mapUrls: string[];
+  segmentUrls: string[];
+}
+
+async function resolveEpisodeStreamPlanInSw(
+  payload: SwEpisodePayload
+): Promise<SwResolvedEpisodeStreamPlan> {
+  const audioTrack = payload.audioTrack || 'sub';
+  const quality = payload.quality || '720p';
+
+  const search = new URLSearchParams({
+    title: payload.animeTitle,
+    season: String(payload.seasonNumber),
+    episode: String(payload.episodeNumber),
+    audio: audioTrack,
+  });
+  if (payload.anilistId) search.set('anilistId', String(payload.anilistId));
+
+  interface SwStreamResponse {
+    headers?: { Referer?: string };
+    sources?: Array<{ url: string; quality?: string; isM3U8?: boolean }>;
+    subtitles?: Array<{ lang: string; url: string }>;
+  }
+
+  let streamData: SwStreamResponse | null = null;
+  let streamOk = false;
+  try {
+    const streamRes = await fetch(`/api/stream?${search.toString()}`);
+    const parsed = (await streamRes.json()) as SwStreamResponse;
+    if (streamRes.ok && parsed.sources?.length) {
+      streamData = parsed;
+      streamOk = true;
+    }
+  } catch {
+    // Fallback below
+  }
+
+  if (!streamOk || !streamData?.sources?.length) {
+    const resolveSearch = new URLSearchParams({
+      slug: payload.animeSlug,
+      season: String(payload.seasonNumber),
+      episode: String(payload.episodeNumber),
+      audio: audioTrack,
+    });
+    if (payload.anilistId) resolveSearch.set('anilistId', String(payload.anilistId));
+    const fallbackRes = await fetch(`/api/stream/resolve?${resolveSearch.toString()}`);
+    const fallbackParsed = (await fallbackRes.json()) as SwStreamResponse;
+    if (!fallbackRes.ok || !fallbackParsed.sources?.length) {
+      throw new Error('This episode is temporarily unavailable for offline download.');
+    }
+    streamData = fallbackParsed;
+  }
+
+  if (!streamData?.sources?.length) {
+    throw new Error('This episode is temporarily unavailable for offline download.');
+  }
+
+  const source = streamData.sources[0];
+  const referer = streamData.headers?.Referer || '';
+  const subtitles = (streamData.subtitles || []).slice(0, 4).map((sub) => ({
+    lang: sub.lang,
+    url: buildProxiedMediaUrlInSw(sub.url, referer),
+  }));
+
+  const entryUrl = buildProxiedMediaUrlInSw(source.url, referer);
+  const isHls = Boolean(source.isM3U8 || source.url.includes('.m3u8'));
+
+  if (!isHls) {
+    return {
+      isHls: false,
+      entryUrl,
+      resolvedQuality: source.quality || quality,
+      subtitles,
+      keyUrls: [],
+      mapUrls: [],
+      segmentUrls: [],
+    };
+  }
+
+  const entryRes = await fetch(entryUrl);
+  if (!entryRes.ok) throw new Error('Unable to load episode playlist for background download.');
+  let mediaManifestText = await entryRes.text();
+  let resolvedQuality = source.quality || quality;
+
+  if (isMasterHlsPlaylist(mediaManifestText)) {
+    const variants = parseMasterHlsVariants(mediaManifestText);
+    const picked = pickPreferredMasterVariant(variants, quality);
+    if (!picked) {
+      throw new Error('No playable stream quality found for background download.');
+    }
+    if (picked.height > 0) {
+      resolvedQuality = `${picked.height}p`;
+    }
+    const variantRes = await fetch(picked.url);
+    if (!variantRes.ok) throw new Error('Unable to load episode stream variant.');
+    mediaManifestText = await variantRes.text();
+  }
+
+  const extracted = rewriteMediaPlaylistForOffline(mediaManifestText);
+  if (extracted.segmentUrls.length === 0) {
+    throw new Error('No video segments found in episode stream.');
+  }
+
+  return {
+    isHls: true,
+    entryUrl,
+    resolvedQuality,
+    subtitles,
+    manifestText: extracted.offlineManifest,
+    keyUrls: extracted.keyUrls,
+    mapUrls: extracted.mapUrls,
+    segmentUrls: extracted.segmentUrls,
+  };
+}
+
+async function tryStartEpisodeBgFetchInSw(
+  job: PersistedDownloadJob,
+  payload: SwEpisodePayload,
+  plan: SwResolvedEpisodeStreamPlan
+): Promise<boolean> {
+  const manager = self.registration?.backgroundFetch;
+  if (!manager) return false;
+
+  const audioTrack = payload.audioTrack || 'sub';
+  const episodeKey = buildOfflineEpisodeKey(payload.animeSlug, payload.episodeId, audioTrack);
+  const bgFetchId = buildBgFetchId('episode', episodeKey);
+
+  const existingReg = await manager.get(bgFetchId).catch(() => undefined);
+  if (existingReg && existingReg.result === '') {
+    await upsertDownloadQueueJob({
+      ...job,
+      phase: 'background',
+      bgFetchId,
+      updatedAt: Date.now(),
+    });
+    return true;
+  }
+
+  const existingSummary = await getExistingEpisodeSegmentSummary(episodeKey);
+  const slots: BackgroundFetchRequestSlot[] = [];
+  plan.subtitles.forEach((sub, idx) => {
+    slots.push({ url: sub.url, slotType: 'subtitle', index: idx, lang: sub.lang });
+  });
+
+  if (!plan.isHls) {
+    slots.push({ url: plan.entryUrl, slotType: 'direct', index: 0 });
+  } else {
+    plan.keyUrls.forEach((url, idx) => {
+      if (!existingSummary.keyIndices.has(idx)) {
+        slots.push({ url, slotType: 'key', index: idx });
+      }
+    });
+    plan.mapUrls.forEach((url, idx) => {
+      if (!existingSummary.mapIndices.has(idx)) {
+        slots.push({ url, slotType: 'map', index: idx });
+      }
+    });
+    plan.segmentUrls.forEach((url, idx) => {
+      if (!existingSummary.segIndices.has(idx)) {
+        slots.push({ url, slotType: 'seg', index: idx });
+      }
+    });
+  }
+
+  if (slots.filter((s) => s.slotType !== 'subtitle').length === 0) {
+    return false;
+  }
+
+  const meta: BackgroundFetchJobMeta = {
+    bgFetchId,
+    queueJobId: job.id,
+    kind: 'episode',
+    targetKey: episodeKey,
+    isHls: plan.isHls,
+    manifestText: plan.manifestText,
+    resolvedQuality: plan.resolvedQuality,
+    episodeBase: {
+      animeId: payload.animeId,
+      animeSlug: payload.animeSlug,
+      animeTitle: payload.animeTitle,
+      posterImage: payload.posterImage,
+      episodeId: payload.episodeId,
+      seasonNumber: payload.seasonNumber,
+      episodeNumber: payload.episodeNumber,
+      episodeTitle: payload.episodeTitle,
+      audioTrack,
+    },
+    slots,
+    createdAt: Date.now(),
+  };
+
+  await saveBgFetchJob(meta);
+
+  const downloadTotal = Math.round(
+    payload.estimatedTotalBytes ||
+      job.estimatedTotalBytes ||
+      estimateEpisodeDownloadBytes(
+        { durationSeconds: payload.durationSeconds },
+        payload.quality || '720p'
+      )
+  );
+  const urls = slots.map((s) => s.url);
+
+  try {
+    await manager.fetch(bgFetchId, urls, {
+      title: `${payload.animeTitle} · Ep ${payload.episodeNumber}`,
+      icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+      downloadTotal,
+    });
+  } catch {
+    try {
+      await manager.fetch(bgFetchId, urls, {
+        title: `${payload.animeTitle} · Ep ${payload.episodeNumber}`,
+        downloadTotal,
+      });
+    } catch {
+      await removeBgFetchJob(bgFetchId).catch(() => {});
+      return false;
+    }
+  }
+
+  await upsertDownloadQueueJob({
+    ...job,
+    phase: 'background',
+    bgFetchId,
+    estimatedTotalBytes: downloadTotal,
+    totalSegments: plan.isHls ? plan.segmentUrls.length : 1,
+    errorMessage: undefined,
+    updatedAt: Date.now(),
+  });
+  broadcastDownloadEvent({
+    type: 'sw_download_progress',
+    queueJobId: job.id,
+    phase: 'background',
+    bgFetchId,
+    progress: Math.max(5, job.progress || 5),
+    estimatedTotalBytes: downloadTotal,
+    totalSegments: plan.isHls ? plan.segmentUrls.length : 1,
+  });
+  return true;
+}
+
+async function downloadEpisodeDirectInSw(
+  job: PersistedDownloadJob,
+  payload: SwEpisodePayload,
+  plan: SwResolvedEpisodeStreamPlan
+): Promise<void> {
+  const audioTrack = payload.audioTrack || 'sub';
+  const episodeKey = buildOfflineEpisodeKey(payload.animeSlug, payload.episodeId, audioTrack);
+  const fallbackEstimate =
+    payload.estimatedTotalBytes ||
+    job.estimatedTotalBytes ||
+    estimateEpisodeDownloadBytes(
+      { durationSeconds: payload.durationSeconds },
+      payload.quality || '720p'
+    );
+
+  const subtitles: OfflineSubtitleTrack[] = [];
+  if (plan.subtitles.length > 0) {
+    const subResults = await Promise.allSettled(
+      plan.subtitles.map(async (sub) => {
+        const r = await fetch(sub.url);
+        if (!r.ok) return null;
+        const vttText = await r.text();
+        if (!vttText.trim()) return null;
+        return { lang: sub.lang, vttText };
+      })
+    );
+    for (const item of subResults) {
+      if (item.status === 'fulfilled' && item.value) {
+        subtitles.push(item.value);
+      }
+    }
+  }
+
+  if (!plan.isHls) {
+    const mediaRes = await fetch(plan.entryUrl);
+    if (!mediaRes.ok) throw new Error('Unable to download episode video in background.');
+
+    const contentLength = Number(mediaRes.headers.get('content-length') || 0);
+    const mimeType = mediaRes.headers.get('content-type') || 'video/mp4';
+    const fullBuffer = await mediaRes.arrayBuffer();
+
+    await putVideoSegmentsBatch([
+      {
+        key: buildSegmentStorageKey(episodeKey, 'direct', 0),
+        episodeKey,
+        kind: 'direct',
+        index: 0,
+        data: fullBuffer,
+        mimeType,
+      },
+    ]);
+
+    const record: OfflineEpisodeRecord = {
+      id: episodeKey,
+      animeId: payload.animeId,
+      animeSlug: payload.animeSlug,
+      animeTitle: payload.animeTitle,
+      posterImage: payload.posterImage,
+      episodeId: payload.episodeId,
+      seasonNumber: payload.seasonNumber,
+      episodeNumber: payload.episodeNumber,
+      episodeTitle: payload.episodeTitle,
+      audioTrack,
+      quality: plan.resolvedQuality,
+      isHls: false,
+      directMimeType: mimeType,
+      segmentCount: 1,
+      subtitles,
+      totalBytes: fullBuffer.byteLength || contentLength,
+      downloadedAt: Date.now(),
+      status: 'complete',
+    };
+
+    await saveEpisodeRecord(record);
+    await removeDownloadQueueJob(job.id);
+    broadcastDownloadEvent({
+      type: 'sw_download_complete',
+      queueJobId: job.id,
+      targetKey: episodeKey,
+      kind: 'episode',
+    });
+    return;
+  }
+
+  const existingSummary = await getExistingEpisodeSegmentSummary(episodeKey);
+  let totalBytes = existingSummary.totalBytes;
+
+  const missingKeyIndices = filterMissingIndices(plan.keyUrls.length, existingSummary.keyIndices);
+  if (missingKeyIndices.length > 0) {
+    const keyRecords: StoredVideoSegment[] = [];
+    for (const i of missingKeyIndices) {
+      const keyRes = await fetch(plan.keyUrls[i]);
+      if (!keyRes.ok) throw new Error('Unable to download stream decryption key.');
+      const buf = await keyRes.arrayBuffer();
+      totalBytes += buf.byteLength;
+      keyRecords.push({
+        key: buildSegmentStorageKey(episodeKey, 'key', i),
+        episodeKey,
+        kind: 'key',
+        index: i,
+        data: buf,
+        mimeType: 'application/octet-stream',
+      });
+    }
+    await putVideoSegmentsBatch(keyRecords);
+  }
+
+  const missingMapIndices = filterMissingIndices(plan.mapUrls.length, existingSummary.mapIndices);
+  if (missingMapIndices.length > 0) {
+    const mapRecords: StoredVideoSegment[] = [];
+    for (const i of missingMapIndices) {
+      const mapRes = await fetch(plan.mapUrls[i]);
+      if (!mapRes.ok) throw new Error('Unable to download stream initialization segment.');
+      const buf = await mapRes.arrayBuffer();
+      totalBytes += buf.byteLength;
+      mapRecords.push({
+        key: buildSegmentStorageKey(episodeKey, 'map', i),
+        episodeKey,
+        kind: 'map',
+        index: i,
+        data: buf,
+        mimeType: mapRes.headers.get('content-type') || 'video/mp4',
+      });
+    }
+    await putVideoSegmentsBatch(mapRecords);
+  }
+
+  const totalSegments = plan.segmentUrls.length;
+  const missingSegIndices = filterMissingIndices(totalSegments, existingSummary.segIndices);
+  let completedSegments = totalSegments - missingSegIndices.length;
+
+  const batchSize = 4;
+  for (let i = 0; i < missingSegIndices.length; i += batchSize) {
+    // Bail cleanly only if the user removed/cancelled the job from IndexedDB
+    const stillQueued = await getDownloadQueueJob(job.id);
+    if (!stillQueued) return;
+
+    const slice = missingSegIndices.slice(i, i + batchSize);
+    const batchRecords = await Promise.all(
+      slice.map(async (segIndex) => {
+        const segUrl = plan.segmentUrls[segIndex];
+        let lastErr: unknown;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            const segRes = await fetch(segUrl);
+            if (!segRes.ok) throw new Error(`Segment ${segIndex} returned ${segRes.status}`);
+            const buf = await segRes.arrayBuffer();
+            return {
+              key: buildSegmentStorageKey(episodeKey, 'seg', segIndex),
+              episodeKey,
+              kind: 'seg' as const,
+              index: segIndex,
+              data: buf,
+              mimeType: segRes.headers.get('content-type') || 'video/mp2t',
+            };
+          } catch (err) {
+            lastErr = err;
+            if (attempt < 2) {
+              await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
+            }
+          }
+        }
+        throw lastErr || new Error('Background video segment download failed.');
+      })
+    );
+
+    for (const rec of batchRecords) {
+      totalBytes += rec.data.byteLength;
+    }
+    await putVideoSegmentsBatch(batchRecords);
+
+    completedSegments += batchRecords.length;
+    const computed = computeResumedProgress(completedSegments, totalSegments, totalBytes);
+    const estTotal = computed.estimatedTotalBytes || fallbackEstimate;
+    const updatedJob: PersistedDownloadJob = {
+      ...stillQueued,
+      phase: 'downloading',
+      progress: computed.progress,
+      receivedBytes: totalBytes,
+      estimatedTotalBytes: estTotal,
+      completedSegments,
+      totalSegments,
+      errorMessage: undefined,
+      updatedAt: Date.now(),
+    };
+    await upsertDownloadQueueJob(updatedJob);
+    broadcastDownloadEvent({
+      type: 'sw_download_progress',
+      queueJobId: job.id,
+      phase: 'downloading',
+      progress: computed.progress,
+      receivedBytes: totalBytes,
+      estimatedTotalBytes: estTotal,
+      completedSegments,
+      totalSegments,
+    });
+  }
+
+  const record: OfflineEpisodeRecord = {
+    id: episodeKey,
+    animeId: payload.animeId,
+    animeSlug: payload.animeSlug,
+    animeTitle: payload.animeTitle,
+    posterImage: payload.posterImage,
+    episodeId: payload.episodeId,
+    seasonNumber: payload.seasonNumber,
+    episodeNumber: payload.episodeNumber,
+    episodeTitle: payload.episodeTitle,
+    audioTrack,
+    quality: plan.resolvedQuality,
+    isHls: true,
+    manifestText: plan.manifestText,
+    segmentCount: totalSegments,
+    subtitles,
+    totalBytes,
+    downloadedAt: Date.now(),
+    status: 'complete',
+  };
+
+  await saveEpisodeRecord(record);
+  await removeDownloadQueueJob(job.id);
+  broadcastDownloadEvent({
+    type: 'sw_download_complete',
+    queueJobId: job.id,
+    targetKey: episodeKey,
+    kind: 'episode',
+  });
+}
+
+async function downloadMangaDirectInSw(
+  job: PersistedDownloadJob,
+  payload: SwMangaPayload
+): Promise<void> {
+  const chapterKey = buildOfflineChapterKey(payload.manga.slug, payload.chapter.id);
+  let pagesToFetch: Array<{ pageNumber: number; imageUrl: string }> = [];
+
+  if (payload.existingPages && payload.existingPages.length > 0) {
+    pagesToFetch = payload.existingPages;
+  } else if (
+    payload.chapter.pages?.length &&
+    payload.chapter.pages.every((p) => p.imageUrl && !p.imageUrl.includes('/api/manga-sample-page'))
+  ) {
+    pagesToFetch = payload.chapter.pages;
+  } else {
+    const query = new URLSearchParams({
+      chapterId: payload.chapter.id,
+      title: payload.manga.title,
+      chapterNumber: String(payload.chapter.chapterNumber),
+    });
+    if (payload.manga.alternativeTitle) query.set('altTitle', payload.manga.alternativeTitle);
+    const res = await fetch(`/api/manga/pages?${query.toString()}`);
+    const json = (await res.json()) as {
+      pages?: Array<{ pageNumber: number; imageUrl: string }>;
+      error?: string;
+    };
+    if (!res.ok || !json.pages || json.pages.length === 0) {
+      throw new Error(json.error || 'Unable to load chapter pages in background.');
+    }
+    pagesToFetch = json.pages;
+  }
+
+  const existingSummary = await getExistingMangaPageSummary(chapterKey);
+  let totalBytes = existingSummary.totalBytes;
+  const total = pagesToFetch.length;
+  const missingPages = pagesToFetch.filter((pg) => !existingSummary.pageNumbers.has(pg.pageNumber));
+  let doneCount = total - missingPages.length;
+
+  const batchSize = 4;
+  for (let i = 0; i < missingPages.length; i += batchSize) {
+    const stillQueued = await getDownloadQueueJob(job.id);
+    if (!stillQueued) return;
+
+    const slice = missingPages.slice(i, i + batchSize);
+    const batchRecords = await Promise.all(
+      slice.map(async (pg) => {
+        const fetchUrl =
+          pg.imageUrl.startsWith('/') || pg.imageUrl.startsWith('blob:')
+            ? pg.imageUrl
+            : `/api/proxy?kind=image&url=${encodeURIComponent(pg.imageUrl)}`;
+        const r = await fetch(fetchUrl);
+        if (!r.ok) throw new Error(`Page ${pg.pageNumber} failed (${r.status})`);
+        const blob = await r.blob();
+        return {
+          key: buildMangaPageStorageKey(chapterKey, pg.pageNumber),
+          chapterKey,
+          pageNumber: pg.pageNumber,
+          blob,
+          mimeType: blob.type || 'image/jpeg',
+        };
+      })
+    );
+
+    for (const rec of batchRecords) totalBytes += rec.blob.size;
+    await putMangaPagesBatch(batchRecords);
+
+    doneCount += batchRecords.length;
+    const pct = Math.min(97, Math.max(5, Math.round((doneCount / total) * 95)));
+    await upsertDownloadQueueJob({
+      ...stillQueued,
+      phase: 'downloading',
+      progress: pct,
+      receivedBytes: totalBytes,
+      updatedAt: Date.now(),
+    });
+    broadcastDownloadEvent({
+      type: 'sw_download_progress',
+      queueJobId: job.id,
+      phase: 'downloading',
+      progress: pct,
+      receivedBytes: totalBytes,
+    });
+  }
+
+  const record: OfflineMangaChapterRecord = {
+    id: chapterKey,
+    mangaId: payload.manga.id,
+    mangaSlug: payload.manga.slug,
+    mangaTitle: payload.manga.title,
+    coverImage: payload.manga.coverImage,
+    chapterId: payload.chapter.id,
+    chapterNumber: payload.chapter.chapterNumber,
+    chapterTitle: payload.chapter.title,
+    pageCount: total,
+    totalBytes,
+    downloadedAt: Date.now(),
+    status: 'complete',
+  };
+  await saveMangaChapterRecord(record);
+  await removeDownloadQueueJob(job.id);
+  broadcastDownloadEvent({
+    type: 'sw_download_complete',
+    queueJobId: job.id,
+    targetKey: chapterKey,
+    kind: 'manga',
+  });
+}
+
+let swPumpRunning = false;
+let swPumpRequested = false;
+
+async function pumpDownloadQueueInSw(): Promise<void> {
+  if (swPumpRunning) {
+    swPumpRequested = true;
+    return;
+  }
+  swPumpRunning = true;
+
+  try {
+    do {
+      swPumpRequested = false;
+      const jobs = await listDownloadQueueJobs();
+      if (jobs.length === 0) break;
+
+      const clients = await self.clients.matchAll({
+        type: 'window',
+        includeUncontrolled: true,
+      });
+      const canTakeOver = shouldServiceWorkerTakeOverDownloads(clients);
+      const bgManager = self.registration?.backgroundFetch;
+
+      for (const job of jobs) {
+        if (job.phase === 'failed') continue;
+
+        // If a Background Fetch registration already owns this job cleanly, skip re-starting it
+        if (job.phase === 'background' && job.bgFetchId && bgManager) {
+          const activeReg = await bgManager.get(job.bgFetchId).catch(() => undefined);
+          if (activeReg && activeReg.result === '') {
+            continue;
+          }
+        }
+
+        // Only hijack in-page downloads if no visible Sora window client owns them,
+        // or if BackgroundFetch can advance queued jobs autonomously.
+        if (!canTakeOver && !bgManager) {
+          continue;
+        }
+        if (
+          !canTakeOver &&
+          (job.phase === 'downloading' || job.phase === 'preparing' || job.phase === 'saving')
+        ) {
+          continue;
+        }
+
+        if (job.kind === 'episode' && job.payload) {
+          const payload = job.payload as SwEpisodePayload;
+          try {
+            const plan = await resolveEpisodeStreamPlanInSw(payload);
+            const handedOffToBg = await tryStartEpisodeBgFetchInSw(job, payload, plan);
+            if (handedOffToBg) {
+              continue;
+            }
+            if (!canTakeOver) {
+              continue;
+            }
+            await downloadEpisodeDirectInSw(job, payload, plan);
+          } catch (err) {
+            const msg =
+              err instanceof Error ? err.message : 'Paused in background — waiting to resume.';
+            const latestJob = await getDownloadQueueJob(job.id);
+            if (latestJob) {
+              await upsertDownloadQueueJob({
+                ...latestJob,
+                phase: 'paused',
+                bgFetchId: undefined,
+                errorMessage: msg,
+                updatedAt: Date.now(),
+              });
+            }
+            broadcastDownloadEvent({
+              type: 'sw_download_paused',
+              queueJobId: job.id,
+              errorMessage: msg,
+            });
+            await self.registration?.sync?.register('sora-resume-downloads').catch(() => {});
+          }
+        } else if (job.kind === 'manga' && job.payload && canTakeOver) {
+          const payload = job.payload as SwMangaPayload;
+          try {
+            await downloadMangaDirectInSw(job, payload);
+          } catch (err) {
+            const msg =
+              err instanceof Error ? err.message : 'Paused in background — waiting to resume.';
+            const latestJob = await getDownloadQueueJob(job.id);
+            if (latestJob) {
+              await upsertDownloadQueueJob({
+                ...latestJob,
+                phase: 'paused',
+                bgFetchId: undefined,
+                errorMessage: msg,
+                updatedAt: Date.now(),
+              });
+            }
+            broadcastDownloadEvent({
+              type: 'sw_download_paused',
+              queueJobId: job.id,
+              errorMessage: msg,
+            });
+            await self.registration?.sync?.register('sora-resume-downloads').catch(() => {});
+          }
+        }
+      }
+    } while (swPumpRequested);
+  } finally {
+    swPumpRunning = false;
+  }
+}
+
+async function persistPartialOrFullBackgroundFetch(
+  reg: BackgroundFetchRegistrationSwLike,
+  isSuccess: boolean
+): Promise<void> {
+  const meta = await getBgFetchJob(reg.id);
+  if (!meta) return;
+
+  const records = await reg.matchAll().catch(() => [] as BackgroundFetchRecordLike[]);
+
+  if (meta.kind === 'episode' && meta.episodeBase) {
+    const segBatch: StoredVideoSegment[] = [];
+    const subtitles: OfflineSubtitleTrack[] = [];
+
+    for (let i = 0; i < records.length; i += 1) {
+      const slot = meta.slots[i];
+      if (!slot) continue;
+      try {
+        const response = await records[i].responseReady;
+        if (!response || !response.ok) continue;
+
+        if (slot.slotType === 'subtitle') {
+          const vttText = await response.text();
+          if (vttText.trim() && slot.lang) {
+            subtitles.push({ lang: slot.lang, vttText });
+          }
+          continue;
+        }
+
+        const buf = await response.arrayBuffer();
+        if (buf.byteLength <= 0) continue;
+
+        const kind = slot.slotType as 'seg' | 'key' | 'map' | 'direct';
+        segBatch.push({
+          key: buildSegmentStorageKey(meta.targetKey, kind, slot.index),
+          episodeKey: meta.targetKey,
+          kind,
+          index: slot.index,
+          data: buf,
+          mimeType:
+            response.headers.get('content-type') ||
+            (kind === 'direct' || kind === 'map'
+              ? 'video/mp4'
+              : kind === 'key'
+              ? 'application/octet-stream'
+              : 'video/mp2t'),
+        });
+      } catch {
+        // Ignore failed individual slot when persisting partial progress
+      }
+    }
+
+    if (segBatch.length > 0) {
+      await putVideoSegmentsBatch(segBatch);
+    }
+
+    if (isSuccess) {
+      const summary = await getExistingEpisodeSegmentSummary(meta.targetKey);
+      const directSeg = !meta.isHls ? segBatch.find((s) => s.kind === 'direct') : undefined;
+      const totalBytes = meta.isHls
+        ? summary.totalBytes
+        : directSeg?.data.byteLength || segBatch.reduce((acc, s) => acc + s.data.byteLength, 0);
+
+      const record: OfflineEpisodeRecord = {
+        id: meta.targetKey,
+        animeId: meta.episodeBase.animeId,
+        animeSlug: meta.episodeBase.animeSlug,
+        animeTitle: meta.episodeBase.animeTitle,
+        posterImage: meta.episodeBase.posterImage,
+        episodeId: meta.episodeBase.episodeId,
+        seasonNumber: meta.episodeBase.seasonNumber,
+        episodeNumber: meta.episodeBase.episodeNumber,
+        episodeTitle: meta.episodeBase.episodeTitle,
+        audioTrack: meta.episodeBase.audioTrack,
+        quality: meta.resolvedQuality || '720p',
+        isHls: Boolean(meta.isHls),
+        manifestText: meta.manifestText,
+        directMimeType: directSeg?.mimeType,
+        segmentCount: meta.isHls ? summary.segIndices.size : 1,
+        subtitles,
+        totalBytes,
+        downloadedAt: Date.now(),
+        status: 'complete',
+      };
+
+      await saveEpisodeRecord(record);
+      await removeDownloadQueueJob(meta.queueJobId);
+      await removeBgFetchJob(reg.id);
+      broadcastDownloadEvent({
+        type: 'bg_fetch_complete',
+        queueJobId: meta.queueJobId,
+        targetKey: meta.targetKey,
+        kind: 'episode',
+      });
+    } else {
+      const existingJob = await getDownloadQueueJob(meta.queueJobId);
+      if (existingJob) {
+        await upsertDownloadQueueJob({
+          ...existingJob,
+          phase: 'paused',
+          bgFetchId: undefined,
+          errorMessage: 'Paused in background — auto-resuming when ready.',
+          updatedAt: Date.now(),
+        });
+      }
+      await removeBgFetchJob(reg.id);
+      broadcastDownloadEvent({
+        type: 'bg_fetch_paused',
+        queueJobId: meta.queueJobId,
+        targetKey: meta.targetKey,
+      });
+    }
+    return;
+  }
+
+  if (meta.kind === 'manga' && meta.mangaBase) {
+    const pageBatch: StoredMangaPage[] = [];
+
+    for (let i = 0; i < records.length; i += 1) {
+      const slot = meta.slots[i];
+      if (!slot || slot.slotType !== 'manga_page' || !slot.pageNumber) continue;
+      try {
+        const response = await records[i].responseReady;
+        if (!response || !response.ok) continue;
+        const blob = await response.blob();
+        if (!blob || blob.size <= 0) continue;
+        pageBatch.push({
+          key: buildMangaPageStorageKey(meta.targetKey, slot.pageNumber),
+          chapterKey: meta.targetKey,
+          pageNumber: slot.pageNumber,
+          blob,
+          mimeType: blob.type || 'image/jpeg',
+        });
+      } catch {
+        // Ignore individual page failure when persisting partials
+      }
+    }
+
+    if (pageBatch.length > 0) {
+      await putMangaPagesBatch(pageBatch);
+    }
+
+    if (isSuccess) {
+      const summary = await getExistingMangaPageSummary(meta.targetKey);
+      const record: OfflineMangaChapterRecord = {
+        id: meta.targetKey,
+        mangaId: meta.mangaBase.mangaId,
+        mangaSlug: meta.mangaBase.mangaSlug,
+        mangaTitle: meta.mangaBase.mangaTitle,
+        coverImage: meta.mangaBase.coverImage,
+        chapterId: meta.mangaBase.chapterId,
+        chapterNumber: meta.mangaBase.chapterNumber,
+        chapterTitle: meta.mangaBase.chapterTitle,
+        pageCount: meta.mangaBase.pageCount,
+        totalBytes: summary.totalBytes,
+        downloadedAt: Date.now(),
+        status: 'complete',
+      };
+      await saveMangaChapterRecord(record);
+      await removeDownloadQueueJob(meta.queueJobId);
+      await removeBgFetchJob(reg.id);
+      broadcastDownloadEvent({
+        type: 'bg_fetch_complete',
+        queueJobId: meta.queueJobId,
+        targetKey: meta.targetKey,
+        kind: 'manga',
+      });
+    } else {
+      const existingJob = await getDownloadQueueJob(meta.queueJobId);
+      if (existingJob) {
+        await upsertDownloadQueueJob({
+          ...existingJob,
+          phase: 'paused',
+          bgFetchId: undefined,
+          errorMessage: 'Paused in background — auto-resuming when ready.',
+          updatedAt: Date.now(),
+        });
+      }
+      await removeBgFetchJob(reg.id);
+      broadcastDownloadEvent({
+        type: 'bg_fetch_paused',
+        queueJobId: meta.queueJobId,
+        targetKey: meta.targetKey,
+      });
+    }
+  }
+}
+
+self.addEventListener('message', (rawEvent) => {
+  const event = rawEvent as ExtendableMessageEventLike;
+  const data = event.data as { type?: string } | null;
+  if (data?.type === 'SW_PUMP_DOWNLOADS') {
+    event.waitUntil(pumpDownloadQueueInSw());
+  }
+});
+
+self.addEventListener('sync', (rawEvent) => {
+  const event = rawEvent as SyncEventLike;
+  if (event.tag === 'sora-resume-downloads') {
+    event.waitUntil(pumpDownloadQueueInSw());
+  }
+});
+
+self.addEventListener('backgroundfetchsuccess', (rawEvent) => {
+  const event = rawEvent as BackgroundFetchEventLike;
+  if (!isSoraBgFetchId(event.registration.id)) return;
+  event.waitUntil(
+    (async () => {
+      await persistPartialOrFullBackgroundFetch(event.registration, true);
+      await event
+        .updateUI?.({ title: 'Sora — Download Complete (Available Offline)' })
+        .catch(() => {});
+      await pumpDownloadQueueInSw();
+    })()
+  );
+});
+
+self.addEventListener('backgroundfetchfail', (rawEvent) => {
+  const event = rawEvent as BackgroundFetchEventLike;
+  if (!isSoraBgFetchId(event.registration.id)) return;
+  event.waitUntil(
+    (async () => {
+      await persistPartialOrFullBackgroundFetch(event.registration, false);
+      await event
+        .updateUI?.({ title: 'Sora — Download paused (will auto-resume)' })
+        .catch(() => {});
+      await self.registration?.sync?.register('sora-resume-downloads').catch(() => {});
+    })()
+  );
+});
+
+self.addEventListener('backgroundfetchabort', (rawEvent) => {
+  const event = rawEvent as BackgroundFetchEventLike;
+  if (!isSoraBgFetchId(event.registration.id)) return;
+  event.waitUntil(
+    (async () => {
+      const meta = await getBgFetchJob(event.registration.id);
+      if (meta) {
+        await removeDownloadQueueJob(meta.queueJobId).catch(() => {});
+        await removeBgFetchJob(event.registration.id).catch(() => {});
+        broadcastDownloadEvent({
+          type: 'bg_fetch_aborted',
+          queueJobId: meta.queueJobId,
+          targetKey: meta.targetKey,
+        });
+      }
+    })()
+  );
+});
+
+self.addEventListener('backgroundfetchclick', (rawEvent) => {
+  const event = rawEvent as ExtendableEventLike;
+  event.waitUntil(
+    (async () => {
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const matching = clients.find((c) => c.url.includes('/downloads')) || clients[0];
+      if (matching?.focus) {
+        await matching.focus();
+        if (!matching.url.includes('/downloads') && matching.navigate) {
+          await matching.navigate('/downloads').catch(() => {});
+        }
+        return;
+      }
+      await self.clients.openWindow?.('/downloads');
+    })()
+  );
+});

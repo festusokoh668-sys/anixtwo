@@ -357,6 +357,26 @@ export async function GET(request: Request) {
   if (route === 'skip-times' || pathname.endsWith('/skip-times')) {
     return handleSkipTimesGet(searchParams);
   }
+  if (route === 'app-version' || pathname.endsWith('/app-version')) {
+    const buildId =
+      (process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || 'serverless').trim();
+    const origin = resolveRequestOrigin({
+      forwardedHost: request.headers.get('x-forwarded-host'),
+      host: request.headers.get('host'),
+      forwardedProto: request.headers.get('x-forwarded-proto'),
+      requestUrl: request.url,
+      envOrigin: process.env.APP_URL || process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    });
+    return Response.json(
+      {
+        ok: true,
+        buildId,
+        mainWebUrl: origin,
+        serverNowMs: Date.now(),
+      },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
   return Response.json({ ok: true, mode: 'serverless' });
 }
 

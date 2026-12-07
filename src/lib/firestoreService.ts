@@ -36,6 +36,12 @@ import type {
   WatchlistEntry,
   WatchlistStatus,
 } from '../types/anime';
+import {
+  DEFAULT_APP_LIVE_SYNC_STATE,
+  DEFAULT_MAIN_WEB_URL,
+  sanitizeAnnouncementBanner,
+  type AppLiveSyncState,
+} from '../utils/liveSyncLogic';
 
 function toMillis(ts: unknown): number {
   if (ts instanceof Timestamp) return ts.toMillis();
@@ -881,6 +887,7 @@ export async function saveAuthorizedVideoSource(params: {
       try {
         await updateDoc(ref, payload);
         invalidateVideoSourcesCache();
+        void bumpLiveAppSync({ bumpCatalog: true, updatedBy: params.updatedBy }).catch(() => {});
         return;
       } catch (err) {
         if (!isDocNotFoundError(err)) throw err;
@@ -900,6 +907,7 @@ export async function saveAuthorizedVideoSource(params: {
     }
     knownVideoSourceDocs.add(sourceId);
     invalidateVideoSourcesCache();
+    void bumpLiveAppSync({ bumpCatalog: true, updatedBy: params.updatedBy }).catch(() => {});
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `videoSources/${sourceId}`);
   }
@@ -1065,6 +1073,7 @@ export async function saveAnimeCatalogItem(anime: Anime, updatedBy: string): Pro
   try {
     await setDoc(ref, payload);
     invalidateAnimeCatalogCache();
+    void bumpLiveAppSync({ bumpCatalog: true, updatedBy }).catch(() => {});
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `animeCatalog/${safeId}`);
   }
@@ -1140,9 +1149,147 @@ export async function saveSiteGenres(genres: string[], updatedBy: string): Promi
       updatedAt: serverTimestamp(),
     });
     invalidateSiteSettingsCache();
+    void bumpLiveAppSync({ bumpSettings: true, updatedBy }).catch(() => {});
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'siteSettings/catalog');
   }
+}
+
+// ------------------------------------------------------------------
+// Cross-App Web Live Sync (siteSettings/appSync)
+// ------------------------------------------------------------------
+
+function mapLiveSyncDoc(data: Record<string, unknown> | undefined): AppLiveSyncState {
+  if (!data) return { ...DEFAULT_APP_LIVE_SYNC_STATE };
+  return {
+    catalogRevision: Math.max(0, Math.round(Number(data.catalogRevision) || 0)),
+    mangaRevision: Math.max(0, Math.round(Number(data.mangaRevision) || 0)),
+    settingsRevision: Math.max(0, Math.round(Number(data.settingsRevision) || 0)),
+    appBuildVersion: String(data.appBuildVersion || ''),
+    mainWebUrl: String(data.mainWebUrl || DEFAULT_MAIN_WEB_URL),
+    announcementEnabled: Boolean(data.announcementEnabled),
+    announcementTitle: String(data.announcementTitle || ''),
+    announcementMessage: String(data.announcementMessage || ''),
+    updatedBy: String(data.updatedBy || ''),
+    updatedAt: toMillis(data.updatedAt),
+  };
+}
+
+export async function fetchLiveSyncSettings(): Promise<AppLiveSyncState> {
+  const ref = doc(db, 'siteSettings', 'appSync');
+  const snap = await getDoc(ref);
+  return snap.exists() ? mapLiveSyncDoc(snap.data() as Record<string, unknown>) : { ...DEFAULT_APP_LIVE_SYNC_STATE };
+}
+
+export function subscribeLiveSyncSettings(
+  onData: (state: AppLiveSyncState) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const ref = doc(db, 'siteSettings', 'appSync');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      onData(
+        snap.exists()
+          ? mapLiveSyncDoc(snap.data() as Record<string, unknown>)
+          : { ...DEFAULT_APP_LIVE_SYNC_STATE }
+      );
+    },
+    (error) => {
+      if (onError) onError(error);
+    }
+  );
+}
+
+export async function publishLiveAppSync(params: {
+  updatedBy: string;
+  catalogRevision?: number;
+  mangaRevision?: number;
+  settingsRevision?: number;
+  appBuildVersion?: string;
+  mainWebUrl?: string;
+  announcementEnabled?: boolean;
+  announcementTitle?: string;
+  announcementMessage?: string;
+}): Promise<AppLiveSyncState> {
+  const ref = doc(db, 'siteSettings', 'appSync');
+  let current = { ...DEFAULT_APP_LIVE_SYNC_STATE };
+  try {
+    current = await fetchLiveSyncSettings();
+  } catch {
+    // start from defaults if unreadable or missing
+  }
+
+  const nextAnnouncement =
+    params.announcementEnabled !== undefined ||
+    params.announcementTitle !== undefined ||
+    params.announcementMessage !== undefined
+      ? sanitizeAnnouncementBanner({
+          enabled: params.announcementEnabled ?? current.announcementEnabled,
+          title: params.announcementTitle ?? current.announcementTitle,
+          message: params.announcementMessage ?? current.announcementMessage,
+        })
+      : {
+          announcementEnabled: current.announcementEnabled,
+          announcementTitle: current.announcementTitle,
+          announcementMessage: current.announcementMessage,
+        };
+
+  const payload = {
+    catalogRevision: Math.max(
+      0,
+      Math.min(100_000_000, Math.round(params.catalogRevision ?? current.catalogRevision))
+    ),
+    mangaRevision: Math.max(
+      0,
+      Math.min(100_000_000, Math.round(params.mangaRevision ?? current.mangaRevision))
+    ),
+    settingsRevision: Math.max(
+      0,
+      Math.min(100_000_000, Math.round(params.settingsRevision ?? current.settingsRevision))
+    ),
+    appBuildVersion: clampString(params.appBuildVersion ?? current.appBuildVersion, 64),
+    mainWebUrl: clampString(params.mainWebUrl ?? (current.mainWebUrl || DEFAULT_MAIN_WEB_URL), 300),
+    announcementEnabled: nextAnnouncement.announcementEnabled,
+    announcementTitle: clampString(nextAnnouncement.announcementTitle, 100),
+    announcementMessage: clampString(nextAnnouncement.announcementMessage, 300),
+    updatedBy: params.updatedBy,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(ref, payload);
+    return {
+      ...payload,
+      updatedAt: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'siteSettings/appSync');
+  }
+}
+
+export async function bumpLiveAppSync(params: {
+  updatedBy: string;
+  bumpCatalog?: boolean;
+  bumpManga?: boolean;
+  bumpSettings?: boolean;
+  appBuildVersion?: string;
+  mainWebUrl?: string;
+}): Promise<AppLiveSyncState> {
+  let current = { ...DEFAULT_APP_LIVE_SYNC_STATE };
+  try {
+    current = await fetchLiveSyncSettings();
+  } catch {
+    // ignore
+  }
+  return publishLiveAppSync({
+    updatedBy: params.updatedBy,
+    catalogRevision: current.catalogRevision + (params.bumpCatalog ? 1 : 0),
+    mangaRevision: current.mangaRevision + (params.bumpManga ? 1 : 0),
+    settingsRevision: current.settingsRevision + (params.bumpSettings ? 1 : 0),
+    appBuildVersion: params.appBuildVersion ?? current.appBuildVersion,
+    mainWebUrl: params.mainWebUrl ?? current.mainWebUrl,
+  });
 }
 
 // ------------------------------------------------------------------

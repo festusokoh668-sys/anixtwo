@@ -210,8 +210,39 @@ async function startServer() {
   const app = express();
   app.use(express.json());
 
+  const resolveServerBuildId = (): string => {
+    const envBuild = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.BUILD_ID || '').trim();
+    if (envBuild) return envBuild;
+    try {
+      const distIndex = path.resolve(__dirname, 'dist', 'index.html');
+      if (fs.existsSync(distIndex)) {
+        return `dist-${Math.floor(fs.statSync(distIndex).mtimeMs)}`;
+      }
+    } catch {
+      // ignore
+    }
+    return `srv-${Date.now()}`;
+  };
+  const SERVER_BUILD_ID = resolveServerBuildId();
+
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, activeParties: rooms.size });
+    res.json({ ok: true, activeParties: rooms.size, buildId: SERVER_BUILD_ID });
+  });
+
+  app.get('/api/app-version', (req, res) => {
+    const origin = resolveRequestOrigin({
+      forwardedHost: String(req.headers['x-forwarded-host'] || ''),
+      host: String(req.headers.host || ''),
+      forwardedProto: String(req.headers['x-forwarded-proto'] || req.protocol || 'https'),
+      envOrigin: process.env.APP_URL,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      buildId: SERVER_BUILD_ID,
+      mainWebUrl: origin || 'https://ais-pre-jlbv6npqffdmxqevqz2eba-993777217031.europe-west2.run.app',
+      serverNowMs: Date.now(),
+    });
   });
 
   app.get('/api/stream/provider-status', (_req, res) => {

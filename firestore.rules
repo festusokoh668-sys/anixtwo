@@ -27,11 +27,10 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn() && (
-        (request.auth.token.email is string && request.auth.token.email.lower() == 'johnrufai242@gmail.com' && request.auth.token.email_verified == true) ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (request.auth.token.email is string && request.auth.token.email_verified == true && exists(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower())))
-      );
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'festusokoh668@gmail.com'
+        && request.auth.token.email_verified == true;
     }
 
     function isValidId(id) {
@@ -439,6 +438,21 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidLiveSyncSettings(data) {
+      return data.keys().hasAll(['catalogRevision', 'mangaRevision', 'settingsRevision', 'appBuildVersion', 'mainWebUrl', 'announcementEnabled', 'announcementTitle', 'announcementMessage', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['catalogRevision', 'mangaRevision', 'settingsRevision', 'appBuildVersion', 'mainWebUrl', 'announcementEnabled', 'announcementTitle', 'announcementMessage', 'updatedBy', 'updatedAt'])
+        && data.catalogRevision is int && data.catalogRevision >= 0 && data.catalogRevision <= 100000000
+        && data.mangaRevision is int && data.mangaRevision >= 0 && data.mangaRevision <= 100000000
+        && data.settingsRevision is int && data.settingsRevision >= 0 && data.settingsRevision <= 100000000
+        && data.appBuildVersion is string && data.appBuildVersion.size() <= 64
+        && data.mainWebUrl is string && data.mainWebUrl.size() <= 300
+        && data.announcementEnabled is bool
+        && data.announcementTitle is string && data.announcementTitle.size() <= 100
+        && data.announcementMessage is string && data.announcementMessage.size() <= 300
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
     // ------------------------------------------------------------------
     // Collection Match Blocks
     // ------------------------------------------------------------------
@@ -831,58 +845,48 @@ service cloud.firestore {
       allow delete: if isValidExtendedId(pageId) && isAdmin();
     }
 
-    // Platform Catalog & Genre Settings
+    // Platform Catalog & Live Cross-App Web Sync Settings
     match /siteSettings/{settingId} {
-      allow get: if settingId == 'catalog';
+      allow get: if settingId == 'catalog' || settingId == 'appSync';
       allow list: if true;
-      allow create, update: if settingId == 'catalog'
-        && isAdmin()
-        && incoming().keys().hasAll(['genres', 'updatedBy', 'updatedAt'])
-        && incoming().keys().hasOnly(['genres', 'updatedBy', 'updatedAt'])
-        && incoming().genres is list
-        && incoming().genres.size() >= 1
-        && incoming().genres.size() <= 40
-        && incoming().updatedBy == request.auth.uid
-        && incoming().updatedAt == request.time;
-      allow delete: if settingId == 'catalog' && isAdmin();
-    }
-
-    // Admin registry (by UID)
-    match /admins/{userId} {
-      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin();
-      allow create: if isValidId(userId)
-        && isAdmin()
-        && incoming().keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
-        && incoming().keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
-        && incoming().uid == userId
-        && incoming().email is string && incoming().email.size() <= 160
-        && incoming().grantedBy == request.auth.uid
-        && incoming().createdAt == request.time;
-      allow update: if false;
-      allow delete: if isValidId(userId) && isAdmin() && userId != request.auth.uid;
-    }
-
-    // Delegated admin registry (by lowercase email) - writable ONLY by an existing admin
-    match /adminEmails/{emailId} {
-      allow get: if isValidEmailId(emailId) && (
-        isAdmin() ||
-        (isSignedIn() && request.auth.token.email is string && request.auth.token.email_verified == true && request.auth.token.email.lower() == emailId)
+      allow create, update: if isAdmin() && (
+        (
+          settingId == 'catalog'
+          && incoming().keys().hasAll(['genres', 'updatedBy', 'updatedAt'])
+          && incoming().keys().hasOnly(['genres', 'updatedBy', 'updatedAt'])
+          && incoming().genres is list
+          && incoming().genres.size() >= 1
+          && incoming().genres.size() <= 40
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time
+        ) || (
+          settingId == 'appSync'
+          && isValidLiveSyncSettings(incoming())
+          && incoming().updatedBy == request.auth.uid
+          && incoming().updatedAt == request.time
+        )
       );
+      allow delete: if (settingId == 'catalog' || settingId == 'appSync') && isAdmin();
+    }
+
+    // Admin registry (legacy read/cleanup only; delegated admins disabled)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isAdmin();
       allow list: if isAdmin();
-      allow create: if isValidEmailId(emailId)
-        && isAdmin()
-        && incoming().keys().hasAll(['email', 'grantedBy', 'grantedByEmail', 'createdAt'])
-        && incoming().keys().hasOnly(['email', 'grantedBy', 'grantedByEmail', 'createdAt'])
-        && incoming().email is string
-        && incoming().email == emailId
-        && incoming().grantedBy == request.auth.uid
-        && incoming().grantedByEmail is string && incoming().grantedByEmail.size() <= 160
-        && incoming().createdAt == request.time;
+      allow create: if false;
+      allow update: if false;
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Delegated admin registry (legacy read/cleanup only; delegated admins disabled)
+    match /adminEmails/{emailId} {
+      allow get: if isValidEmailId(emailId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if false;
       allow update: if false;
       allow delete: if isValidEmailId(emailId)
         && isAdmin()
-        && emailId != 'johnrufai242@gmail.com';
+        && emailId != 'festusokoh668@gmail.com';
     }
 
     // Connection health check doc (read-only ping)

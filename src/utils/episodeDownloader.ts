@@ -66,6 +66,69 @@ function parseRewrittenManifestUrls(manifestText: string): {
   return { isMaster, urls };
 }
 
+async function waitUntilForegroundAndOnline(signal?: AbortSignal): Promise<void> {
+  if (typeof document === 'undefined' || typeof navigator === 'undefined') return;
+  if (document.visibilityState === 'visible' && navigator.onLine) return;
+
+  await new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('Download cancelled.'));
+      return;
+    }
+
+    const cleanup = () => {
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('focus', check);
+      window.removeEventListener('online', check);
+      signal?.removeEventListener('abort', onAbort);
+    };
+
+    const onAbort = () => {
+      cleanup();
+      reject(new Error('Download cancelled.'));
+    };
+
+    const check = () => {
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        cleanup();
+        resolve();
+      }
+    };
+
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    window.addEventListener('online', check);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function fetchWithBackgroundRetry(url: string, signal?: AbortSignal): Promise<Response> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    if (signal?.aborted) throw new Error('Download cancelled.');
+    try {
+      const res = await fetch(url, { signal });
+      if (!res.ok && res.status >= 500) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      return res;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      lastError = err;
+      if (typeof document !== 'undefined' && (document.visibilityState === 'hidden' || !navigator.onLine)) {
+        await waitUntilForegroundAndOnline(signal);
+      } else {
+        await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Episode download interrupted.');
+}
+
 async function downloadViaClientFallback(options: EpisodeDownloadOptions): Promise<void> {
   const { animeTitle, anilistId, seasonNumber, episodeNumber, audioTrack = 'sub', signal, onProgress } = options;
 
@@ -78,7 +141,7 @@ async function downloadViaClientFallback(options: EpisodeDownloadOptions): Promi
   });
   if (anilistId) params.set('anilistId', String(anilistId));
 
-  const res = await fetch(`/api/stream?${params.toString()}`, { signal });
+  const res = await fetchWithBackgroundRetry(`/api/stream?${params.toString()}`, signal);
   const data = (await res.json()) as StreamApiResponse;
   if (!res.ok || !data.sources?.length) {
     throw new Error('This episode is currently unavailable for download.');
@@ -92,7 +155,7 @@ async function downloadViaClientFallback(options: EpisodeDownloadOptions): Promi
 
   if (!source.isM3U8 && !source.url.includes('.m3u8')) {
     onProgress?.(50, 'downloading');
-    const directRes = await fetch(proxiedEntry, { signal });
+    const directRes = await fetchWithBackgroundRetry(proxiedEntry, signal);
     if (!directRes.ok) throw new Error('Unable to download episode file.');
     const blob = await directRes.blob();
     onProgress?.(100, 'saving');
@@ -100,12 +163,12 @@ async function downloadViaClientFallback(options: EpisodeDownloadOptions): Promi
     return;
   }
 
-  const manifestRes = await fetch(proxiedEntry, { signal });
+  const manifestRes = await fetchWithBackgroundRetry(proxiedEntry, signal);
   if (!manifestRes.ok) throw new Error('Unable to fetch episode stream.');
   let parsed = parseRewrittenManifestUrls(await manifestRes.text());
 
   if (parsed.isMaster && parsed.urls.length > 0) {
-    const variantRes = await fetch(parsed.urls[0], { signal });
+    const variantRes = await fetchWithBackgroundRetry(parsed.urls[0], signal);
     if (!variantRes.ok) throw new Error('Unable to fetch episode playlist.');
     parsed = parseRewrittenManifestUrls(await variantRes.text());
   }
@@ -123,7 +186,7 @@ async function downloadViaClientFallback(options: EpisodeDownloadOptions): Promi
     const slice = parsed.urls.slice(i, i + batchSize);
     const buffers = await Promise.all(
       slice.map(async (segUrl) => {
-        const segRes = await fetch(segUrl, { signal });
+        const segRes = await fetchWithBackgroundRetry(segUrl, signal);
         if (!segRes.ok) throw new Error('Episode download interrupted.');
         return segRes.arrayBuffer();
       })

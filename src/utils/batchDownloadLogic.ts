@@ -151,3 +151,64 @@ export function pickOtherDownloadableAnime(
 
   return [...rankedPrimary, ...rankedSecondary].slice(0, limit);
 }
+
+export function getEstimatedEpisodeBytes(quality: string = '720p'): number {
+  switch (quality) {
+    case '1080p':
+      return 354 * 1024 * 1024;
+    case '720p':
+      return 175 * 1024 * 1024;
+    case '480p':
+      return 90 * 1024 * 1024;
+    case '360p':
+      return 50 * 1024 * 1024;
+    default:
+      return 175 * 1024 * 1024;
+  }
+}
+
+/**
+ * Estimates episode download size in bytes, scaling smoothly from a standard 24-minute
+ * episode (1440s) when explicit duration metadata is available.
+ */
+export function estimateEpisodeDownloadBytes(
+  episode?: Pick<Episode, 'durationSeconds'> | { durationSeconds?: number } | null,
+  quality: string = '720p'
+): number {
+  const baseBytes = getEstimatedEpisodeBytes(quality);
+  const rawDuration = episode?.durationSeconds;
+  if (!rawDuration || !Number.isFinite(rawDuration) || rawDuration <= 0) {
+    return baseBytes;
+  }
+  const ratio = Math.max(0.25, Math.min(8, rawDuration / 1440));
+  return Math.round(baseBytes * ratio);
+}
+
+/**
+ * Computes combined MB/bytes across all currently selected episodes,
+ * preferring any real probed/active byte size when known.
+ */
+export function calculateSelectedEpisodesBytes(
+  episodes: readonly Pick<Episode, 'id' | 'durationSeconds'>[],
+  selectedIds: ReadonlySet<string>,
+  quality: string = '720p',
+  resolvedBytesById?: ReadonlyMap<string, number>
+): number {
+  let total = 0;
+  for (const ep of episodes) {
+    if (!selectedIds.has(ep.id)) continue;
+    const known = resolvedBytesById?.get(ep.id);
+    total += known && known > 0 ? known : estimateEpisodeDownloadBytes(ep, quality);
+  }
+  return total;
+}
+
+export function formatMbSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1024) {
+    return `${(mb / 1024).toFixed(2).replace(/\.?0+$/, '')} GB`;
+  }
+  return `${Math.max(1, Math.round(mb))} MB`;
+}
+

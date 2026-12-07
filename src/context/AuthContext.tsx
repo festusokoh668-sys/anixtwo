@@ -18,9 +18,11 @@ import {
   FIREBASE_PROJECT_ID,
   auth,
   db,
-  isPrimaryAdminEmail,
-  normalizeEmail,
 } from '../lib/firebase';
+import {
+  detectAdminConsoleClientEnvironment,
+  isOwnerAdminUser,
+} from '../utils/adminAccessLogic';
 import {
   clearUserProfileCache,
   ensureUserProfile,
@@ -52,6 +54,7 @@ interface AuthContextValue {
   profile: UserProfile | null;
   loading: boolean;
   isAdmin: boolean;
+  canAccessAdminConsole: boolean;
   isVerifiedStudent: boolean;
   studentVerificationStatus: StudentVerificationStatus;
   studentVerificationRequest: StudentVerificationRequest | null;
@@ -85,8 +88,6 @@ const ROLE_CACHE_TTL_MS = 10 * 60 * 1000;
 
 interface CachedRoleSnapshot {
   savedAt: number;
-  hasAdminDoc: boolean;
-  hasAdminEmailDoc: boolean;
   hasVerifiedStudentDoc: boolean;
   studentVerificationRequest: StudentVerificationRequest | null;
 }
@@ -107,8 +108,6 @@ function readRoleCache(uid: string): CachedRoleSnapshot | null {
     ) {
       return {
         savedAt: parsed.savedAt,
-        hasAdminDoc: Boolean(parsed.hasAdminDoc),
-        hasAdminEmailDoc: Boolean(parsed.hasAdminEmailDoc),
         hasVerifiedStudentDoc: Boolean(parsed.hasVerifiedStudentDoc),
         studentVerificationRequest: parsed.studentVerificationRequest || null,
       };
@@ -267,8 +266,6 @@ export function formatFirebaseAuthError(err: unknown): {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [hasAdminDoc, setHasAdminDoc] = useState(false);
-  const [hasAdminEmailDoc, setHasAdminEmailDoc] = useState(false);
   const [hasVerifiedStudentDoc, setHasVerifiedStudentDoc] = useState(false);
   const [studentVerificationRequest, setStudentVerificationRequest] =
     useState<StudentVerificationRequest | null>(null);
@@ -324,8 +321,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user: User,
       request: StudentVerificationRequest | null,
       snapshotBase: {
-        hasAdminDoc: boolean;
-        hasAdminEmailDoc: boolean;
         hasVerifiedStudentDoc: boolean;
       }
     ) => {
@@ -365,51 +360,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const loadRoleStatuses = async (user: User, bypassCache = false) => {
       const cached = !bypassCache ? readRoleCache(user.uid) : null;
       if (cached) {
-        setHasAdminDoc(cached.hasAdminDoc);
-        setHasAdminEmailDoc(cached.hasAdminEmailDoc);
         setHasVerifiedStudentDoc(cached.hasVerifiedStudentDoc);
         setStudentVerificationRequest(cached.studentVerificationRequest);
         attachPendingListenerIfNeeded(user, cached.studentVerificationRequest, {
-          hasAdminDoc: cached.hasAdminDoc,
-          hasAdminEmailDoc: cached.hasAdminEmailDoc,
           hasVerifiedStudentDoc: cached.hasVerifiedStudentDoc,
         });
         return;
       }
 
-      const emailKey = user.email && user.emailVerified ? normalizeEmail(user.email) : '';
-      const [adminRes, studentBadgeRes, studentReqRes, adminEmailRes] = await Promise.allSettled([
-        getDoc(doc(db, 'admins', user.uid)),
+      const [studentBadgeRes, studentReqRes] = await Promise.allSettled([
         getDoc(doc(db, 'verifiedStudents', user.uid)),
         getDoc(doc(db, 'studentVerifications', user.uid)),
-        emailKey ? getDoc(doc(db, 'adminEmails', emailKey)) : Promise.resolve(null),
       ]);
 
       if (disposed) return;
 
-      const nextAdminDoc =
-        adminRes.status === 'fulfilled' && adminRes.value ? adminRes.value.exists() : false;
       const nextVerifiedDoc =
         studentBadgeRes.status === 'fulfilled' && studentBadgeRes.value
           ? studentBadgeRes.value.exists()
-          : false;
-      const nextAdminEmailDoc =
-        adminEmailRes.status === 'fulfilled' && adminEmailRes.value
-          ? adminEmailRes.value.exists()
           : false;
       const nextReq =
         studentReqRes.status === 'fulfilled' && studentReqRes.value && studentReqRes.value.exists()
           ? mapVerificationSnapshot(studentReqRes.value.data(), user)
           : null;
 
-      setHasAdminDoc(nextAdminDoc);
       setHasVerifiedStudentDoc(nextVerifiedDoc);
-      setHasAdminEmailDoc(nextAdminEmailDoc);
       setStudentVerificationRequest(nextReq);
 
       const snapshotBase = {
-        hasAdminDoc: nextAdminDoc,
-        hasAdminEmailDoc: nextAdminEmailDoc,
         hasVerifiedStudentDoc: nextVerifiedDoc,
       };
       writeRoleCache(user.uid, {
@@ -451,8 +429,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       } else {
         setProfile(null);
-        setHasAdminDoc(false);
-        setHasAdminEmailDoc(false);
         setHasVerifiedStudentDoc(false);
         setStudentVerificationRequest(null);
       }
@@ -545,8 +521,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     clearUserProfileCache(uid);
     await signOut(auth);
     setProfile(null);
-    setHasAdminDoc(false);
-    setHasAdminEmailDoc(false);
     setHasVerifiedStudentDoc(false);
     setStudentVerificationRequest(null);
   }, []);
@@ -588,9 +562,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const isAdmin = Boolean(
     firebaseUser &&
-      ((isPrimaryAdminEmail(firebaseUser.email) && firebaseUser.emailVerified) ||
-        hasAdminDoc ||
-        (firebaseUser.emailVerified && hasAdminEmailDoc))
+      isOwnerAdminUser({
+        email: firebaseUser.email,
+        emailVerified: firebaseUser.emailVerified,
+      })
+  );
+
+  const canAccessAdminConsole = useMemo(
+    () => detectAdminConsoleClientEnvironment(isAdmin),
+    [isAdmin]
   );
 
   const isVerifiedStudent = Boolean(
@@ -608,6 +588,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       profile,
       loading,
       isAdmin,
+      canAccessAdminConsole,
       isVerifiedStudent,
       studentVerificationStatus,
       studentVerificationRequest,
@@ -630,6 +611,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       profile,
       loading,
       isAdmin,
+      canAccessAdminConsole,
       isVerifiedStudent,
       studentVerificationStatus,
       studentVerificationRequest,

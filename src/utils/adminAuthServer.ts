@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 
-const PRIMARY_ADMIN_EMAIL = 'johnrufai242@gmail.com';
+const PRIMARY_ADMIN_EMAIL = 'festusokoh668@gmail.com';
 
 export function loadFirebaseWebApiKey(): string {
   const fromEnv = (process.env.VITE_FIREBASE_API_KEY || '').trim();

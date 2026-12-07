@@ -24,7 +24,7 @@ const NAV_LINKS = [
 ];
 
 export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
-  const { firebaseUser, profile, isAdmin, isVerifiedStudent, logout } = useAuth();
+  const { firebaseUser, profile, canAccessAdminConsole, isVerifiedStudent, logout } = useAuth();
   const { notifications, markNotificationRead, markAllNotificationsRead } = useLibrary();
   const { offlineEpisodes, offlineChapters } = useOffline();
   const offlineCount = offlineEpisodes.length + offlineChapters.length;
@@ -121,7 +121,7 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
               </a>
             );
           })}
-          {isAdmin && (
+          {canAccessAdminConsole && (
             <a
               href="/admin"
               onClick={(e) => {
@@ -289,7 +289,7 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
                     >
                       My Watchlist
                     </button>
-                    {isAdmin && (
+                    {canAccessAdminConsole && (
                       <button
                         type="button"
                         onClick={() => {
@@ -350,7 +350,7 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
             ...NAV_LINKS,
             { label: 'Novels', path: '/novels' },
             { label: 'Genres', path: '/genres' },
-            ...(isAdmin ? [{ label: 'Admin Console', path: '/admin' }] : []),
+            ...(canAccessAdminConsole ? [{ label: 'Admin Console', path: '/admin' }] : []),
           ].map((link) => {
             const active = isNavLinkActive(link.path);
             return (

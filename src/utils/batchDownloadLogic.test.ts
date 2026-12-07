@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import type { Anime, Episode } from '../types/anime';
 import {
   buildEpisodeRanges,
+  calculateSelectedEpisodesBytes,
+  estimateEpisodeDownloadBytes,
   formatDownloadSpeed,
+  formatMbSize,
   pickOtherDownloadableAnime,
   resolveDownloadableSeasonEpisodes,
 } from './batchDownloadLogic';
@@ -138,4 +141,34 @@ describe('batchDownloadLogic', () => {
       ['fresh-three', 'fresh-four']
     );
   });
+
+  it('estimates episode MB sizes cleanly and computes combined total MB for multiple selected episodes', () => {
+    const ep1 = makeEpisode(1);
+    const ep2 = makeEpisode(2);
+    const epLong = { ...makeEpisode(3), durationSeconds: 2880 };
+
+    // 1080p standard 24-min episode = 354 MB
+    assert.equal(formatMbSize(estimateEpisodeDownloadBytes(ep1, '1080p')), '354 MB');
+    // Double-length episode scales proportionally
+    assert.equal(formatMbSize(estimateEpisodeDownloadBytes(epLong, '1080p')), '708 MB');
+
+    // Selecting two 50 MB episodes (360p) totals 100 MB
+    const total50x2 = calculateSelectedEpisodesBytes(
+      [ep1, ep2],
+      new Set([ep1.id, ep2.id]),
+      '360p'
+    );
+    assert.equal(formatMbSize(total50x2), '100 MB');
+
+    // Resolved real byte overrides (e.g. 330 MB) take precedence
+    const resolvedMap = new Map<string, number>([[ep1.id, 330 * 1024 * 1024]]);
+    const totalResolved = calculateSelectedEpisodesBytes(
+      [ep1, ep2],
+      new Set([ep1.id]),
+      '720p',
+      resolvedMap
+    );
+    assert.equal(formatMbSize(totalResolved), '330 MB');
+  });
 });
+

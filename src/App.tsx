@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Megaphone, X } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { LibraryProvider } from './context/LibraryContext';
+import { LibraryProvider, useLibrary } from './context/LibraryContext';
 import { MangaProvider } from './context/MangaContext';
 import { NovelProvider } from './context/NovelContext';
 import { OfflineProvider } from './context/OfflineContext';
@@ -76,7 +77,8 @@ function writeStoredWatchOrigin(origin: WatchOriginState | null) {
 }
 
 function AppShell() {
-  const { isAdmin, loading: authLoading } = useAuth();
+  const { canAccessAdminConsole, loading: authLoading } = useAuth();
+  const { liveSyncState, announcementDismissed, dismissAnnouncement } = useLibrary();
   const [introActive, setIntroActive] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
     const params = new URLSearchParams(window.location.search);
@@ -280,7 +282,7 @@ function AppShell() {
       if (authLoading) {
         return <main className="min-h-screen bg-[#04140E]" />;
       }
-      if (!isAdmin) {
+      if (!canAccessAdminConsole) {
         return <HomePage onNavigate={navigate} />;
       }
       return <AdminDashboardPage onNavigate={navigate} />;
@@ -352,6 +354,36 @@ function AppShell() {
       <PWAInstallGateModal />
       <BatchDownloadModal onNavigate={navigate} />
       <OfflineIndicator onNavigate={navigate} />
+      {!announcementDismissed && !hideNavChrome && (
+        <aside
+          aria-label="Sora studio update"
+          className="fixed bottom-20 lg:bottom-5 left-4 z-40 max-w-sm rounded-xl border border-emerald-400/25 bg-[#082117]/95 backdrop-blur-md px-4 py-3 shadow-2xl"
+        >
+          <div className="flex items-start gap-2.5">
+            <Megaphone className="w-4 h-4 text-madder-400 shrink-0 mt-0.5" />
+            <div className="min-w-0 flex-1">
+              {liveSyncState.announcementTitle && (
+                <p className="text-xs font-bold text-white leading-snug">
+                  {liveSyncState.announcementTitle}
+                </p>
+              )}
+              {liveSyncState.announcementMessage && (
+                <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
+                  {liveSyncState.announcementMessage}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              aria-label="Dismiss update notice"
+              onClick={dismissAnnouncement}
+              className="p-0.5 bg-transparent border-0 text-slate-400 hover:text-white cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </aside>
+      )}
       <ToastContainer />
       {introActive && <EntranceIntro onComplete={() => setIntroActive(false)} />}
     </div>
