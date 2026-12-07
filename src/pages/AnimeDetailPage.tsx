@@ -22,7 +22,7 @@ import { useLibrary } from '../context/LibraryContext';
 import { useManga } from '../context/MangaContext';
 import { useNovel } from '../context/NovelContext';
 import { useOffline } from '../context/OfflineContext';
-import { estimateEpisodeDownloadBytes, formatMbSize } from '../utils/batchDownloadLogic';
+import { estimateEpisodeDownloadBytes } from '../utils/batchDownloadLogic';
 import {
   buildSizeProbeCacheKey,
   getCachedProbedEpisodeSize,
@@ -703,13 +703,6 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                 const activeForAnime = Object.values(activeDownloads).filter(
                   (dl) => dl.animeSlug === anime.slug
                 );
-                const activeTotalBytes = activeForAnime.reduce(
-                  (sum, dl) =>
-                    sum +
-                    (dl.estimatedTotalBytes || estimateEpisodeDownloadBytes(undefined, dl.quality || '720p')),
-                  0
-                );
-                const heroEpBytes = resolveEpisodeBytes(primaryWatchEp, '720p');
                 return (
                   <button
                     type="button"
@@ -719,12 +712,12 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                     {activeForAnime.length > 0 ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin text-madder-400" />
-                        <span>Downloading · {formatMbSize(activeTotalBytes)}</span>
+                        <span>Downloading ({activeForAnime.length})</span>
                       </>
                     ) : (
                       <>
                         <Download className="w-4 h-4 text-madder-400" />
-                        <span>Download · {formatMbSize(heroEpBytes)}</span>
+                        <span>Download</span>
                       </>
                     )}
                   </button>
