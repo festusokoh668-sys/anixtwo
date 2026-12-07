@@ -30,7 +30,10 @@ import { extractAnimeStream } from './src/utils/streamExtractor.ts';
 import { fetchAndProxyStream } from './src/utils/hlsProxyLogic.ts';
 import { extractMangaChapters, extractMangaPages } from './src/utils/mangaExtractor.ts';
 import { resolveAnimeSeasons } from './src/utils/animeSeasonsResolver.ts';
-import { streamEpisodeDownloadToResponse } from './src/utils/episodeDownloadServer.ts';
+import {
+  probeEpisodeDownloadSize,
+  streamEpisodeDownloadToResponse,
+} from './src/utils/episodeDownloadServer.ts';
 import {
   injectAbsoluteOgMetadata,
   resolveRequestOrigin,
@@ -288,6 +291,30 @@ async function startServer() {
       audio: req.query.audio ? String(req.query.audio) : undefined,
       quality: req.query.quality ? String(req.query.quality) : undefined,
     });
+  });
+
+  app.get('/api/stream/size', async (req, res) => {
+    const controller = new AbortController();
+    req.on('close', () => controller.abort());
+    const result = await probeEpisodeDownloadSize(
+      {
+        title: req.query.title ? String(req.query.title) : undefined,
+        slug: req.query.slug ? String(req.query.slug) : undefined,
+        animeId: req.query.animeId ? String(req.query.animeId) : undefined,
+        anilistId: req.query.anilistId ? String(req.query.anilistId) : undefined,
+        season: req.query.season ? String(req.query.season) : undefined,
+        episode: req.query.episode ? String(req.query.episode) : undefined,
+        audio: req.query.audio ? String(req.query.audio) : undefined,
+        quality: req.query.quality ? String(req.query.quality) : undefined,
+      },
+      controller.signal
+    );
+    if (result.bytes && result.bytes > 0) {
+      res.setHeader('Cache-Control', 'public, max-age=1800, stale-while-revalidate=3600');
+    } else {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+    res.json(result);
   });
 
   app.get('/api/anime/seasons', async (req, res) => {

@@ -22,6 +22,12 @@ import {
 } from '../utils/batchDownloadLogic';
 import { calculateDeviceStorageBreakdown } from '../utils/offlineDownloadResumeLogic';
 import { buildOfflineEpisodeKey, formatOfflineBytes } from '../utils/offlineManifestLogic';
+import {
+  buildSizeProbeCacheKey,
+  getCachedProbedEpisodeSize,
+  probeRealEpisodeSize,
+  type ProbedEpisodeSize,
+} from '../lib/streamSizeProbe';
 
 interface BatchDownloadModalProps {
   onNavigate: (path: string) => void;
@@ -54,6 +60,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
   const [selectedEpisodeIds, setSelectedEpisodeIds] = useState<Set<string>>(new Set());
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [queuedNotice, setQueuedNotice] = useState<number>(0);
+  const [probedByKey, setProbedByKey] = useState<Record<string, ProbedEpisodeSize>>({});
 
   // Hydrate full season/episode list & device storage when modal opens
   useEffect(() => {
@@ -119,6 +126,154 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
   useEffect(() => {
     setRangeIndex(0);
   }, [selectedSeason]);
+
+  // Probe actual stream sizes (/api/stream/size) for visible range episodes cleanly
+  // without aborting sibling requests as individual episodes resolve.
+  useEffect(() => {
+    if (!anime || !activeRange) return;
+    const epMetaById = new Map(allSeasonEpisodes.map((item) => [item.ep.id, item]));
+    const candidates = activeRange.episodes.slice(0, 15);
+    const toFetch: Episode[] = [];
+    const cachedUpdates: Record<string, ProbedEpisodeSize> = {};
+
+    for (const ep of candidates) {
+      const key = buildSizeProbeCacheKey(ep.id, quality, audioTrack);
+      const cached = getCachedProbedEpisodeSize(ep.id, quality, audioTrack);
+      if (cached) {
+        cachedUpdates[key] = cached;
+      } else {
+        toFetch.push(ep);
+      }
+    }
+    if (Object.keys(cachedUpdates).length > 0) {
+      setProbedByKey((prev) => ({ ...prev, ...cachedUpdates }));
+    }
+    if (toFetch.length === 0) return;
+
+    const controller = new AbortController();
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(4, toFetch.length) }, async () => {
+      while (!controller.signal.aborted && cursor < toFetch.length) {
+        const ep = toFetch[cursor++];
+        const meta = epMetaById.get(ep.id);
+        const result = await probeRealEpisodeSize(
+          {
+            episodeId: ep.id,
+            animeId: anime.id,
+            slug: anime.slug,
+            title: meta?.title || anime.title,
+            anilistId: meta?.alId || anime.anilistId,
+            seasonNumber: meta?.seasonNum || ep.seasonNumber || 1,
+            episodeNumber: ep.episodeNumber,
+            audioTrack,
+            quality,
+          },
+          controller.signal
+        );
+        if (result && !controller.signal.aborted) {
+          const key = buildSizeProbeCacheKey(ep.id, quality, audioTrack);
+          setProbedByKey((prev) =>
+            prev[key]?.bytes === result.bytes ? prev : { ...prev, [key]: result }
+          );
+        }
+      }
+    });
+    void Promise.all(workers);
+
+    return () => controller.abort();
+  }, [anime?.id, activeRange?.label, quality, audioTrack, allSeasonEpisodes, activeRange]);
+
+  // Also immediately probe any newly selected episodes outside the initial visible slice
+  useEffect(() => {
+    if (!anime || selectedEpisodeIds.size === 0) return;
+    const epMetaById = new Map(allSeasonEpisodes.map((item) => [item.ep.id, item]));
+    const missing: Episode[] = [];
+    for (const item of allSeasonEpisodes) {
+      if (!selectedEpisodeIds.has(item.ep.id)) continue;
+      if (getCachedProbedEpisodeSize(item.ep.id, quality, audioTrack)) continue;
+      missing.push(item.ep);
+    }
+    if (missing.length === 0) return;
+
+    const controller = new AbortController();
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(3, missing.length) }, async () => {
+      while (!controller.signal.aborted && cursor < missing.length) {
+        const ep = missing[cursor++];
+        const meta = epMetaById.get(ep.id);
+        const result = await probeRealEpisodeSize(
+          {
+            episodeId: ep.id,
+            animeId: anime.id,
+            slug: anime.slug,
+            title: meta?.title || anime.title,
+            anilistId: meta?.alId || anime.anilistId,
+            seasonNumber: meta?.seasonNum || ep.seasonNumber || 1,
+            episodeNumber: ep.episodeNumber,
+            audioTrack,
+            quality,
+          },
+          controller.signal
+        );
+        if (result && !controller.signal.aborted) {
+          const key = buildSizeProbeCacheKey(ep.id, quality, audioTrack);
+          setProbedByKey((prev) =>
+            prev[key]?.bytes === result.bytes ? prev : { ...prev, [key]: result }
+          );
+        }
+      }
+    });
+    void Promise.all(workers);
+
+    return () => controller.abort();
+  }, [anime?.id, allSeasonEpisodes, audioTrack, quality, selectedEpisodeIds]);
+
+  const { resolvedBytesById, observedResolvedQuality } = useMemo(() => {
+    const map = new Map<string, number>();
+    const observedProbes: ProbedEpisodeSize[] = [];
+    const qualityCounts = new Map<string, number>();
+
+    for (const { ep } of allSeasonEpisodes) {
+      const key = buildSizeProbeCacheKey(ep.id, quality, audioTrack);
+      const probed =
+        probedByKey[key] ?? getCachedProbedEpisodeSize(ep.id, quality, audioTrack);
+      if (probed && probed.bytes > 0) {
+        map.set(ep.id, probed.bytes);
+        observedProbes.push(probed);
+        if (probed.resolvedQuality) {
+          qualityCounts.set(
+            probed.resolvedQuality,
+            (qualityCounts.get(probed.resolvedQuality) || 0) + 1
+          );
+        }
+      }
+    }
+
+    let dominantQuality: string | null = null;
+    let topCount = 0;
+    for (const [qLabel, count] of qualityCounts.entries()) {
+      if (count > topCount) {
+        topCount = count;
+        dominantQuality = qLabel;
+      }
+    }
+
+    // If upstream serves a different resolution (e.g. 1080p-only stream when user picked 360p),
+    // calibrate unprobed episodes to the observed real stream scale so tiles stay coherent.
+    if (observedProbes.length > 0 && dominantQuality && dominantQuality !== quality) {
+      for (const { ep } of allSeasonEpisodes) {
+        if (!map.has(ep.id)) {
+          map.set(ep.id, estimateEpisodeDownloadBytes(ep, dominantQuality));
+        }
+      }
+    }
+
+    return {
+      resolvedBytesById: map,
+      observedResolvedQuality:
+        dominantQuality && dominantQuality !== quality ? dominantQuality : null,
+    };
+  }, [allSeasonEpisodes, audioTrack, probedByKey, quality]);
 
   if (!anime) return null;
 
@@ -202,7 +357,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
         episodeNumber: ep.episodeNumber,
         episodeTitle: ep.title,
         durationSeconds: ep.durationSeconds,
-        estimatedTotalBytes: estimateEpisodeDownloadBytes(ep, quality),
+        estimatedTotalBytes: resolvedBytesById.get(ep.id) ?? estimateEpisodeDownloadBytes(ep, quality),
         audioTrack,
         quality,
       }));
@@ -217,7 +372,8 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
   const selectedTotalBytes = calculateSelectedEpisodesBytes(
     allSeasonEpisodes.map((item) => item.ep),
     selectedEpisodeIds,
-    quality
+    quality,
+    resolvedBytesById
   );
   const selectedTotalLabel = formatMbSize(selectedTotalBytes);
 
@@ -363,6 +519,11 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                   </button>
                 ))}
               </div>
+              {observedResolvedQuality && (
+                <span className="text-[10px] font-mono text-emerald-300/80">
+                  (Source stream: {observedResolvedQuality})
+                </span>
+              )}
             </div>
 
             {anime.hasDub && (
@@ -506,7 +667,10 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                   const saved = isEpisodeSaved(ep);
                   const active = getEpisodeActiveState(ep);
                   const selected = selectedEpisodeIds.has(ep.id);
-                  const estBytes = active?.estimatedTotalBytes || estimateEpisodeDownloadBytes(ep, quality);
+                  const estBytes =
+                    active?.estimatedTotalBytes ||
+                    resolvedBytesById.get(ep.id) ||
+                    estimateEpisodeDownloadBytes(ep, quality);
 
                   return (
                     <button
@@ -549,7 +713,10 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                   const saved = isEpisodeSaved(ep);
                   const active = getEpisodeActiveState(ep);
                   const selected = selectedEpisodeIds.has(ep.id);
-                  const estBytes = active?.estimatedTotalBytes || estimateEpisodeDownloadBytes(ep, quality);
+                  const estBytes =
+                    active?.estimatedTotalBytes ||
+                    resolvedBytesById.get(ep.id) ||
+                    estimateEpisodeDownloadBytes(ep, quality);
 
                   return (
                     <button

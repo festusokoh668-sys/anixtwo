@@ -31,6 +31,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLibrary } from '../context/LibraryContext';
 import { useOffline } from '../context/OfflineContext';
 import { estimateEpisodeDownloadBytes, formatMbSize } from '../utils/batchDownloadLogic';
+import { getCachedProbedEpisodeSize, probeRealEpisodeSize } from '../lib/streamSizeProbe';
 import { VideoPlayer, type QualityLevelOption } from '../components/VideoPlayer';
 import { WatchPartyPanel, type PartyConnectionStatus } from '../components/WatchPartyPanel';
 import { downloadEpisodeVideo } from '../utils/episodeDownloader';
@@ -875,6 +876,46 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
 
   const resolvedAudioTrack: AudioTrack =
     audioTrack === 'dub' && hasDubStream ? 'dub' : 'sub';
+
+  const [probedEpBytes, setProbedEpBytes] = useState<number | null>(null);
+  const effectiveProbeQuality = streamQuality !== 'auto' ? streamQuality : '720p';
+
+  useEffect(() => {
+    if (!anime || !episode) {
+      setProbedEpBytes(null);
+      return;
+    }
+    const cached = getCachedProbedEpisodeSize(
+      episode.id,
+      effectiveProbeQuality,
+      resolvedAudioTrack
+    );
+    if (cached) {
+      setProbedEpBytes(cached.bytes);
+      return;
+    }
+    setProbedEpBytes(null);
+    const controller = new AbortController();
+    void probeRealEpisodeSize(
+      {
+        episodeId: episode.id,
+        animeId: anime.id,
+        slug: anime.slug,
+        title: activeSeasonObj?.streamTitle || anime.title,
+        anilistId: activeSeasonObj?.anilistId || anime.anilistId,
+        seasonNumber: activeSeasonObj?.anilistId ? 1 : episode.seasonNumber,
+        episodeNumber: episode.episodeNumber,
+        audioTrack: resolvedAudioTrack,
+        quality: effectiveProbeQuality,
+      },
+      controller.signal
+    ).then((res) => {
+      if (res && !controller.signal.aborted) {
+        setProbedEpBytes(res.bytes);
+      }
+    });
+    return () => controller.abort();
+  }, [activeSeasonObj, anime, effectiveProbeQuality, episode, resolvedAudioTrack]);
 
   const availableMp4Qualities = useMemo(
     () => getAvailableMp4Qualities(effectiveSource, resolvedAudioTrack),
@@ -2713,7 +2754,8 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       episodeNumber: episode.episodeNumber,
       episodeTitle: episode.title,
       durationSeconds: episode.durationSeconds,
-      estimatedTotalBytes: estimateEpisodeDownloadBytes(episode, chosenQuality),
+      estimatedTotalBytes:
+        probedEpBytes ?? estimateEpisodeDownloadBytes(episode, chosenQuality),
       audioTrack: resolvedAudioTrack,
       quality: chosenQuality,
     });
@@ -4391,10 +4433,11 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         <span>
                           Download ·{' '}
                           {formatMbSize(
-                            estimateEpisodeDownloadBytes(
-                              episode,
-                              streamQuality !== 'auto' ? streamQuality : '720p'
-                            )
+                            probedEpBytes ??
+                              estimateEpisodeDownloadBytes(
+                                episode,
+                                streamQuality !== 'auto' ? streamQuality : '720p'
+                              )
                           )}
                         </span>
                       </>

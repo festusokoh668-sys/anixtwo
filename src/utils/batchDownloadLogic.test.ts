@@ -142,33 +142,45 @@ describe('batchDownloadLogic', () => {
     );
   });
 
-  it('estimates episode MB sizes cleanly and computes combined total MB for multiple selected episodes', () => {
-    const ep1 = makeEpisode(1);
-    const ep2 = makeEpisode(2);
-    const epLong = { ...makeEpisode(3), durationSeconds: 2880 };
+  it('varies episode MB estimates per anime/episode, scales by quality and duration, and prefers real probed sizes', () => {
+    const opEp1 = { ...makeEpisode(1), id: 'one-piece-s1-e1' };
+    const opEp2 = { ...makeEpisode(2), id: 'one-piece-s1-e2' };
+    const aotEp1 = { ...makeEpisode(1), id: 'attack-on-titan-s1-e1' };
+    const opEp1Long = { ...opEp1, durationSeconds: 2880 };
 
-    // 1080p standard 24-min episode = 354 MB
-    assert.equal(formatMbSize(estimateEpisodeDownloadBytes(ep1, '1080p')), '354 MB');
-    // Double-length episode scales proportionally
-    assert.equal(formatMbSize(estimateEpisodeDownloadBytes(epLong, '1080p')), '708 MB');
+    const op1_360 = estimateEpisodeDownloadBytes(opEp1, '360p');
+    const op2_360 = estimateEpisodeDownloadBytes(opEp2, '360p');
+    const aot1_360 = estimateEpisodeDownloadBytes(aotEp1, '360p');
+    const op1_1080 = estimateEpisodeDownloadBytes(opEp1, '1080p');
+    const op1Long_1080 = estimateEpisodeDownloadBytes(opEp1Long, '1080p');
 
-    // Selecting two 50 MB episodes (360p) totals 100 MB
-    const total50x2 = calculateSelectedEpisodesBytes(
-      [ep1, ep2],
-      new Set([ep1.id, ep2.id]),
+    // Different episodes and different anime must not all be cloned 50 MB / 50 MB
+    assert.notEqual(op1_360, op2_360);
+    assert.notEqual(op1_360, aot1_360);
+    // Higher quality and longer duration increase size proportionally
+    assert.ok(op1_1080 > op1_360);
+    assert.equal(op1Long_1080, op1_1080 * 2);
+
+    // Combined total sums each selected episode accurately
+    const combinedEst = calculateSelectedEpisodesBytes(
+      [opEp1, opEp2],
+      new Set([opEp1.id, opEp2.id]),
       '360p'
     );
-    assert.equal(formatMbSize(total50x2), '100 MB');
+    assert.equal(combinedEst, op1_360 + op2_360);
 
-    // Resolved real byte overrides (e.g. 330 MB) take precedence
-    const resolvedMap = new Map<string, number>([[ep1.id, 330 * 1024 * 1024]]);
+    // Real probed byte overrides (e.g. 64 MB + 41 MB = 105 MB) take precedence
+    const resolvedMap = new Map<string, number>([
+      [opEp1.id, 64 * 1024 * 1024],
+      [opEp2.id, 41 * 1024 * 1024],
+    ]);
     const totalResolved = calculateSelectedEpisodesBytes(
-      [ep1, ep2],
-      new Set([ep1.id]),
-      '720p',
+      [opEp1, opEp2],
+      new Set([opEp1.id, opEp2.id]),
+      '360p',
       resolvedMap
     );
-    assert.equal(formatMbSize(totalResolved), '330 MB');
+    assert.equal(formatMbSize(totalResolved), '105 MB');
   });
 });
 

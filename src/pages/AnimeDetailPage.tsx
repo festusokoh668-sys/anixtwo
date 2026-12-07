@@ -24,6 +24,11 @@ import { useNovel } from '../context/NovelContext';
 import { useOffline } from '../context/OfflineContext';
 import { estimateEpisodeDownloadBytes, formatMbSize } from '../utils/batchDownloadLogic';
 import {
+  buildSizeProbeCacheKey,
+  getCachedProbedEpisodeSize,
+  probeRealEpisodeSize,
+} from '../lib/streamSizeProbe';
+import {
   deleteAnimeReview,
   subscribeAnimeReviews,
   upsertAnimeReview,
@@ -269,6 +274,83 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
     return filteredSeasonEpisodes.slice(range.startIdx, range.endIdx);
   }, [filteredSeasonEpisodes, episodeRanges, episodeRangeIndex]);
 
+  const [probedBytesByKey, setProbedBytesByKey] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!anime) return;
+    const candidates: Episode[] = [];
+    const seenIds = new Set<string>();
+    const allEps = anime.seasons.flatMap((s) => s.episodes);
+    if (allEps[0]) {
+      seenIds.add(allEps[0].id);
+      candidates.push(allEps[0]);
+    }
+    for (const ep of visibleSeasonEpisodes.slice(0, 6)) {
+      if (!seenIds.has(ep.id)) {
+        seenIds.add(ep.id);
+        candidates.push(ep);
+      }
+    }
+
+    const toFetch: Episode[] = [];
+    const cachedUpdates: Record<string, number> = {};
+    for (const ep of candidates) {
+      const key = buildSizeProbeCacheKey(ep.id, '720p', 'sub');
+      const cached = getCachedProbedEpisodeSize(ep.id, '720p', 'sub');
+      if (cached) {
+        cachedUpdates[key] = cached.bytes;
+      } else {
+        toFetch.push(ep);
+      }
+    }
+    if (Object.keys(cachedUpdates).length > 0) {
+      setProbedBytesByKey((prev) => ({ ...prev, ...cachedUpdates }));
+    }
+    if (toFetch.length === 0) return;
+
+    const controller = new AbortController();
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(2, toFetch.length) }, async () => {
+      while (!controller.signal.aborted && cursor < toFetch.length) {
+        const ep = toFetch[cursor++];
+        const epSeason = anime.seasons.find((s) => s.seasonNumber === ep.seasonNumber);
+        const result = await probeRealEpisodeSize(
+          {
+            episodeId: ep.id,
+            animeId: anime.id,
+            slug: anime.slug,
+            title: epSeason?.streamTitle || anime.title,
+            anilistId: epSeason?.anilistId || anime.anilistId,
+            seasonNumber: epSeason?.anilistId ? 1 : ep.seasonNumber,
+            episodeNumber: ep.episodeNumber,
+            audioTrack: 'sub',
+            quality: '720p',
+          },
+          controller.signal
+        );
+        if (result && !controller.signal.aborted) {
+          const key = buildSizeProbeCacheKey(ep.id, '720p', 'sub');
+          setProbedBytesByKey((prev) =>
+            prev[key] === result.bytes ? prev : { ...prev, [key]: result.bytes }
+          );
+        }
+      }
+    });
+    void Promise.all(workers);
+
+    return () => controller.abort();
+  }, [anime, visibleSeasonEpisodes]);
+
+  const resolveEpisodeBytes = (ep: Episode | undefined, q = '720p') => {
+    if (!ep) return estimateEpisodeDownloadBytes(undefined, q);
+    const key = buildSizeProbeCacheKey(ep.id, q, 'sub');
+    return (
+      probedBytesByKey[key] ??
+      getCachedProbedEpisodeSize(ep.id, q, 'sub')?.bytes ??
+      estimateEpisodeDownloadBytes(ep, q)
+    );
+  };
+
   if (!anime && loadingExternal) {
     return (
       <main className="min-h-screen bg-[#04140E] pt-28 pb-16 px-4 flex items-center justify-center">
@@ -351,7 +433,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
     }
 
     const epSeason = anime.seasons.find((s) => s.seasonNumber === ep.seasonNumber);
-    const estBytes = estimateEpisodeDownloadBytes(ep, '720p');
+    const estBytes = resolveEpisodeBytes(ep, '720p');
     await saveEpisodeOffline({
       animeId: anime.id,
       animeSlug: anime.slug,
@@ -627,7 +709,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                     (dl.estimatedTotalBytes || estimateEpisodeDownloadBytes(undefined, dl.quality || '720p')),
                   0
                 );
-                const heroEpBytes = estimateEpisodeDownloadBytes(primaryWatchEp, '720p');
+                const heroEpBytes = resolveEpisodeBytes(primaryWatchEp, '720p');
                 return (
                   <button
                     type="button"
@@ -979,7 +1061,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                                   {(() => {
                                     const epMb = formatMbSize(
                                       activeOffline.estimatedTotalBytes ||
-                                        estimateEpisodeDownloadBytes(ep, activeOffline.quality || '720p')
+                                        resolveEpisodeBytes(ep, activeOffline.quality || '720p')
                                     );
                                     if (activeOffline.phase === 'preparing') {
                                       return `Preparing · ${epMb}...`;
@@ -999,7 +1081,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                             ) : (
                               <>
                                 <Download className="w-3.5 h-3.5" />
-                                <span>{formatMbSize(estimateEpisodeDownloadBytes(ep, '720p'))}</span>
+                                <span>{formatMbSize(resolveEpisodeBytes(ep, '720p'))}</span>
                               </>
                             )}
                           </button>

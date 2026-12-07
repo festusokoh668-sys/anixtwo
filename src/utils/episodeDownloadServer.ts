@@ -5,6 +5,7 @@ import { Readable } from 'node:stream';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import type { Request, Response } from 'express';
 import { extractAnimeStream } from './streamExtractor.ts';
+import { resolveLicensedStreamQuery } from './serverApiLogic.ts';
 import { assertSafeRemoteUrl, isM3u8Manifest, sanitizeRefererUrl } from './hlsProxyLogic.ts';
 
 const DEFAULT_USER_AGENT =
@@ -70,6 +71,8 @@ export interface ParsedMediaSegment {
   keyUri?: string;
   ivHex?: string;
   mediaSequence: number;
+  durationSeconds?: number;
+  byteLength?: number;
 }
 
 export interface ParsedPlaylistResult {
@@ -77,6 +80,7 @@ export interface ParsedPlaylistResult {
   variants: ParsedMasterVariant[];
   segments: ParsedMediaSegment[];
   initMapUrl?: string;
+  totalDurationSeconds: number;
 }
 
 function extractAttribute(line: string, key: string): string | undefined {
@@ -101,6 +105,9 @@ export function parseHlsPlaylist(manifestText: string, baseUrl: string): ParsedP
   let currentKeyMethod: string | undefined;
   let currentKeyUri: string | undefined;
   let currentIvHex: string | undefined;
+  let pendingDuration: number | undefined;
+  let pendingByteLength: number | undefined;
+  let totalDurationSeconds = 0;
 
   const resolveUri = (raw: string): string | null => {
     try {
@@ -155,6 +162,24 @@ export function parseHlsPlaylist(manifestText: string, baseUrl: string): ParsedP
       continue;
     }
 
+    if (line.startsWith('#EXTINF:')) {
+      const durStr = line.slice('#EXTINF:'.length).split(',')[0].trim();
+      const dur = Number(durStr);
+      if (Number.isFinite(dur) && dur > 0) {
+        pendingDuration = dur;
+      }
+      continue;
+    }
+
+    if (line.startsWith('#EXT-X-BYTERANGE:')) {
+      const rangeStr = line.slice('#EXT-X-BYTERANGE:'.length).split('@')[0].trim();
+      const byteLen = Number(rangeStr);
+      if (Number.isFinite(byteLen) && byteLen > 0) {
+        pendingByteLength = byteLen;
+      }
+      continue;
+    }
+
     if (line.startsWith('#')) {
       continue;
     }
@@ -171,18 +196,61 @@ export function parseHlsPlaylist(manifestText: string, baseUrl: string): ParsedP
       pendingBandwidth = 0;
       pendingHeight = 0;
     } else {
+      if (pendingDuration) {
+        totalDurationSeconds += pendingDuration;
+      }
       segments.push({
         url: resolved,
         keyMethod: currentKeyMethod,
         keyUri: currentKeyUri,
         ivHex: currentIvHex,
         mediaSequence: mediaSequence + segments.length,
+        durationSeconds: pendingDuration,
+        byteLength: pendingByteLength,
       });
+      pendingDuration = undefined;
+      pendingByteLength = undefined;
     }
   }
 
   variants.sort((a, b) => b.height - a.height || b.bandwidth - a.bandwidth);
-  return { isMaster, variants, segments, initMapUrl };
+  return {
+    isMaster,
+    variants,
+    segments,
+    initMapUrl,
+    totalDurationSeconds: Math.round(totalDurationSeconds * 10) / 10,
+  };
+}
+
+export function estimateHlsPlaylistBytes(params: {
+  segments: readonly Pick<ParsedMediaSegment, 'byteLength'>[];
+  totalDurationSeconds: number;
+  bandwidth?: number;
+  sampledSegmentBytes?: number | null;
+}): { bytes: number | null; isExact: boolean } {
+  const { segments, totalDurationSeconds, bandwidth, sampledSegmentBytes } = params;
+  if (segments.length > 0 && segments.every((s) => typeof s.byteLength === 'number' && s.byteLength > 0)) {
+    const exactSum = segments.reduce((acc, s) => acc + (s.byteLength || 0), 0);
+    return { bytes: exactSum, isExact: true };
+  }
+  if (
+    sampledSegmentBytes &&
+    Number.isFinite(sampledSegmentBytes) &&
+    sampledSegmentBytes > 0 &&
+    segments.length > 0
+  ) {
+    return { bytes: Math.round(sampledSegmentBytes * segments.length), isExact: true };
+  }
+  if (
+    bandwidth &&
+    Number.isFinite(bandwidth) &&
+    bandwidth > 0 &&
+    totalDurationSeconds > 0
+  ) {
+    return { bytes: Math.round((bandwidth / 8) * totalDurationSeconds), isExact: false };
+  }
+  return { bytes: null, isExact: false };
 }
 
 export function pickVariantForQuality(
@@ -572,5 +640,290 @@ export async function streamEpisodeDownloadToResponse(
   } finally {
     req.off('close', onClientClose);
     res.off('close', onClientClose);
+  }
+}
+
+export interface EpisodeSizeProbeResult {
+  bytes: number | null;
+  isExact: boolean;
+  durationSeconds: number | null;
+  segmentCount: number | null;
+  resolvedQuality: string;
+}
+
+const SIZE_PROBE_CACHE_TTL_MS = 30 * 60 * 1000;
+const sizeProbeCache = new Map<string, { value: EpisodeSizeProbeResult; expiresAt: number }>();
+const sizeProbeInflight = new Map<string, Promise<EpisodeSizeProbeResult>>();
+
+async function headContentLengthSafe(
+  rawUrl: string,
+  headers: Record<string, string>,
+  signal: AbortSignal
+): Promise<number | null> {
+  try {
+    const safeUrl = (await assertSafeRemoteUrl(rawUrl)).toString();
+    const timeoutSignal = AbortSignal.timeout(4500);
+    const res = await fetch(safeUrl, {
+      method: 'HEAD',
+      headers,
+      redirect: 'follow',
+      signal: AbortSignal.any([signal, timeoutSignal]),
+    });
+    if (!res.ok) return null;
+    const cl = Number(res.headers.get('content-length') || 0);
+    return Number.isFinite(cl) && cl > 0 ? cl : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function probeEpisodeDownloadSize(
+  params: {
+    title?: string;
+    slug?: string;
+    animeId?: string;
+    anilistId?: string;
+    season?: string;
+    episode?: string;
+    audio?: string;
+    quality?: string;
+  },
+  signal?: AbortSignal
+): Promise<EpisodeSizeProbeResult> {
+  const seasonNum = Math.max(1, Number(params.season) || 1);
+  const episodeNum = Math.max(1, Number(params.episode) || 1);
+  const audio = params.audio === 'dub' ? 'dub' : 'sub';
+  const quality = (params.quality || '720p').trim() || '720p';
+  const cacheKey = `${params.anilistId || params.slug || params.title || ''}::s${seasonNum}e${episodeNum}::${audio}::${quality}`;
+
+  const cached = sizeProbeCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
+  const existing = sizeProbeInflight.get(cacheKey);
+  if (existing) return existing;
+
+  const task = (async (): Promise<EpisodeSizeProbeResult> => {
+    const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    signal?.addEventListener('abort', onExternalAbort, { once: true });
+
+    try {
+      let sources: Array<{ url: string; quality?: string; isM3U8?: boolean }> = [];
+      let fetchHeaders: Record<string, string> = {
+        'User-Agent': DEFAULT_USER_AGENT,
+        Accept: '*/*',
+        'Accept-Language': 'en-US,en;q=0.9',
+      };
+
+      const streamResult = await extractAnimeStream({
+        title: params.title,
+        anilistId: params.anilistId,
+        season: String(seasonNum),
+        episode: String(episodeNum),
+        audio,
+      });
+
+      const body = streamResult.body as Partial<import('./streamExtractor.ts').StreamExtractionPayload>;
+      if (streamResult.status === 200 && Array.isArray(body.sources) && body.sources.length > 0) {
+        sources = body.sources;
+        const referer = sanitizeRefererUrl(body.headers?.Referer);
+        if (body.headers?.['User-Agent']) {
+          fetchHeaders['User-Agent'] = body.headers['User-Agent'];
+        }
+        if (referer) {
+          fetchHeaders.Referer = referer;
+          try {
+            fetchHeaders.Origin = new URL(referer).origin;
+          } catch {
+            // ignore
+          }
+        }
+      } else {
+        const licensed = await resolveLicensedStreamQuery({
+          animeId: params.animeId,
+          slug: params.slug,
+          anilistId: params.anilistId,
+          season: String(seasonNum),
+          episode: String(episodeNum),
+          audio,
+        });
+        const lBody = licensed.body as {
+          sources?: Array<{ url: string; quality?: string; isM3U8?: boolean }>;
+        };
+        if (licensed.status === 200 && Array.isArray(lBody.sources) && lBody.sources.length > 0) {
+          sources = lBody.sources;
+        }
+      }
+
+      if (sources.length === 0) {
+        return {
+          bytes: null,
+          isExact: false,
+          durationSeconds: null,
+          segmentCount: null,
+          resolvedQuality: quality,
+        };
+      }
+
+      const matchingSource =
+        sources.find((s) => s.quality?.toLowerCase() === quality.toLowerCase()) || sources[0];
+
+      // If non-HLS direct MP4, inspect HEAD Content-Length first
+      if (!matchingSource.isM3U8 && !/\.m3u8(\?|$)/i.test(matchingSource.url)) {
+        const directBytes = await headContentLengthSafe(
+          matchingSource.url,
+          fetchHeaders,
+          controller.signal
+        );
+        const result: EpisodeSizeProbeResult = {
+          bytes: directBytes,
+          isExact: Boolean(directBytes && directBytes > 0),
+          durationSeconds: null,
+          segmentCount: null,
+          resolvedQuality: matchingSource.quality || quality,
+        };
+        if (directBytes) {
+          sizeProbeCache.set(cacheKey, {
+            value: result,
+            expiresAt: Date.now() + SIZE_PROBE_CACHE_TTL_MS,
+          });
+        }
+        return result;
+      }
+
+      const { response: initialRes, finalUrl: initialUrl } = await fetchSafeRemote(
+        matchingSource.url,
+        fetchHeaders,
+        controller.signal
+      );
+
+      if (!initialRes.ok) {
+        return {
+          bytes: null,
+          isExact: false,
+          durationSeconds: null,
+          segmentCount: null,
+          resolvedQuality: matchingSource.quality || quality,
+        };
+      }
+
+      const contentType = initialRes.headers.get('content-type') || '';
+      if (!matchingSource.isM3U8 && !isM3u8Manifest(initialUrl, contentType)) {
+        const len = Number(initialRes.headers.get('content-length') || 0);
+        const directBytes = Number.isFinite(len) && len > 0 ? len : null;
+        const result: EpisodeSizeProbeResult = {
+          bytes: directBytes,
+          isExact: Boolean(directBytes),
+          durationSeconds: null,
+          segmentCount: null,
+          resolvedQuality: matchingSource.quality || quality,
+        };
+        if (directBytes) {
+          sizeProbeCache.set(cacheKey, {
+            value: result,
+            expiresAt: Date.now() + SIZE_PROBE_CACHE_TTL_MS,
+          });
+        }
+        return result;
+      }
+
+      const firstManifestText = await initialRes.text();
+      let parsed = parseHlsPlaylist(firstManifestText, initialUrl);
+      let bandwidth = 0;
+      let resolvedQuality = matchingSource.quality || quality;
+
+      if (parsed.isMaster) {
+        const chosen = pickVariantForQuality(parsed.variants, quality);
+        if (!chosen) {
+          return {
+            bytes: null,
+            isExact: false,
+            durationSeconds: null,
+            segmentCount: null,
+            resolvedQuality,
+          };
+        }
+        bandwidth = chosen.bandwidth;
+        if (chosen.height > 0) {
+          resolvedQuality = `${chosen.height}p`;
+        }
+        const { response: mediaRes, finalUrl: mediaUrl } = await fetchSafeRemote(
+          chosen.url,
+          fetchHeaders,
+          controller.signal
+        );
+        if (!mediaRes.ok) {
+          return {
+            bytes: null,
+            isExact: false,
+            durationSeconds: null,
+            segmentCount: null,
+            resolvedQuality,
+          };
+        }
+        parsed = parseHlsPlaylist(await mediaRes.text(), mediaUrl);
+      }
+
+      let sampledAvgBytes: number | null = null;
+      if (
+        parsed.segments.length > 0 &&
+        !parsed.segments.every((s) => typeof s.byteLength === 'number' && s.byteLength > 0)
+      ) {
+        const sampleIndices =
+          parsed.segments.length >= 3
+            ? [0, Math.floor(parsed.segments.length / 2), parsed.segments.length - 1]
+            : [0];
+        const sampleLengths = await Promise.all(
+          sampleIndices.map((idx) =>
+            headContentLengthSafe(parsed.segments[idx].url, fetchHeaders, controller.signal)
+          )
+        );
+        const valid = sampleLengths.filter((n): n is number => typeof n === 'number' && n > 0);
+        if (valid.length > 0) {
+          sampledAvgBytes = valid.reduce((a, b) => a + b, 0) / valid.length;
+        }
+      }
+
+      const estimated = estimateHlsPlaylistBytes({
+        segments: parsed.segments,
+        totalDurationSeconds: parsed.totalDurationSeconds,
+        bandwidth,
+        sampledSegmentBytes: sampledAvgBytes,
+      });
+
+      const result: EpisodeSizeProbeResult = {
+        bytes: estimated.bytes,
+        isExact: estimated.isExact,
+        durationSeconds: parsed.totalDurationSeconds > 0 ? parsed.totalDurationSeconds : null,
+        segmentCount: parsed.segments.length > 0 ? parsed.segments.length : null,
+        resolvedQuality,
+      };
+      if (result.bytes && result.bytes > 0) {
+        sizeProbeCache.set(cacheKey, {
+          value: result,
+          expiresAt: Date.now() + SIZE_PROBE_CACHE_TTL_MS,
+        });
+      }
+      return result;
+    } catch {
+      return {
+        bytes: null,
+        isExact: false,
+        durationSeconds: null,
+        segmentCount: null,
+        resolvedQuality: quality,
+      };
+    } finally {
+      signal?.removeEventListener('abort', onExternalAbort);
+    }
+  })();
+
+  sizeProbeInflight.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    sizeProbeInflight.delete(cacheKey);
   }
 }

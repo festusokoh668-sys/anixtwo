@@ -13,6 +13,7 @@ import {
   normalizeAnimeContiguousSeasons,
 } from './seasonMergeLogic.ts';
 import {
+  estimateHlsPlaylistBytes,
   parseHlsPlaylist,
   pickVariantForQuality,
   sanitizeDownloadFilename,
@@ -237,5 +238,43 @@ seg-2.jpg`;
     assert.equal(parsed.segments[0].url, 'https://cdn.example.com/hls/1080p/seg-1.jpg');
     assert.equal(parsed.segments[0].keyUri, 'https://cdn.example.com/hls/1080p/enc.key');
     assert.equal(parsed.segments[1].mediaSequence, 11);
+    assert.equal(parsed.totalDurationSeconds, 12);
+  });
+
+  it('calculates real HLS byte size from BYTERANGE, sampled segment lengths, or variant bitrate', () => {
+    const byteRangeMedia = `#EXTM3U
+#EXTINF:5.5,
+#EXT-X-BYTERANGE:1200000@0
+seg-0.ts
+#EXTINF:5.5,
+#EXT-X-BYTERANGE:1800000@1200000
+seg-1.ts`;
+    const parsedRange = parseHlsPlaylist(byteRangeMedia, 'https://cdn.example.com/hls/index.m3u8');
+    assert.equal(parsedRange.totalDurationSeconds, 11);
+    assert.deepEqual(
+      estimateHlsPlaylistBytes({
+        segments: parsedRange.segments,
+        totalDurationSeconds: parsedRange.totalDurationSeconds,
+      }),
+      { bytes: 3_000_000, isExact: true }
+    );
+
+    assert.deepEqual(
+      estimateHlsPlaylistBytes({
+        segments: [{}, {}, {}, {}],
+        totalDurationSeconds: 24,
+        sampledSegmentBytes: 420_000,
+      }),
+      { bytes: 1_680_000, isExact: true }
+    );
+
+    assert.deepEqual(
+      estimateHlsPlaylistBytes({
+        segments: [{}],
+        totalDurationSeconds: 1440,
+        bandwidth: 800_000,
+      }),
+      { bytes: 144_000_000, isExact: false }
+    );
   });
 });
