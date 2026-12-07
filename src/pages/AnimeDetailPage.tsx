@@ -41,6 +41,7 @@ import {
 } from '../utils/catalogLogic';
 import { buildOfflineEpisodeKey } from '../utils/offlineManifestLogic';
 import { HorizontalRail } from '../components/HorizontalRail';
+import { AnimeCastSection } from '../components/AnimeCastSection';
 
 interface AnimeDetailPageProps {
   slug: string;
@@ -1330,6 +1331,18 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
             }}
           />
         )}
+
+        {/* Voice Actors & Characters (final section on anime detail page) */}
+        <AnimeCastSection
+          animeTitle={anime.title}
+          anilistId={
+            anime.anilistId ||
+            (() => {
+              const m = anime.slug.match(/anilist-(\d+)/i);
+              return m ? Number(m[1]) : undefined;
+            })()
+          }
+        />
       </div>
     </main>
   );

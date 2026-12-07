@@ -280,7 +280,7 @@ function AppShell() {
     }
     if (pathname === '/admin') {
       if (authLoading) {
-        return <main className="min-h-screen bg-[#04140E]" />;
+        return <main className="min-h-screen bg-[#060913]" />;
       }
       if (!canAccessAdminConsole) {
         return <HomePage onNavigate={navigate} />;
@@ -330,7 +330,7 @@ function AppShell() {
   };
 
   return (
-    <div className="min-h-screen bg-[#04140E] text-slate-100 flex flex-col overflow-x-clip">
+    <div className="min-h-screen bg-[#060913] text-slate-100 flex flex-col overflow-x-clip">
       {!hideNavChrome && (
         <Navbar
           currentPath={pathname}
@@ -356,8 +356,8 @@ function AppShell() {
       <OfflineIndicator onNavigate={navigate} />
       {!announcementDismissed && !hideNavChrome && (
         <aside
-          aria-label="Sora studio update"
-          className="fixed bottom-20 lg:bottom-5 left-4 z-40 max-w-sm rounded-xl border border-emerald-400/25 bg-[#082117]/95 backdrop-blur-md px-4 py-3 shadow-2xl"
+          aria-label="Sora Two studio update"
+          className="fixed bottom-20 lg:bottom-5 left-4 z-40 max-w-sm rounded-xl border border-sky-400/25 bg-[#0C1324]/95 backdrop-blur-md px-4 py-3 shadow-2xl"
         >
           <div className="flex items-start gap-2.5">
             <Megaphone className="w-4 h-4 text-madder-400 shrink-0 mt-0.5" />

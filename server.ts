@@ -30,6 +30,7 @@ import { extractAnimeStream } from './src/utils/streamExtractor.ts';
 import { fetchAndProxyStream } from './src/utils/hlsProxyLogic.ts';
 import { extractMangaChapters, extractMangaPages } from './src/utils/mangaExtractor.ts';
 import { resolveAnimeSeasons } from './src/utils/animeSeasonsResolver.ts';
+import { resolveAnimeCast } from './src/utils/animeCastResolver.ts';
 import {
   probeEpisodeDownloadSize,
   streamEpisodeDownloadToResponse,
@@ -319,6 +320,17 @@ async function startServer() {
 
   app.get('/api/anime/seasons', async (req, res) => {
     const result = await resolveAnimeSeasons({
+      title: req.query.title ? String(req.query.title) : undefined,
+      anilistId: req.query.anilistId ? String(req.query.anilistId) : undefined,
+    });
+    if (result.status === 200) {
+      res.setHeader('Cache-Control', 'public, max-age=1800, stale-while-revalidate=3600');
+    }
+    res.status(result.status).json(result.body);
+  });
+
+  app.get('/api/anime/cast', async (req, res) => {
+    const result = await resolveAnimeCast({
       title: req.query.title ? String(req.query.title) : undefined,
       anilistId: req.query.anilistId ? String(req.query.anilistId) : undefined,
     });

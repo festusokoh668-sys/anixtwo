@@ -1,11 +1,11 @@
-export const OG_SITE_NAME = 'Sora';
-export const OG_DEFAULT_TITLE = 'Sora — Anime & Manga Streaming';
+export const OG_SITE_NAME = 'Sora Two';
+export const OG_DEFAULT_TITLE = 'Sora Two — Anime & Manga Streaming';
 export const OG_DEFAULT_DESCRIPTION =
-  'Stream anime, read manga, and explore novels on Sora.';
+  'Stream anime, read manga, and explore novels on Sora Two.';
 export const OG_IMAGE_PATH = '/og-image.png';
 export const OG_IMAGE_WIDTH = 1200;
 export const OG_IMAGE_HEIGHT = 630;
-export const OG_IMAGE_ALT = 'Sora logo';
+export const OG_IMAGE_ALT = 'Sora Two logo';
 
 /**
  * Normalizes a host or URL string (such as APP_URL or VERCEL_PROJECT_PRODUCTION_URL)
@@ -165,7 +165,7 @@ export function buildSocialPreviewHtml(params: {
     <meta charset="UTF-8" />
     <title>${title}</title>
     <meta name="description" content="${description}" />
-    <meta name="theme-color" content="#10B981" />
+    <meta name="theme-color" content="#2563EB" />
     <link rel="canonical" href="${safeCanonical}" />
     <link rel="icon" type="image/png" sizes="32x32" href="${escapeHtmlAttr(favicon32)}" />
     <link rel="apple-touch-icon" sizes="180x180" href="${escapeHtmlAttr(appleIcon)}" />

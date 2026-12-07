@@ -76,8 +76,8 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
     <header
       className={`fixed top-0 inset-x-0 z-50 transition-colors duration-200 ${
         scrolled || currentPath !== '/'
-          ? 'bg-[#04140E]/94 backdrop-blur-md border-b border-emerald-400/15'
-          : 'bg-gradient-to-b from-[#04140E]/92 via-[#04140E]/55 to-transparent'
+          ? 'bg-[#060913]/94 backdrop-blur-md border-b border-sky-400/15'
+          : 'bg-gradient-to-b from-[#060913]/92 via-[#060913]/55 to-transparent'
       }`}
     >
       <div className="max-w-[1440px] mx-auto px-3 sm:px-8 h-14 lg:h-16 flex items-center justify-between gap-2 sm:gap-5">
@@ -91,7 +91,9 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
           className="inline-flex items-center gap-2 text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-madder-500 rounded-md"
         >
           <BrandLogo size={30} />
-          <span className="font-display text-lg sm:text-xl font-bold tracking-tight">Sora</span>
+          <span className="font-display text-lg sm:text-xl font-bold tracking-tight text-white">
+            Sora Two
+          </span>
         </a>
 
         {/* Zone 2: Primary MovieBox-Inspired Navigation Links */}
@@ -142,7 +144,9 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
 
         {/* Zone 3: Install App, Search Bar Trigger, Notifications, Auth / Profile */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-          <PWAInstallButton compact className="hidden md:inline-flex" />
+          <div className="hidden md:block shrink-0">
+            <PWAInstallButton compact />
+          </div>
           {/* MovieBox Search Trigger */}
           <button
             type="button"
@@ -179,8 +183,8 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
             </button>
 
             {notifOpen && (
-              <div className="absolute right-0 mt-2 w-64 sm:w-72 max-w-[calc(100vw-1.5rem)] rounded-lg border border-emerald-400/20 bg-[#04140E]/95 backdrop-blur-md shadow-2xl overflow-hidden z-50">
-                <div className="px-3 py-2 border-b border-emerald-400/15 flex items-center justify-between">
+              <div className="absolute right-0 mt-2 w-64 sm:w-72 max-w-[calc(100vw-1.5rem)] rounded-lg border border-sky-400/20 bg-[#060913]/95 backdrop-blur-md shadow-2xl overflow-hidden z-50">
+                <div className="px-3 py-2 border-b border-sky-400/15 flex items-center justify-between">
                   <span className="text-xs font-semibold text-white">Notifications</span>
                   {unreadCount > 0 && (
                     <button
@@ -253,11 +257,11 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
               </button>
 
               {userMenuOpen && (
-                <div className="absolute right-0 mt-2 w-56 bg-[#04140E]/95 backdrop-blur-md shadow-2xl overflow-hidden z-50 py-1 divide-y divide-white/[0.06]">
+                <div className="absolute right-0 mt-2 w-56 rounded-xl border border-sky-400/20 bg-[#060913]/95 backdrop-blur-md shadow-2xl overflow-hidden z-50 py-1 divide-y divide-white/[0.06]">
                   <div className="px-4 py-2">
                     <div className="flex items-center gap-1.5">
                       <p className="text-sm font-semibold text-white truncate">
-                        {profile?.displayName || 'Sora Member'}
+                        {profile?.displayName || 'Sora Two Member'}
                       </p>
                       {isVerifiedStudent && (
                         <span title="Verified Student" className="inline-flex items-center shrink-0">
@@ -344,7 +348,7 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
       {mobileMenuOpen && (
         <nav
           aria-label="Mobile quick links"
-          className="lg:hidden bg-[#082117] border-b border-emerald-400/20 px-4 py-3 grid grid-cols-2 gap-1.5"
+          className="lg:hidden bg-[#0C1324] border-b border-sky-400/20 px-4 py-3 grid grid-cols-2 gap-1.5"
         >
           {[
             ...NAV_LINKS,
@@ -371,7 +375,7 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
               </a>
             );
           })}
-          <div className="col-span-2 pt-2 border-t border-emerald-400/15">
+          <div className="col-span-2 pt-2 border-t border-sky-400/15">
             <PWAInstallButton className="w-full justify-center" />
           </div>
         </nav>
