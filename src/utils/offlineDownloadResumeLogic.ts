@@ -169,3 +169,108 @@ export function shouldServiceWorkerTakeOverDownloads(
   return clients.every((c) => c.visibilityState !== 'visible');
 }
 
+export interface OfflineStorageCategorySegment {
+  key: 'episodes' | 'manga' | 'novels';
+  label: string;
+  count: number;
+  bytes: number;
+  sharePercent: number;
+}
+
+export interface OfflineStorageUsageBreakdown {
+  totalOfflineBytes: number;
+  episodeCount: number;
+  mangaChapterCount: number;
+  novelChapterCount: number;
+  totalItemsCount: number;
+  hasCachedMedia: boolean;
+  availableDeviceBytes: number | null;
+  deviceQuotaBytes: number | null;
+  deviceUsageBytes: number | null;
+  offlineShareOfQuotaPercent: number | null;
+  segments: OfflineStorageCategorySegment[];
+}
+
+export interface OfflineStorageSummaryInput {
+  episodeCount: number;
+  mangaChapterCount: number;
+  novelChapterCount: number;
+  episodeBytes: number;
+  mangaBytes: number;
+  novelBytes: number;
+  totalOfflineBytes: number;
+  browserUsageBytes: number | null;
+  browserQuotaBytes: number | null;
+}
+
+/**
+ * Computes structured Storage Usage breakdown for the Profile settings view
+ * including category proportions, item counts, and device quota share.
+ */
+export function buildOfflineStorageUsageBreakdown(
+  summary: OfflineStorageSummaryInput
+): OfflineStorageUsageBreakdown {
+  const episodeBytes = Math.max(0, summary.episodeBytes || 0);
+  const mangaBytes = Math.max(0, summary.mangaBytes || 0);
+  const novelBytes = Math.max(0, summary.novelBytes || 0);
+  const totalOfflineBytes = Math.max(
+    summary.totalOfflineBytes || 0,
+    episodeBytes + mangaBytes + novelBytes
+  );
+
+  const episodeCount = Math.max(0, summary.episodeCount || 0);
+  const mangaChapterCount = Math.max(0, summary.mangaChapterCount || 0);
+  const novelChapterCount = Math.max(0, summary.novelChapterCount || 0);
+  const totalItemsCount = episodeCount + mangaChapterCount + novelChapterCount;
+
+  const device = calculateDeviceStorageBreakdown(
+    summary.browserQuotaBytes,
+    summary.browserUsageBytes
+  );
+
+  const offlineShareOfQuotaPercent =
+    device.hasDeviceQuota && summary.browserQuotaBytes && summary.browserQuotaBytes > 0
+      ? Math.min(100, Math.round((totalOfflineBytes / summary.browserQuotaBytes) * 1000) / 10)
+      : null;
+
+  const share = (bytes: number): number => {
+    if (totalOfflineBytes <= 0 || bytes <= 0) return 0;
+    return Math.min(100, Math.max(1, Math.round((bytes / totalOfflineBytes) * 100)));
+  };
+
+  return {
+    totalOfflineBytes,
+    episodeCount,
+    mangaChapterCount,
+    novelChapterCount,
+    totalItemsCount,
+    hasCachedMedia: totalOfflineBytes > 0 || totalItemsCount > 0,
+    availableDeviceBytes: device.availableBytes,
+    deviceQuotaBytes: device.hasDeviceQuota ? summary.browserQuotaBytes : null,
+    deviceUsageBytes: device.hasDeviceQuota ? summary.browserUsageBytes : null,
+    offlineShareOfQuotaPercent,
+    segments: [
+      {
+        key: 'episodes',
+        label: 'Episodes',
+        count: episodeCount,
+        bytes: episodeBytes,
+        sharePercent: share(episodeBytes),
+      },
+      {
+        key: 'manga',
+        label: 'Manga Chapters',
+        count: mangaChapterCount,
+        bytes: mangaBytes,
+        sharePercent: share(mangaBytes),
+      },
+      {
+        key: 'novels',
+        label: 'Novel Chapters',
+        count: novelChapterCount,
+        bytes: novelBytes,
+        sharePercent: share(novelBytes),
+      },
+    ],
+  };
+}

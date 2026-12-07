@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import { ShareAppModal } from '../components/ShareAppModal';
+import { StorageUsageCard } from '../components/StorageUsageCard';
 import { PRESET_AVATARS } from '../data/animeCatalog';
 import { useAuth } from '../context/AuthContext';
 import { useLibrary } from '../context/LibraryContext';
@@ -103,7 +104,8 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
     fetchOrGetMangaBySlug,
   } = useManga();
   const { novelCatalog, novelProgress } = useNovel();
-  const { storageSummary } = useOffline();
+  const { storageSummary, activeDownloads, clearAllOfflineDownloads } = useOffline();
+  const activeDownloadsCount = Object.keys(activeDownloads).length;
   const mangaMap = useMemo(() => new Map(allKnownManga.map((m) => [m.id, m])), [allKnownManga]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -120,7 +122,12 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
     'overview' | 'membership' | 'history' | 'reviews' | 'settings'
   >(() => {
     const params = new URLSearchParams(window.location.search);
-    return params.get('section') === 'membership' ? 'membership' : 'overview';
+    const sec = params.get('section');
+    if (sec === 'membership') return 'membership';
+    if (sec === 'settings' || sec === 'storage') return 'settings';
+    if (sec === 'history') return 'history';
+    if (sec === 'reviews') return 'reviews';
+    return 'overview';
   });
 
   // Student Verification form state
@@ -435,7 +442,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
   if (!loading && !firebaseUser) {
     return (
       <main className="min-h-screen bg-[#04140E] pt-28 pb-24 px-4">
-        <div className="max-w-lg mx-auto py-8 text-center space-y-6">
+        <div className="max-w-xl mx-auto py-8 text-center space-y-6">
           <div className="space-y-3">
             <h1 className="font-display text-2xl font-bold text-white">Member Profile</h1>
             <p className="text-sm text-slate-400">
@@ -459,46 +466,12 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
             </div>
           </div>
 
-          <section className="rounded-2xl border border-emerald-400/20 bg-[#082117] p-5 text-left flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
-                <HardDrive className="w-5 h-5 text-emerald-400" />
-              </span>
-              <div className="min-w-0 space-y-0.5">
-                <h2 className="font-display text-sm font-semibold text-white">Device Storage Remaining</h2>
-                <p className="text-xs text-slate-300">
-                  {(() => {
-                    const ds = calculateDeviceStorageBreakdown(
-                      storageSummary.browserQuotaBytes,
-                      storageSummary.browserUsageBytes
-                    );
-                    if (ds.hasDeviceQuota && ds.availableBytes !== null) {
-                      return (
-                        <>
-                          <span className="text-emerald-300 font-semibold">
-                            {formatOfflineBytes(ds.availableBytes)} available
-                          </span>{' '}
-                          ({formatOfflineBytes(storageSummary.totalOfflineBytes)} saved in Sora)
-                        </>
-                      );
-                    }
-                    return (
-                      <>
-                        Sora local library: <span className="text-emerald-300 font-semibold">{formatOfflineBytes(storageSummary.totalOfflineBytes)}</span>
-                      </>
-                    );
-                  })()}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('/downloads')}
-              className="px-3 py-2 rounded-lg border border-emerald-400/25 bg-[#0C2E20] hover:bg-[#113D2B] text-xs font-semibold text-emerald-200 hover:text-white transition-colors shrink-0 cursor-pointer"
-            >
-              Downloads
-            </button>
-          </section>
+          <StorageUsageCard
+            storageSummary={storageSummary}
+            activeDownloadsCount={activeDownloadsCount}
+            onClearAllCachedMedia={clearAllOfflineDownloads}
+            onOpenDownloads={() => onNavigate('/downloads')}
+          />
 
           <section className="rounded-2xl border border-emerald-400/20 bg-[#082117] p-5 text-left flex items-center justify-between gap-4">
             <div className="min-w-0 space-y-1">
@@ -749,13 +722,29 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('/downloads')}
-              className="px-3.5 py-2 rounded-xl border border-emerald-400/25 bg-[#0C2E20] hover:bg-[#113D2B] text-xs font-semibold text-emerald-200 hover:text-white shrink-0 transition-colors cursor-pointer"
-            >
-              Downloads
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSection('settings');
+                  setTimeout(() => {
+                    document
+                      .getElementById('storage-usage-settings')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  }, 60);
+                }}
+                className="px-3 py-2 rounded-xl border border-emerald-400/25 bg-[#04140E] hover:bg-[#0C2E20] text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
+              >
+                Storage Usage
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('/downloads')}
+                className="px-3.5 py-2 rounded-xl border border-emerald-400/25 bg-[#0C2E20] hover:bg-[#113D2B] text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+              >
+                Downloads
+              </button>
+            </div>
           </section>
 
           <section className="rounded-2xl border border-emerald-400/20 bg-[#082117] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1502,29 +1491,13 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               Edit Profile &amp; Account Settings
             </h2>
 
-            {/* Device Storage Remaining Card */}
-            <div className="rounded-xl border border-emerald-500/25 bg-[#072118]/80 p-4 flex items-center gap-3">
-              <span className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
-                <HardDrive className="w-4 h-4 text-emerald-400" />
-              </span>
-              <div className="space-y-0.5">
-                <h3 className="text-sm font-semibold text-white">Device Storage Remaining</h3>
-                <p className="text-xs text-slate-300">
-                  {storageSummary.browserQuotaBytes !== null && storageSummary.browserUsageBytes !== null ? (
-                    <>
-                      <span className="text-emerald-300 font-semibold">
-                        {formatOfflineBytes(Math.max(0, storageSummary.browserQuotaBytes - storageSummary.browserUsageBytes))} available
-                      </span>{' '}
-                      ({formatOfflineBytes(storageSummary.browserUsageBytes)} used of {formatOfflineBytes(storageSummary.browserQuotaBytes)} device quota)
-                    </>
-                  ) : (
-                    <>
-                      Sora local library: <span className="text-emerald-300 font-semibold">{formatOfflineBytes(storageSummary.totalOfflineBytes)}</span>
-                    </>
-                  )}
-                </p>
-              </div>
-            </div>
+            {/* Storage Usage View */}
+            <StorageUsageCard
+              storageSummary={storageSummary}
+              activeDownloadsCount={activeDownloadsCount}
+              onClearAllCachedMedia={clearAllOfflineDownloads}
+              onOpenDownloads={() => onNavigate('/downloads')}
+            />
 
             <form onSubmit={handleSaveSettings} className="space-y-5">
               <div>

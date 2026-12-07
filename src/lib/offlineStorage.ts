@@ -36,6 +36,8 @@ import {
   saveBgFetchJob,
   saveEpisodeRecord,
   saveMangaChapterRecord,
+  STORE_BG_FETCH_JOBS,
+  STORE_DOWNLOAD_QUEUE,
   STORE_EPISODES,
   STORE_MANGA_CHAPTERS,
   STORE_MANGA_PAGES,
@@ -268,6 +270,8 @@ export async function clearAllOfflineMedia(): Promise<void> {
       STORE_MANGA_CHAPTERS,
       STORE_MANGA_PAGES,
       STORE_NOVEL_CHAPTERS,
+      STORE_DOWNLOAD_QUEUE,
+      STORE_BG_FETCH_JOBS,
     ],
     'readwrite'
   );
@@ -276,6 +280,8 @@ export async function clearAllOfflineMedia(): Promise<void> {
   tx.objectStore(STORE_MANGA_CHAPTERS).clear();
   tx.objectStore(STORE_MANGA_PAGES).clear();
   tx.objectStore(STORE_NOVEL_CHAPTERS).clear();
+  tx.objectStore(STORE_DOWNLOAD_QUEUE).clear();
+  tx.objectStore(STORE_BG_FETCH_JOBS).clear();
   await txDone(tx);
 }
 

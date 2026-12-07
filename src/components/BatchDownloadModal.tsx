@@ -664,7 +664,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white transition-colors border-0 cursor-pointer shadow-md"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>{selectedTotalLabel}</span>
+                  <span>Download {selectedTotalLabel}</span>
                 </button>
               ) : activeForThisAnime.length > 0 ? (
                 <button
@@ -689,7 +689,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-madder-600 opacity-45 text-xs font-semibold text-white border-0 cursor-default"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>0 MB</span>
+                  <span>Download 0 MB</span>
                 </button>
               )}
             </div>

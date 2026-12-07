@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildBgFetchId,
+  buildOfflineStorageUsageBreakdown,
   calculateDeviceStorageBreakdown,
   computeResumedProgress,
   filterMissingIndices,
@@ -102,5 +103,48 @@ test('offlineDownloadResumeLogic', async (t) => {
       false
     );
   });
+
+  await t.test('computes Storage Usage breakdown across episodes, manga, and novels', () => {
+    const empty = buildOfflineStorageUsageBreakdown({
+      episodeCount: 0,
+      mangaChapterCount: 0,
+      novelChapterCount: 0,
+      episodeBytes: 0,
+      mangaBytes: 0,
+      novelBytes: 0,
+      totalOfflineBytes: 0,
+      browserUsageBytes: 1_000_000,
+      browserQuotaBytes: 10_000_000_000,
+    });
+    assert.equal(empty.hasCachedMedia, false);
+    assert.equal(empty.totalItemsCount, 0);
+    assert.equal(empty.totalOfflineBytes, 0);
+    assert.equal(empty.offlineShareOfQuotaPercent, 0);
+    assert.deepEqual(
+      empty.segments.map((s) => s.sharePercent),
+      [0, 0, 0]
+    );
+
+    const populated = buildOfflineStorageUsageBreakdown({
+      episodeCount: 3,
+      mangaChapterCount: 4,
+      novelChapterCount: 2,
+      episodeBytes: 525_000_000,
+      mangaBytes: 60_000_000,
+      novelBytes: 15_000_000,
+      totalOfflineBytes: 600_000_000,
+      browserUsageBytes: 1_200_000_000,
+      browserQuotaBytes: 6_000_000_000,
+    });
+    assert.equal(populated.hasCachedMedia, true);
+    assert.equal(populated.totalItemsCount, 9);
+    assert.equal(populated.totalOfflineBytes, 600_000_000);
+    assert.equal(populated.availableDeviceBytes, 4_800_000_000);
+    assert.equal(populated.offlineShareOfQuotaPercent, 10);
+    assert.equal(populated.segments[0].sharePercent, 88);
+    assert.equal(populated.segments[1].sharePercent, 10);
+    assert.equal(populated.segments[2].sharePercent, 3);
+  });
 });
+
 
