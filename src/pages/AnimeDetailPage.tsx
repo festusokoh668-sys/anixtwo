@@ -724,7 +724,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                     ) : (
                       <>
                         <Download className="w-4 h-4 text-madder-400" />
-                        <span>Download · {formatMbSize(heroEpBytes)}/ep</span>
+                        <span>Download · {formatMbSize(heroEpBytes)}</span>
                       </>
                     )}
                   </button>
@@ -1058,19 +1058,11 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                               <>
                                 <Loader2 className="w-3.5 h-3.5 animate-spin text-madder-400" />
                                 <span>
-                                  {(() => {
-                                    const epMb = formatMbSize(
-                                      activeOffline.estimatedTotalBytes ||
-                                        resolveEpisodeBytes(ep, activeOffline.quality || '720p')
-                                    );
-                                    if (activeOffline.phase === 'preparing') {
-                                      return `Preparing · ${epMb}...`;
-                                    }
-                                    if (activeOffline.phase === 'paused') {
-                                      return `Paused (${epMb}) · ${activeOffline.progress}%`;
-                                    }
-                                    return `Downloading ${epMb} · ${activeOffline.progress}%`;
-                                  })()}
+                                  {activeOffline.phase === 'preparing'
+                                    ? 'Preparing...'
+                                    : activeOffline.phase === 'paused'
+                                    ? `Paused · ${activeOffline.progress}%`
+                                    : `Downloading · ${activeOffline.progress}%`}
                                 </span>
                               </>
                             ) : isSavedOffline ? (
@@ -1081,7 +1073,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                             ) : (
                               <>
                                 <Download className="w-3.5 h-3.5" />
-                                <span>{formatMbSize(resolveEpisodeBytes(ep, '720p'))}</span>
+                                <span>Download</span>
                               </>
                             )}
                           </button>

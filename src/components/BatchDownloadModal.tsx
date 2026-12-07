@@ -61,6 +61,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [queuedNotice, setQueuedNotice] = useState<number>(0);
   const [probedByKey, setProbedByKey] = useState<Record<string, ProbedEpisodeSize>>({});
+  const [isProbingSelected, setIsProbingSelected] = useState(false);
 
   // Hydrate full season/episode list & device storage when modal opens
   useEffect(() => {
@@ -185,7 +186,10 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
 
   // Also immediately probe any newly selected episodes outside the initial visible slice
   useEffect(() => {
-    if (!anime || selectedEpisodeIds.size === 0) return;
+    if (!anime || selectedEpisodeIds.size === 0) {
+      setIsProbingSelected(false);
+      return;
+    }
     const epMetaById = new Map(allSeasonEpisodes.map((item) => [item.ep.id, item]));
     const missing: Episode[] = [];
     for (const item of allSeasonEpisodes) {
@@ -193,13 +197,18 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
       if (getCachedProbedEpisodeSize(item.ep.id, quality, audioTrack)) continue;
       missing.push(item.ep);
     }
-    if (missing.length === 0) return;
+    if (missing.length === 0) {
+      setIsProbingSelected(false);
+      return;
+    }
 
+    const probeQueue = missing.slice(0, 20);
     const controller = new AbortController();
+    setIsProbingSelected(true);
     let cursor = 0;
-    const workers = Array.from({ length: Math.min(3, missing.length) }, async () => {
-      while (!controller.signal.aborted && cursor < missing.length) {
-        const ep = missing[cursor++];
+    const workers = Array.from({ length: Math.min(4, probeQueue.length) }, async () => {
+      while (!controller.signal.aborted && cursor < probeQueue.length) {
+        const ep = probeQueue[cursor++];
         const meta = epMetaById.get(ep.id);
         const result = await probeRealEpisodeSize(
           {
@@ -223,15 +232,21 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
         }
       }
     });
-    void Promise.all(workers);
+    void Promise.all(workers).finally(() => {
+      if (!controller.signal.aborted) {
+        setIsProbingSelected(false);
+      }
+    });
 
     return () => controller.abort();
-  }, [anime?.id, allSeasonEpisodes, audioTrack, quality, selectedEpisodeIds]);
+  }, [anime?.id, anime?.slug, anime?.title, anime?.anilistId, allSeasonEpisodes, audioTrack, quality, selectedEpisodeIds]);
 
   const { resolvedBytesById, observedResolvedQuality } = useMemo(() => {
     const map = new Map<string, number>();
     const observedProbes: ProbedEpisodeSize[] = [];
     const qualityCounts = new Map<string, number>();
+    let observedTotalBytes = 0;
+    let observedTotalDuration = 0;
 
     for (const { ep } of allSeasonEpisodes) {
       const key = buildSizeProbeCacheKey(ep.id, quality, audioTrack);
@@ -240,6 +255,13 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
       if (probed && probed.bytes > 0) {
         map.set(ep.id, probed.bytes);
         observedProbes.push(probed);
+        observedTotalBytes += probed.bytes;
+        observedTotalDuration +=
+          probed.durationSeconds && probed.durationSeconds > 0
+            ? probed.durationSeconds
+            : ep.durationSeconds > 0
+            ? ep.durationSeconds
+            : 1440;
         if (probed.resolvedQuality) {
           qualityCounts.set(
             probed.resolvedQuality,
@@ -258,9 +280,24 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
       }
     }
 
-    // If upstream serves a different resolution (e.g. 1080p-only stream when user picked 360p),
-    // calibrate unprobed episodes to the observed real stream scale so tiles stay coherent.
-    if (observedProbes.length > 0 && dominantQuality && dominantQuality !== quality) {
+    // Calibrate any unprobed episodes to the anime's real observed web bytes/sec
+    // (preserving per-episode VBR variance) so batch totals never revert to static guesses.
+    const observedBytesPerSec =
+      observedTotalDuration > 0 ? observedTotalBytes / observedTotalDuration : 0;
+    const base720Bytes = 178 * 1024 * 1024;
+    if (observedBytesPerSec > 0) {
+      for (const { ep } of allSeasonEpisodes) {
+        if (!map.has(ep.id)) {
+          const epDur = ep.durationSeconds > 0 ? ep.durationSeconds : 1440;
+          const varianceFactor =
+            estimateEpisodeDownloadBytes(
+              { id: ep.id, episodeNumber: ep.episodeNumber, durationSeconds: 1440 },
+              '720p'
+            ) / base720Bytes;
+          map.set(ep.id, Math.round(observedBytesPerSec * epDur * varianceFactor));
+        }
+      }
+    } else if (observedProbes.length > 0 && dominantQuality && dominantQuality !== quality) {
       for (const { ep } of allSeasonEpisodes) {
         if (!map.has(ep.id)) {
           map.set(ep.id, estimateEpisodeDownloadBytes(ep, dominantQuality));
@@ -653,13 +690,13 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
 
               <span className="text-[11px] font-mono text-emerald-300 font-semibold">
                 {selectedEpisodeIds.size > 0
-                  ? `${selectedEpisodeIds.size} selected · ${selectedTotalLabel}`
-                  : '0 selected · 0 MB'}
+                  ? `${selectedEpisodeIds.size} selected`
+                  : '0 selected'}
               </span>
             </div>
           )}
 
-          {/* Episode Tiles (MovieBox Grid or Title List) */}
+          {/* Episode Tiles (MovieBox Grid or Title List — clean numbers, no MB clutter) */}
           {activeRange ? (
             viewMode === 'grid' ? (
               <div className="grid grid-cols-5 sm:grid-cols-6 gap-2">
@@ -667,10 +704,6 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                   const saved = isEpisodeSaved(ep);
                   const active = getEpisodeActiveState(ep);
                   const selected = selectedEpisodeIds.has(ep.id);
-                  const estBytes =
-                    active?.estimatedTotalBytes ||
-                    resolvedBytesById.get(ep.id) ||
-                    estimateEpisodeDownloadBytes(ep, quality);
 
                   return (
                     <button
@@ -678,8 +711,8 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                       type="button"
                       disabled={saved || Boolean(active)}
                       onClick={() => toggleEpisode(ep)}
-                      title={`Episode ${ep.episodeNumber}: ${ep.title} (${formatMbSize(estBytes)})`}
-                      className={`relative h-14 rounded-xl border font-mono text-xs font-semibold transition-all flex flex-col items-center justify-center p-1 ${
+                      title={`Episode ${ep.episodeNumber}: ${ep.title}`}
+                      className={`relative h-11 rounded-xl border font-mono text-xs font-semibold transition-all flex flex-col items-center justify-center p-1 ${
                         saved
                           ? 'bg-emerald-950/70 border-emerald-500/45 text-emerald-300 cursor-default'
                           : active
@@ -690,13 +723,11 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                       }`}
                     >
                       <span className="text-sm leading-tight">{ep.episodeNumber}</span>
-                      <span className="text-[9px] opacity-85 font-mono leading-tight">
-                        {active
-                          ? active.phase === 'queued'
-                            ? `${formatMbSize(estBytes)} · Q`
-                            : `${formatMbSize(estBytes)} · ${active.progress}%`
-                          : formatMbSize(estBytes)}
-                      </span>
+                      {active && (
+                        <span className="text-[9px] opacity-85 font-mono leading-tight">
+                          {active.phase === 'queued' ? 'Q' : `${active.progress}%`}
+                        </span>
+                      )}
                       {saved && (
                         <Check
                           className="w-3 h-3 text-emerald-400 absolute top-1 right-1"
@@ -713,10 +744,6 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                   const saved = isEpisodeSaved(ep);
                   const active = getEpisodeActiveState(ep);
                   const selected = selectedEpisodeIds.has(ep.id);
-                  const estBytes =
-                    active?.estimatedTotalBytes ||
-                    resolvedBytesById.get(ep.id) ||
-                    estimateEpisodeDownloadBytes(ep, quality);
 
                   return (
                     <button
@@ -748,15 +775,15 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                           </p>
                         </div>
                       </div>
-                      <span className="text-[11px] font-mono shrink-0 text-slate-300">
-                        {saved
-                          ? 'Saved'
-                          : active
-                          ? active.phase === 'queued'
-                            ? `${formatMbSize(estBytes)} · Queued`
-                            : `${formatMbSize(estBytes)} · ${active.progress}%`
-                          : formatMbSize(estBytes)}
-                      </span>
+                      {(saved || active) && (
+                        <span className="text-[11px] font-mono shrink-0 text-slate-300">
+                          {saved
+                            ? 'Saved'
+                            : active?.phase === 'queued'
+                            ? 'Queued'
+                            : `${active?.progress ?? 0}%`}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -803,13 +830,11 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
             <div className="min-w-0">
               {selectedEpisodeIds.size > 0 ? (
                 <p className="text-xs text-slate-200 font-medium">
-                  {selectedEpisodeIds.size} episode{selectedEpisodeIds.size === 1 ? '' : 's'} ·{' '}
-                  <span className="text-emerald-300 font-mono font-semibold">{selectedTotalLabel}</span>{' '}
-                  · {quality} {audioTrack.toUpperCase()}
+                  {selectedEpisodeIds.size} episode{selectedEpisodeIds.size === 1 ? '' : 's'} · {quality} {audioTrack.toUpperCase()}
                 </p>
               ) : activeForThisAnime.length > 0 ? (
                 <p className="text-xs text-emerald-300 font-medium">
-                  Downloading {activeForThisAnime.length} ep{activeForThisAnime.length === 1 ? '' : 's'} ({formatMbSize(activeForThisAnimeBytes)}) · {activeAvgProgress}%
+                  Downloading {activeForThisAnime.length} ep{activeForThisAnime.length === 1 ? '' : 's'} · {activeAvgProgress}%
                 </p>
               ) : queuedNotice > 0 ? (
                 <p className="text-xs text-emerald-300 font-medium">
@@ -817,7 +842,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                 </p>
               ) : (
                 <p className="text-xs text-slate-400">
-                  Tap episode numbers to see total MB size
+                  Tap episodes to calculate download size
                 </p>
               )}
             </div>
@@ -830,7 +855,11 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                   data-testid="batch-download-primary-btn"
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white transition-colors border-0 cursor-pointer shadow-md"
                 >
-                  <Download className="w-3.5 h-3.5" />
+                  {isProbingSelected ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
                   <span>Download {selectedTotalLabel}</span>
                 </button>
               ) : activeForThisAnime.length > 0 ? (
