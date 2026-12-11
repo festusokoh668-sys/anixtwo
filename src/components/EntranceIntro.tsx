@@ -84,9 +84,11 @@ export function EntranceIntro({ onComplete }: EntranceIntroProps) {
   }, [triggerExit]);
 
   const tileBaseId = `st-intro-tile-${uid}`;
+  const tileGlowId = `st-intro-glow-${uid}`;
   const glassSheenId = `st-intro-glass-${uid}`;
   const tileClipId = `st-intro-clip-${uid}`;
   const rimGradId = `st-intro-rim-${uid}`;
+  const wellGradId = `st-intro-well-${uid}`;
   const sGradId = `st-intro-s-${uid}`;
   const tGradId = `st-intro-t-${uid}`;
   const extrudeGradId = `st-intro-extrude-${uid}`;
@@ -184,6 +186,11 @@ export function EntranceIntro({ onComplete }: EntranceIntroProps) {
                   <stop offset="52%" stopColor="#070B09" />
                   <stop offset="100%" stopColor="#020303" />
                 </linearGradient>
+                <radialGradient id={tileGlowId} cx="30%" cy="22%" r="74%">
+                  <stop offset="0%" stopColor="#10B981" stopOpacity="0.24" />
+                  <stop offset="58%" stopColor="#059669" stopOpacity="0.08" />
+                  <stop offset="100%" stopColor="#020303" stopOpacity="0" />
+                </radialGradient>
                 <linearGradient id={glassSheenId} x1="18" y1="0" x2="18" y2="18" gradientUnits="userSpaceOnUse">
                   <stop offset="0%" stopColor="#ECFDF5" stopOpacity="0.14" />
                   <stop offset="55%" stopColor="#34D399" stopOpacity="0.03" />
@@ -195,6 +202,10 @@ export function EntranceIntro({ onComplete }: EntranceIntroProps) {
                   <stop offset="76%" stopColor="#059669" stopOpacity="0.52" />
                   <stop offset="100%" stopColor="#064E3B" stopOpacity="0.75" />
                 </linearGradient>
+                <radialGradient id={wellGradId} cx="50%" cy="50%" r="50%">
+                  <stop offset="64%" stopColor="#020303" stopOpacity="0.6" />
+                  <stop offset="100%" stopColor="#10B981" stopOpacity="0.14" />
+                </radialGradient>
                 <linearGradient id={sGradId} x1="6.5" y1="9.5" x2="17" y2="26.5" gradientUnits="userSpaceOnUse">
                   <stop offset="0%" stopColor="#FFFFFF" />
                   <stop offset="40%" stopColor="#D1FAE5" />
@@ -214,6 +225,7 @@ export function EntranceIntro({ onComplete }: EntranceIntroProps) {
               </defs>
 
               <rect width="36" height="36" rx="9" fill={`url(#${tileBaseId})`} />
+              <rect width="36" height="36" rx="9" fill={`url(#${tileGlowId})`} />
               <g clipPath={`url(#${tileClipId})`}>
                 <ellipse cx="18" cy="4.2" rx="22" ry="11.5" fill={`url(#${glassSheenId})`} />
               </g>
@@ -221,6 +233,7 @@ export function EntranceIntro({ onComplete }: EntranceIntroProps) {
                 cx="18"
                 cy="18"
                 r="13.5"
+                fill={`url(#${wellGradId})`}
                 stroke="#10B981"
                 strokeOpacity="0.22"
                 strokeWidth="0.55"

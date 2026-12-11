@@ -251,7 +251,7 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
                 </span>
                 {isVerifiedStudent && (
                   <span title="Verified Student" className="inline-flex items-center">
-                    <BrandLogo size={16} variant="mark" />
+                    <BrandLogo size={18} />
                   </span>
                 )}
               </button>
@@ -265,7 +265,7 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
                       </p>
                       {isVerifiedStudent && (
                         <span title="Verified Student" className="inline-flex items-center shrink-0">
-                          <BrandLogo size={15} variant="mark" />
+                          <BrandLogo size={18} />
                         </span>
                       )}
                     </div>

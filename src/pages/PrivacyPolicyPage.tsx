@@ -47,7 +47,7 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
           />
         </svg>
         <div className="absolute top-6 right-8 sm:right-16 opacity-[0.22]">
-          <BrandLogo size={240} variant="mark" />
+          <BrandLogo size={240} />
         </div>
       </div>
 

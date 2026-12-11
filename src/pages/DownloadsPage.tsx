@@ -389,9 +389,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
             </div>
 
             <p className="text-[11px] text-slate-400">
-              {isBackgroundFetchSupported
-                ? `Background mode · Auto-paced to ${networkFlow.label} (${networkFlow.episodeConcurrency || 1} concurrent, ${networkFlow.segmentConcurrency || 1} streams)`
-                : `Resumable queue · Auto-paced to ${networkFlow.label} (${networkFlow.episodeConcurrency || 1} concurrent, ${networkFlow.segmentConcurrency || 1} streams)`}
+              {`Resumable adaptive queue · Auto-paced to ${networkFlow.label} (${networkFlow.episodeConcurrency || 1} concurrent, ${networkFlow.segmentConcurrency || 1} streams)`}
             </p>
 
             <div className="space-y-2.5">

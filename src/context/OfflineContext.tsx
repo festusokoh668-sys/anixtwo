@@ -34,7 +34,6 @@ import {
   listOfflineNovelChapters,
   removeDownloadQueueJob,
   triggerServiceWorkerDownloadPump,
-  tryStartEpisodeBackgroundFetch,
   tryStartMangaBackgroundFetch,
   upsertDownloadQueueJob,
   type OfflineEpisodeRecord,
@@ -777,38 +776,8 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       });
 
       try {
-        // Attempt OS-level Background Fetch first when supported (continues even if user leaves Sora)
-        if (isBackgroundFetchSupported) {
-          const bgStarted = await tryStartEpisodeBackgroundFetch({
-            ...params,
-            estimatedTotalBytes: initialEstBytes,
-            audioTrack,
-            queueJobId: id,
-            signal: controller.signal,
-          }).catch(() => null);
-
-          if (bgStarted) {
-            const bgDownload: ActiveOfflineDownload = {
-              ...preparingSnapshot,
-              quality: bgStarted.quality,
-              phase: 'background',
-              bgFetchId: bgStarted.bgFetchId,
-              totalSegments: bgStarted.totalSegments,
-              estimatedTotalBytes: bgStarted.estimatedTotalBytes || initialEstBytes,
-              progress: Math.max(5, lastSavedPctRef.current.get(id) || 5),
-              errorMessage: undefined,
-            };
-            setActiveDownloads((prev) => ({ ...prev, [id]: bgDownload }));
-            persistJobSnapshot(bgDownload, {
-              ...params,
-              estimatedTotalBytes: bgDownload.estimatedTotalBytes,
-            });
-            void attachBgFetchProgressTracker(id, bgStarted.bgFetchId, bgStarted.totalSegments);
-            return;
-          }
-        }
-
-        // Resumable in-app IndexedDB download fallback (preserves every segment if paused/backgrounded)
+        // Run resumable in-app adaptive downloader directly so queue concurrency advances
+        // deterministically without stalling extra episodes in browser BackgroundFetch limits.
         await downloadEpisodeForOffline({
           ...params,
           audioTrack,
@@ -937,13 +906,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         abortControllersRef.current.delete(id);
       }
     },
-    [
-      attachBgFetchProgressTracker,
-      isBackgroundFetchSupported,
-      notify,
-      persistJobSnapshot,
-      refreshOfflineIndex,
-    ]
+    [notify, persistJobSnapshot, refreshOfflineIndex]
   );
 
   const pumpEpisodeQueue = useCallback(
@@ -1553,43 +1516,9 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             continue;
           }
 
-          if (job.phase === 'background' && job.bgFetchId) {
-            const bgReg = await getActiveBackgroundFetchRegistration(job.bgFetchId);
-            if (bgReg && bgReg.result === '') {
-              if (job.kind === 'episode' && job.payload) {
-                episodeParamsByIdRef.current.set(
-                  job.id,
-                  job.payload as Omit<SaveOfflineEpisodeParams, 'signal' | 'onProgress'>
-                );
-              } else if (job.kind === 'manga' && job.payload) {
-                mangaParamsByIdRef.current.set(
-                  job.id,
-                  job.payload as Omit<SaveOfflineMangaChapterParams, 'signal' | 'onProgress'>
-                );
-              }
-              restoredMap[job.id] = {
-                id: job.id,
-                kind: job.kind,
-                animeSlug: job.animeSlug,
-                posterImage: job.posterImage,
-                seasonNumber: job.seasonNumber,
-                episodeNumber: job.episodeNumber,
-                audioTrack: job.audioTrack,
-                quality: job.quality,
-                title: job.title,
-                subtitle: job.subtitle,
-                progress: job.progress,
-                phase: 'background',
-                bgFetchId: job.bgFetchId,
-                receivedBytes: job.receivedBytes,
-                estimatedTotalBytes: job.estimatedTotalBytes,
-                completedSegments: job.completedSegments,
-                totalSegments: job.totalSegments,
-                startedAt: job.createdAt,
-              };
-              void attachBgFetchProgressTracker(job.id, job.bgFetchId, job.totalSegments || 1);
-              continue;
-            }
+          // Recover any previously stalled OS BackgroundFetch jobs back into the resumable adaptive queue
+          if (job.bgFetchId) {
+            void cancelBackgroundFetchById(job.bgFetchId);
           }
 
           // Any job interrupted mid-run or paused/queued becomes queued/paused to resume cleanly
@@ -1682,12 +1611,16 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       if (document.visibilityState === 'hidden' || !isOnlineRef.current) return;
       await refreshOfflineIndex();
 
-      // Reconcile any BackgroundFetch jobs that may have completed while away
+      // Reconcile any BackgroundFetch jobs that completed while away; recover stalled ones into queue
+      const freshEpisodes = await listOfflineEpisodes().catch(() => []);
+      const savedEpisodeKeys = new Set(freshEpisodes.map((e) => e.id));
       const items = Object.values(activeDownloadsRef.current);
       for (const dl of items) {
-        if (dl.phase === 'background' && dl.bgFetchId) {
-          const reg = await getActiveBackgroundFetchRegistration(dl.bgFetchId);
-          if (!reg || reg.result === 'success') {
+        if (dl.phase === 'background') {
+          const bgReg = dl.bgFetchId
+            ? await getActiveBackgroundFetchRegistration(dl.bgFetchId)
+            : null;
+          if (savedEpisodeKeys.has(dl.id) || bgReg?.result === 'success') {
             await refreshOfflineIndex();
             await removeDownloadQueueJob(dl.id).catch(() => {});
             setActiveDownloads((prev) => {
@@ -1696,7 +1629,8 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
               delete next[dl.id];
               return next;
             });
-          } else if (reg.result === 'failure') {
+          } else {
+            if (dl.bgFetchId) void cancelBackgroundFetchById(dl.bgFetchId);
             setActiveDownloads((prev) => {
               const existing = prev[dl.id];
               if (!existing) return prev;
@@ -1835,7 +1769,6 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           : `Queued ${addedIds.length} episodes for offline download.`
       );
       pumpEpisodeQueue(addedIds.length > 1);
-      void triggerServiceWorkerDownloadPump();
     },
     [activeDownloads, isOnline, notify, offlineEpisodes, persistJobSnapshot, pumpEpisodeQueue]
   );
@@ -1884,7 +1817,6 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       setActiveDownloads((prev) => ({ ...prev, [id]: dl }));
       persistJobSnapshot(dl, fullParams);
       pumpEpisodeQueue(false);
-      void triggerServiceWorkerDownloadPump();
     },
     [activeDownloads, isOnline, notify, persistJobSnapshot, pumpEpisodeQueue]
   );

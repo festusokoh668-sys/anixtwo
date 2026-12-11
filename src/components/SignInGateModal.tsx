@@ -176,7 +176,7 @@ export function SignInGateModal({ onNavigate }: SignInGateModalProps) {
         {/* Foreground Content */}
         <div className="relative z-10 p-6 sm:p-8">
           <div className="mb-4 flex items-center gap-3">
-            <BrandLogo size={54} variant="mark" />
+            <BrandLogo size={46} />
             <span className="text-[11px] font-mono font-semibold uppercase tracking-widest text-emerald-300">
               {copy.eyebrow}
             </span>

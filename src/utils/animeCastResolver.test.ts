@@ -117,3 +117,40 @@ test('resolveAnimeCast returns 400 when neither anilistId nor title is supplied'
   assert.equal(res.status, 400);
   assert.ok('error' in res.body);
 });
+
+test('normalizeAnimeCastEdges preserves all old and new voice actors per character across pages', () => {
+  const cast = normalizeAnimeCastEdges([
+    {
+      role: 'SUPPORTING',
+      node: { id: 120001, name: { full: 'Kaidou' } },
+      japaneseVA: [
+        { id: 101, languageV2: 'Japanese', name: { full: 'Tesshou Genda' } },
+        { id: 102, languageV2: 'Japanese', name: { full: 'Tetsu Inada' } },
+      ],
+      englishVA: [
+        { id: 201, languageV2: 'English', name: { full: 'David Sobolov' } },
+        { id: 202, languageV2: 'English', name: { full: 'Earlier Actor' } },
+      ],
+    },
+    // Same character appearing with an additional recast VA in a later edge merges seamlessly
+    {
+      role: 'SUPPORTING',
+      node: { id: 120001, name: { full: 'Kaidou' } },
+      japaneseVA: [
+        { id: 103, languageV2: 'Japanese', name: { full: 'Third Actor' } },
+      ],
+      englishVA: [],
+    },
+  ]);
+
+  assert.equal(cast.length, 1);
+  assert.deepEqual(
+    cast[0].japaneseActors.map((a) => a.name),
+    ['Tesshou Genda', 'Tetsu Inada', 'Third Actor']
+  );
+  assert.deepEqual(
+    cast[0].englishActors.map((a) => a.name),
+    ['David Sobolov', 'Earlier Actor']
+  );
+});
+

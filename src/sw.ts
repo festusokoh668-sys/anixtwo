@@ -887,41 +887,22 @@ async function pumpDownloadQueueInSw(): Promise<void> {
         includeUncontrolled: true,
       });
       const canTakeOver = shouldServiceWorkerTakeOverDownloads(clients);
-      const bgManager = self.registration?.backgroundFetch;
+      if (!canTakeOver) {
+        break;
+      }
 
       for (const job of jobs) {
         if (job.phase === 'failed') continue;
-
-        // If a Background Fetch registration already owns this job cleanly, skip re-starting it
-        if (job.phase === 'background' && job.bgFetchId && bgManager) {
-          const activeReg = await bgManager.get(job.bgFetchId).catch(() => undefined);
-          if (activeReg && activeReg.result === '') {
-            continue;
-          }
-        }
-
-        // Only hijack in-page downloads if no visible Sora window client owns them,
-        // or if BackgroundFetch can advance queued jobs autonomously.
-        if (!canTakeOver && !bgManager) {
-          continue;
-        }
-        if (
-          !canTakeOver &&
-          (job.phase === 'downloading' || job.phase === 'preparing' || job.phase === 'saving')
-        ) {
-          continue;
-        }
 
         if (job.kind === 'episode' && job.payload) {
           const payload = job.payload as SwEpisodePayload;
           try {
             const plan = await resolveEpisodeStreamPlanInSw(payload);
-            const handedOffToBg = await tryStartEpisodeBgFetchInSw(job, payload, plan);
-            if (handedOffToBg) {
-              continue;
-            }
-            if (!canTakeOver) {
-              continue;
+            if (!plan.isHls) {
+              const handedOffToBg = await tryStartEpisodeBgFetchInSw(job, payload, plan);
+              if (handedOffToBg) {
+                continue;
+              }
             }
             await downloadEpisodeDirectInSw(job, payload, plan);
           } catch (err) {

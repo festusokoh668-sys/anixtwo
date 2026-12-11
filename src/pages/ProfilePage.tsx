@@ -595,7 +595,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                     title="Verified Jaystarbliss Studios Student · Unlimited Access"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-300"
                   >
-                    <BrandLogo size={16} variant="mark" />
+                    <BrandLogo size={18} />
                     <span>Student</span>
                   </span>
                 )}
@@ -639,7 +639,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               onClick={() => setActiveSection('membership')}
               className="inline-flex items-center gap-2 p-0 bg-transparent border-0 text-xs sm:text-sm font-semibold text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
             >
-              <BrandLogo size={18} variant="mark" />
+              <BrandLogo size={20} />
               <span>
                 {isVerifiedStudent ? 'Student Premium Active' : 'Become a Premium Member'}
               </span>
@@ -1098,7 +1098,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                       </span>
                     </p>
                   </div>
-                  <BrandLogo size={32} variant="mark" />
+                  <BrandLogo size={34} />
                 </div>
 
                 <ul className="mt-4 space-y-1.5 text-xs text-slate-300">
@@ -1175,7 +1175,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               {/* Subtle Student Free Access Subtitle at the end of the Premium card */}
               <div className="border-t border-emerald-400/15 pt-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs text-slate-300">
-                  <BrandLogo size={18} variant="mark" />
+                  <BrandLogo size={20} />
                   <span>
                     Are you a student of <strong className="text-white">Jaystarbliss Studios</strong>? Get Premium for free.
                   </span>
@@ -1204,7 +1204,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               studentVerificationStatus === 'rejected') && (
               <section className="rounded-2xl border border-emerald-400/15 bg-[#0A0F0D] p-6 space-y-5">
                 <div className="flex items-center gap-3">
-                  <BrandLogo size={28} variant="mark" />
+                  <BrandLogo size={30} />
                   <div>
                     <h3 className="font-display text-lg font-bold text-white">
                       Jaystarbliss Studios Student Access
@@ -1223,7 +1223,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                   {isVerifiedStudent ? (
                     <div className="mt-2 space-y-1">
                       <p className="inline-flex items-center gap-2 text-sm font-bold text-emerald-400">
-                        <BrandLogo size={16} variant="mark" />
+                        <BrandLogo size={18} />
                         Verified Student Badge Active (Unlimited Daily Episodes)
                       </p>
                       <p className="text-xs text-slate-400">
@@ -1324,7 +1324,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                       {submittingStudentReq ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
                       ) : (
-                        <BrandLogo size={16} variant="mark" />
+                        <BrandLogo size={18} />
                       )}
                       <span>
                         {studentVerificationStatus === 'pending'
