@@ -35,7 +35,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
       }
 
       return (
-        <div className="min-h-screen bg-[#04140E] text-slate-100 flex items-center justify-center p-6">
+        <div className="min-h-screen bg-[#050706] text-slate-100 flex items-center justify-center p-6">
           <div className="max-w-md w-full p-4 text-center space-y-4">
             <h1 className="font-display text-2xl font-semibold text-white">Something went wrong</h1>
             <p className="text-sm text-slate-400 leading-relaxed">{displayMessage}</p>

@@ -28,8 +28,8 @@ const APP_STYLES: Record<
   },
   telegram: {
     bg: 'hover:bg-[#0EA5E9]/15',
-    border: 'border-emerald-400/20 hover:border-[#38BDF8]/55',
-    iconBg: 'bg-[#0EA5E9]/20 text-[#38BDF8]',
+    border: 'border-emerald-400/20 hover:border-[#34D399]/55',
+    iconBg: 'bg-[#0EA5E9]/20 text-[#34D399]',
     short: 'TG',
   },
   x: {
@@ -39,9 +39,9 @@ const APP_STYLES: Record<
     short: 'X',
   },
   facebook: {
-    bg: 'hover:bg-[#3B82F6]/15',
+    bg: 'hover:bg-[#10B981]/15',
     border: 'border-emerald-400/20 hover:border-[#60A5FA]/55',
-    iconBg: 'bg-[#3B82F6]/20 text-[#60A5FA]',
+    iconBg: 'bg-[#10B981]/20 text-[#60A5FA]',
     short: 'FB',
   },
   reddit: {
@@ -52,8 +52,8 @@ const APP_STYLES: Record<
   },
   linkedin: {
     bg: 'hover:bg-[#0284C7]/15',
-    border: 'border-emerald-400/20 hover:border-[#38BDF8]/55',
-    iconBg: 'bg-[#0284C7]/20 text-[#7DD3FC]',
+    border: 'border-emerald-400/20 hover:border-[#34D399]/55',
+    iconBg: 'bg-[#0284C7]/20 text-[#6EE7B7]',
     short: 'in',
   },
   sms: {
@@ -183,21 +183,21 @@ export function ShareAppModal({ open, onClose, onCopied }: ShareAppModalProps) {
       aria-modal="true"
       aria-labelledby="share-sora-title"
       onClick={onClose}
-      className="fixed inset-0 z-[90] flex items-start sm:items-center justify-center overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] bg-[#020B08]/80 backdrop-blur-sm p-3 sm:p-4"
+      className="fixed inset-0 z-[90] flex items-start sm:items-center justify-center overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] bg-[#020303]/80 backdrop-blur-sm p-3 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="my-auto w-full max-w-md rounded-2xl border border-emerald-400/20 bg-[#082117] shadow-2xl flex flex-col max-h-[calc(100dvh-1.5rem)] sm:max-h-[88dvh]"
+        className="my-auto w-full max-w-md rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] shadow-2xl flex flex-col max-h-[calc(100dvh-1.5rem)] sm:max-h-[88dvh]"
       >
         <div className="shrink-0 px-4 sm:px-5 pt-4 pb-3.5 sm:pt-5 sm:pb-4 flex items-start justify-between gap-3 border-b border-emerald-400/15">
           <div className="flex items-center gap-3">
             <BrandLogo size={36} />
             <div>
               <h2 id="share-sora-title" className="font-display text-base font-bold text-white">
-                Share Sora
+                Share Sora Two
               </h2>
               <p className="text-xs text-slate-400">
-                Choose an app or copy the official Sora link
+                Choose an app or copy the official Sora Two link
               </p>
             </div>
           </div>
@@ -217,7 +217,7 @@ export function ShareAppModal({ open, onClose, onCopied }: ShareAppModalProps) {
             <label htmlFor="sora-share-url-input" className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               Official Sora Link
             </label>
-            <div className="flex items-center gap-2 rounded-xl border border-emerald-400/20 bg-[#04140E] p-1.5 pl-3">
+            <div className="flex items-center gap-2 rounded-xl border border-emerald-400/20 bg-[#050706] p-1.5 pl-3">
               <input
                 id="sora-share-url-input"
                 type="text"
@@ -251,7 +251,7 @@ export function ShareAppModal({ open, onClose, onCopied }: ShareAppModalProps) {
                     href={target.href}
                     target={target.external ? '_blank' : undefined}
                     rel={target.external ? 'noopener noreferrer' : undefined}
-                    className={`flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-xl border bg-[#0C2E20]/70 px-1 py-2.5 sm:px-2 sm:py-3 text-center transition-colors no-underline ${style.bg} ${style.border}`}
+                    className={`flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-xl border bg-[#121B16]/70 px-1 py-2.5 sm:px-2 sm:py-3 text-center transition-colors no-underline ${style.bg} ${style.border}`}
                   >
                     <span
                       className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-full ${style.iconBg}`}
@@ -271,7 +271,7 @@ export function ShareAppModal({ open, onClose, onCopied }: ShareAppModalProps) {
             <button
               type="button"
               onClick={() => void handleNativeShare()}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-400/25 bg-[#0C2E20] hover:bg-[#103B29] px-4 py-2.5 text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-400/25 bg-[#121B16] hover:bg-[#103B29] px-4 py-2.5 text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
             >
               <Share2 className="w-4 h-4 text-madder-400" />
               <span>More Apps on Device</span>

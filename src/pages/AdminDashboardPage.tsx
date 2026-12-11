@@ -126,7 +126,7 @@ function createEmptyEpisode(seasonNumber: number, episodeNumber: number, fallbac
     seasonNumber,
     episodeNumber,
     title: `Episode ${episodeNumber}`,
-    description: 'New episode added via Sora Admin Console.',
+    description: 'New episode added via Sora Two Admin Console.',
     durationSeconds: 1440,
     thumbnail: fallbackThumb,
     airedDate: new Date().toISOString().slice(0, 10),
@@ -158,7 +158,7 @@ function createEmptyAnime(): Anime {
     synopsis: '',
     genres: ['Shonen', 'Action'],
     releaseYear: new Date().getFullYear(),
-    studio: 'Sora Studio',
+    studio: 'Sora Two Studio',
     director: 'Staff',
     communityRating: 8.6,
     ratingCount: 120,
@@ -233,7 +233,7 @@ function createEmptyChapter(mangaId: string, chapterNumber: number): MangaChapte
     releaseDate: new Date().toISOString().slice(0, 10),
     pageCount: 0,
     sourceType: 'pages',
-    licenseNote: 'Sora Manga Reader',
+    licenseNote: 'Sora Two Manga Reader',
     isPublished: true,
     pages: [],
   };
@@ -491,7 +491,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
       { label: 'Active', count: activeCount, color: '#10B981' },
       { label: 'Students', count: verifiedStudentUids.size, color: '#059669' },
       { label: 'Pending', count: pendingStudents, color: '#F59E0B' },
-      { label: 'Premium', count: premiumApplications.length, color: '#38BDF8' },
+      { label: 'Premium', count: premiumApplications.length, color: '#34D399' },
       { label: 'Owner', count: 1, color: '#A855F7' },
       { label: 'Suspended', count: suspendedCount, color: '#64748B' },
     ];
@@ -930,14 +930,14 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
   const airingCount = catalog.filter((a) => a.airingStatus === 'Currently Airing').length;
 
   return (
-    <main className="min-h-screen bg-[#04140E] pt-24 pb-24 lg:pb-16">
+    <main className="min-h-screen bg-[#050706] pt-24 pb-24 lg:pb-16">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-8 space-y-8">
         {/* Header */}
         <header className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-emerald-400/15 pb-5">
           <div className="space-y-1.5">
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-madder-300 uppercase tracking-wider">
               <Shield className="w-4 h-4" />
-              <span>Sora Studio Console</span>
+              <span>Sora Two Studio Console</span>
             </div>
             <h1 className="font-display text-3xl sm:text-4xl font-bold text-white tracking-tight">
               Admin Dashboard
@@ -1003,7 +1003,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
           </div>
           <div>
             <p className="text-xs text-slate-400">Total Episodes Indexed</p>
-            <p className="font-display text-2xl font-bold text-sky-300 mt-1 tabular-nums">
+            <p className="font-display text-2xl font-bold text-emerald-300 mt-1 tabular-nums">
               {totalEpisodes}
             </p>
           </div>
@@ -1044,7 +1044,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
           {showAnalytics && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               {/* Chart 1: 6-Week Account & Community Activity */}
-              <div className="rounded-xl bg-[#082117] border border-emerald-400/15 p-4 space-y-3 min-w-0">
+              <div className="rounded-xl bg-[#0A0F0D] border border-emerald-400/15 p-4 space-y-3 min-w-0">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h3 className="text-xs font-semibold text-white">Account & Review Activity</h3>
@@ -1056,7 +1056,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       Users
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      <span className="w-2 h-2 rounded-full bg-[#38BDF8]" />
+                      <span className="w-2 h-2 rounded-full bg-[#34D399]" />
                       Reviews
                     </span>
                   </div>
@@ -1073,8 +1073,8 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           <stop offset="95%" stopColor="#059669" stopOpacity={0.02} />
                         </linearGradient>
                         <linearGradient id="ttReviewsGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#38BDF8" stopOpacity={0.28} />
-                          <stop offset="95%" stopColor="#38BDF8" stopOpacity={0.02} />
+                          <stop offset="5%" stopColor="#34D399" stopOpacity={0.28} />
+                          <stop offset="95%" stopColor="#34D399" stopOpacity={0.02} />
                         </linearGradient>
                       </defs>
                       <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
@@ -1092,7 +1092,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       />
                       <Tooltip
                         contentStyle={{
-                          backgroundColor: '#082117',
+                          backgroundColor: '#0A0F0D',
                           border: '1px solid rgba(255,255,255,0.12)',
                           borderRadius: '8px',
                           fontSize: '12px',
@@ -1111,7 +1111,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                         type="monotone"
                         dataKey="reviews"
                         name="Reviews"
-                        stroke="#38BDF8"
+                        stroke="#34D399"
                         strokeWidth={2}
                         fill="url(#ttReviewsGrad)"
                       />
@@ -1121,7 +1121,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
               </div>
 
               {/* Chart 2: Member Tier & Verification Breakdown */}
-              <div className="rounded-xl bg-[#082117] border border-emerald-400/15 p-4 space-y-3 min-w-0">
+              <div className="rounded-xl bg-[#0A0F0D] border border-emerald-400/15 p-4 space-y-3 min-w-0">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h3 className="text-xs font-semibold text-white">Member Tier & Access</h3>
@@ -1153,7 +1153,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       <Tooltip
                         cursor={{ fill: 'rgba(255,255,255,0.04)' }}
                         contentStyle={{
-                          backgroundColor: '#082117',
+                          backgroundColor: '#0A0F0D',
                           border: '1px solid rgba(255,255,255,0.12)',
                           borderRadius: '8px',
                           fontSize: '12px',
@@ -1171,7 +1171,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
               </div>
 
               {/* Chart 3: Top Catalog Genres (Anime vs Manga) */}
-              <div className="rounded-xl bg-[#082117] border border-emerald-400/15 p-4 space-y-3 min-w-0">
+              <div className="rounded-xl bg-[#0A0F0D] border border-emerald-400/15 p-4 space-y-3 min-w-0">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h3 className="text-xs font-semibold text-white">Catalog Genre Coverage</h3>
@@ -1214,7 +1214,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       <Tooltip
                         cursor={{ fill: 'rgba(255,255,255,0.04)' }}
                         contentStyle={{
-                          backgroundColor: '#082117',
+                          backgroundColor: '#0A0F0D',
                           border: '1px solid rgba(255,255,255,0.12)',
                           borderRadius: '8px',
                           fontSize: '12px',
@@ -1339,9 +1339,9 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       }
                       className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
                     >
-                      <option value="TV Series" className="bg-[#082117]">TV Series</option>
-                      <option value="Movie" className="bg-[#082117]">Movie</option>
-                      <option value="OVA" className="bg-[#082117]">OVA</option>
+                      <option value="TV Series" className="bg-[#0A0F0D]">TV Series</option>
+                      <option value="Movie" className="bg-[#0A0F0D]">Movie</option>
+                      <option value="OVA" className="bg-[#0A0F0D]">OVA</option>
                     </select>
                   </div>
                   <div>
@@ -1358,9 +1358,9 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       }
                       className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
                     >
-                      <option value="Currently Airing" className="bg-[#082117]">Currently Airing</option>
-                      <option value="Finished Airing" className="bg-[#082117]">Finished Airing</option>
-                      <option value="Upcoming" className="bg-[#082117]">Upcoming</option>
+                      <option value="Currently Airing" className="bg-[#0A0F0D]">Currently Airing</option>
+                      <option value="Finished Airing" className="bg-[#0A0F0D]">Finished Airing</option>
+                      <option value="Upcoming" className="bg-[#0A0F0D]">Upcoming</option>
                     </select>
                   </div>
                   <div>
@@ -1582,7 +1582,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       <span className="text-xs font-semibold text-white uppercase tracking-wider">
                         Cover Banner (16:9)
                       </span>
-                      <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-400 hover:text-sky-300 cursor-pointer">
+                      <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer">
                         <Upload className="w-3.5 h-3.5" />
                         <span>Upload File</span>
                         <input
@@ -1661,7 +1661,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       >
                         <div className="flex items-center justify-between gap-3">
                           <div className="flex items-center gap-2">
-                            <Layers className="w-4 h-4 text-sky-400" />
+                            <Layers className="w-4 h-4 text-emerald-400" />
                             <input
                               type="text"
                               value={season.title}
@@ -1758,9 +1758,9 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                       }
                                       className="w-full px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-white focus:outline-none focus:border-madder-500"
                                     >
-                                      <option value="mp4" className="bg-[#082117]">Authorized MP4</option>
-                                      <option value="embed" className="bg-[#082117]">Authorized Embed</option>
-                                      <option value="unavailable" className="bg-[#082117]">Stream Unavailable</option>
+                                      <option value="mp4" className="bg-[#0A0F0D]">Authorized MP4</option>
+                                      <option value="embed" className="bg-[#0A0F0D]">Authorized Embed</option>
+                                      <option value="unavailable" className="bg-[#0A0F0D]">Stream Unavailable</option>
                                     </select>
                                   </div>
                                   <div className="sm:col-span-2 flex justify-end pt-3 sm:pt-4">
@@ -2237,9 +2237,9 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           }
                           className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
                         >
-                          <option value="pages" className="bg-[#082117]">Hosted / SVG Reader Pages</option>
-                          <option value="external" className="bg-[#082117]">External Authorized Reader (Link)</option>
-                          <option value="unavailable" className="bg-[#082117]">Unavailable / Licensing Pending</option>
+                          <option value="pages" className="bg-[#0A0F0D]">Hosted / SVG Reader Pages</option>
+                          <option value="external" className="bg-[#0A0F0D]">External Authorized Reader (Link)</option>
+                          <option value="unavailable" className="bg-[#0A0F0D]">Unavailable / Licensing Pending</option>
                         </select>
                       </div>
 
@@ -2360,7 +2360,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                   ch.sourceType === 'pages'
                                     ? 'text-madder-300'
                                     : ch.sourceType === 'external'
-                                    ? 'text-sky-300'
+                                    ? 'text-emerald-300'
                                     : 'text-amber-300'
                                 }`}
                               >
@@ -2570,10 +2570,10 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       }
                       className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
                     >
-                      <option value="Shonen" className="bg-[#082117]">Shonen (Young Men / Action)</option>
-                      <option value="Seinen" className="bg-[#082117]">Seinen (Adult / Mature)</option>
-                      <option value="Shojo" className="bg-[#082117]">Shojo (Young Women / Romance)</option>
-                      <option value="Josei" className="bg-[#082117]">Josei (Adult Women)</option>
+                      <option value="Shonen" className="bg-[#0A0F0D]">Shonen (Young Men / Action)</option>
+                      <option value="Seinen" className="bg-[#0A0F0D]">Seinen (Adult / Mature)</option>
+                      <option value="Shojo" className="bg-[#0A0F0D]">Shojo (Young Women / Romance)</option>
+                      <option value="Josei" className="bg-[#0A0F0D]">Josei (Adult Women)</option>
                     </select>
                   </div>
 
@@ -2591,9 +2591,9 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       }
                       className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
                     >
-                      <option value="Ongoing" className="bg-[#082117]">Ongoing (Publishing)</option>
-                      <option value="Completed" className="bg-[#082117]">Completed (Finished)</option>
-                      <option value="Hiatus" className="bg-[#082117]">On Hiatus</option>
+                      <option value="Ongoing" className="bg-[#0A0F0D]">Ongoing (Publishing)</option>
+                      <option value="Completed" className="bg-[#0A0F0D]">Completed (Finished)</option>
+                      <option value="Hiatus" className="bg-[#0A0F0D]">On Hiatus</option>
                     </select>
                   </div>
 
@@ -2611,9 +2611,9 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       }
                       className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
                     >
-                      <option value="" className="bg-[#082117]">None (Manga Only)</option>
+                      <option value="" className="bg-[#0A0F0D]">None (Manga Only)</option>
                       {catalog.map((a) => (
-                        <option key={a.id} value={a.slug} className="bg-[#082117]">
+                        <option key={a.id} value={a.slug} className="bg-[#0A0F0D]">
                           {a.title} ({a.type})
                         </option>
                       ))}
@@ -3055,7 +3055,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
               </div>
 
               {studentRequests.length === 0 ? (
-                <div className="rounded-xl border border-emerald-400/15 bg-[#0C2E20] p-8 text-center">
+                <div className="rounded-xl border border-emerald-400/15 bg-[#121B16] p-8 text-center">
                   <p className="text-sm text-slate-400">
                     No student verification requests submitted yet. You can also assign the Verified
                     Student badge directly to any member from the &ldquo;Users &amp; Roles&rdquo;
@@ -3207,7 +3207,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
         {/* TAB 4: USERS & OWNER LOCK */}
         {tab === 'users' && (
           <section className="space-y-6">
-            <div className="rounded-xl border border-emerald-400/20 bg-[#082117] p-5 space-y-2">
+            <div className="rounded-xl border border-emerald-400/20 bg-[#0A0F0D] p-5 space-y-2">
               <div className="flex items-center gap-2 text-madder-300 text-xs font-bold uppercase tracking-wider">
                 <Shield className="w-4 h-4" />
                 <span>Single-Owner Admin Lock Active</span>
@@ -3216,7 +3216,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                 Exclusive Studio Administrator: {ADMIN_EMAIL}
               </h2>
               <p className="text-xs text-slate-300 leading-relaxed max-w-2xl">
-                Admin privileges are permanently locked to your verified owner account and only appear inside Google AI Studio. Installed Sora apps and shared web apps never display admin controls, and database security rules block admin actions from every other account.
+                Admin privileges are permanently locked to your verified owner account and only appear inside Google AI Studio. Installed Sora Two apps and shared web apps never display admin controls, and database security rules block admin actions from every other account.
               </p>
             </div>
 
@@ -3358,7 +3358,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
         {/* TAB 5: LIVE CROSS-APP WEB SYNC */}
         {tab === 'sync' && (
           <section className="space-y-6">
-            <div className="rounded-xl border border-emerald-400/20 bg-[#082117] p-6 space-y-5">
+            <div className="rounded-xl border border-emerald-400/20 bg-[#0A0F0D] p-6 space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-emerald-400/15 pb-4">
                 <div>
                   <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-300">
@@ -3366,10 +3366,10 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                     <span>Connected Web Sync Active</span>
                   </div>
                   <h2 className="font-display text-xl font-bold text-white mt-1">
-                    Sync Google AI Studio With All Sora Apps
+                    Sync Google AI Studio With All Sora Two Apps
                   </h2>
                   <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
-                    Every anime edit, episode source, genre change, manga chapter, announcement, and deployed web update from Google AI Studio automatically syncs over the web to all installed Sora apps and shared web sessions.
+                    Every anime edit, episode source, genre change, manga chapter, announcement, and deployed web update from Google AI Studio automatically syncs over the web to all installed Sora Two apps and shared web sessions.
                   </p>
                 </div>
                 <button
@@ -3386,30 +3386,30 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                   className="inline-flex items-center gap-2 rounded-lg bg-madder-600 hover:bg-madder-500 disabled:opacity-50 px-4 py-2.5 text-sm font-semibold text-white cursor-pointer shrink-0"
                 >
                   <RefreshCw className={`w-4 h-4 ${publishingSync ? 'animate-spin' : ''}`} />
-                  <span>{publishingSync ? 'Syncing...' : 'Sync All Sora Apps Now'}</span>
+                  <span>{publishingSync ? 'Syncing...' : 'Sync All Sora Two Apps Now'}</span>
                 </button>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                <div className="rounded-lg bg-[#04140E] border border-emerald-400/15 p-3">
+                <div className="rounded-lg bg-[#050706] border border-emerald-400/15 p-3">
                   <p className="text-[11px] text-slate-400">Anime & Source Rev</p>
                   <p className="font-mono text-xl font-bold text-white mt-0.5 tabular-nums">
                     v{liveSyncState.catalogRevision}
                   </p>
                 </div>
-                <div className="rounded-lg bg-[#04140E] border border-emerald-400/15 p-3">
+                <div className="rounded-lg bg-[#050706] border border-emerald-400/15 p-3">
                   <p className="text-[11px] text-slate-400">Manga Rev</p>
                   <p className="font-mono text-xl font-bold text-amber-300 mt-0.5 tabular-nums">
                     v{liveSyncState.mangaRevision}
                   </p>
                 </div>
-                <div className="rounded-lg bg-[#04140E] border border-emerald-400/15 p-3">
+                <div className="rounded-lg bg-[#050706] border border-emerald-400/15 p-3">
                   <p className="text-[11px] text-slate-400">Genres & Settings Rev</p>
-                  <p className="font-mono text-xl font-bold text-sky-300 mt-0.5 tabular-nums">
+                  <p className="font-mono text-xl font-bold text-emerald-300 mt-0.5 tabular-nums">
                     v{liveSyncState.settingsRevision}
                   </p>
                 </div>
-                <div className="rounded-lg bg-[#04140E] border border-emerald-400/15 p-3">
+                <div className="rounded-lg bg-[#050706] border border-emerald-400/15 p-3">
                   <p className="text-[11px] text-slate-400">Last Web Push</p>
                   <p className="font-mono text-xs font-semibold text-emerald-300 mt-1.5 truncate">
                     {liveSyncState.updatedAt
@@ -3438,23 +3438,23 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
               >
                 <div className="space-y-1.5">
                   <label className="block text-xs font-semibold text-slate-300">
-                    Connected Sora Main Web URL
+                    Connected Sora Two Main Web URL
                   </label>
                   <div className="flex items-center gap-2">
                     <input
                       type="url"
                       value={syncMainWebUrl}
                       onChange={(e) => setSyncMainWebUrl(e.target.value)}
-                      className="flex-1 rounded-lg bg-[#04140E] border border-emerald-400/20 px-3 py-2 text-xs font-mono text-slate-100 focus:outline-none focus:border-madder-500"
+                      className="flex-1 rounded-lg bg-[#050706] border border-emerald-400/20 px-3 py-2 text-xs font-mono text-slate-100 focus:outline-none focus:border-madder-500"
                     />
                     <button
                       type="button"
                       onClick={() => {
                         void navigator.clipboard?.writeText(syncMainWebUrl).then(() => {
-                          notify('success', 'Main Sora web link copied.');
+                          notify('success', 'Main Sora Two web link copied.');
                         });
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/20 bg-[#04140E] hover:bg-emerald-900/30 px-3 py-2 text-xs font-medium text-slate-200 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/20 bg-[#050706] hover:bg-emerald-900/30 px-3 py-2 text-xs font-medium text-slate-200 cursor-pointer"
                     >
                       <Copy className="w-3.5 h-3.5" />
                       <span>Copy URL</span>
@@ -3462,12 +3462,12 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                   </div>
                 </div>
 
-                <div className="rounded-lg bg-[#04140E] border border-emerald-400/15 p-4 space-y-3">
+                <div className="rounded-lg bg-[#050706] border border-emerald-400/15 p-4 space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
                       <Megaphone className="w-4 h-4 text-madder-400" />
                       <span className="text-sm font-semibold text-white">
-                        Live Broadcast Notice on Connected Sora Apps
+                        Live Broadcast Notice on Connected Sora Two Apps
                       </span>
                     </div>
                     <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-200 cursor-pointer">
@@ -3488,15 +3488,15 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       value={announcementTitle}
                       onChange={(e) => setAnnouncementTitle(e.target.value)}
                       placeholder="Notice title (e.g. New Episodes Live)"
-                      className="rounded-lg bg-[#082117] border border-emerald-400/20 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
+                      className="rounded-lg bg-[#0A0F0D] border border-emerald-400/20 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
                     />
                     <input
                       type="text"
                       maxLength={300}
                       value={announcementMessage}
                       onChange={(e) => setAnnouncementMessage(e.target.value)}
-                      placeholder="Short update shown on connected Sora apps..."
-                      className="rounded-lg bg-[#082117] border border-emerald-400/20 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
+                      placeholder="Short update shown on connected Sora Two apps..."
+                      className="rounded-lg bg-[#0A0F0D] border border-emerald-400/20 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
                     />
                   </div>
                 </div>

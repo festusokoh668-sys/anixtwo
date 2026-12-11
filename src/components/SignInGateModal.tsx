@@ -86,7 +86,7 @@ const GATE_COPY: Record<
     headlinePrefix: 'Sign in to save',
     headlineAccent: 'offline!',
     subtitle:
-      'Please sign in or create a free Sora account to download anime episodes, manga chapters, and novels for offline use.',
+      'Please sign in or create a free Sora Two account to download anime episodes, manga chapters, and novels for offline use.',
     detailTitle: 'Continue with Google or Email',
     detailBody:
       'Once signed in, you can save episodes, manga, and 100-chapter novel batches directly onto this device.',
@@ -112,7 +112,7 @@ export function SignInGateModal({ onNavigate }: SignInGateModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-[110] flex items-center justify-center bg-[#020B08]/85 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-[#020303]/85 p-4 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-labelledby="signin-gate-sora-title"
@@ -120,7 +120,7 @@ export function SignInGateModal({ onNavigate }: SignInGateModalProps) {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-[540px] overflow-hidden rounded-[28px] border border-emerald-400/20 bg-[#082117] shadow-[0_28px_80px_rgba(0,0,0,0.88)]"
+        className="relative w-full max-w-[540px] overflow-hidden rounded-[28px] border border-emerald-400/20 bg-[#0A0F0D] shadow-[0_28px_80px_rgba(0,0,0,0.88)]"
       >
         {/* Background Character Artwork & Signature Emerald Sweeping Ribbon Arc */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
@@ -132,8 +132,8 @@ export function SignInGateModal({ onNavigate }: SignInGateModalProps) {
               alt=""
               className="h-full w-full object-cover object-center opacity-95 select-none"
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#082117] via-[#082117]/45 to-transparent" />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#082117] via-[#082117]/25 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#0A0F0D] via-[#0A0F0D]/45 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#0A0F0D] via-[#0A0F0D]/25 to-transparent" />
           </div>
 
           <svg
@@ -151,7 +151,7 @@ export function SignInGateModal({ onNavigate }: SignInGateModalProps) {
                 y2="20"
                 gradientUnits="userSpaceOnUse"
               >
-                <stop offset="0%" stopColor="#082117" stopOpacity="0" />
+                <stop offset="0%" stopColor="#0A0F0D" stopOpacity="0" />
                 <stop offset="45%" stopColor="#047857" stopOpacity="0.6" />
                 <stop offset="100%" stopColor="#34D399" stopOpacity="0.9" />
               </linearGradient>
@@ -200,7 +200,7 @@ export function SignInGateModal({ onNavigate }: SignInGateModalProps) {
             </p>
           </div>
 
-          <div className="mt-6 rounded-2xl border border-emerald-500/40 bg-[#0C2E20]/90 px-4 py-4 sm:px-5 backdrop-blur-md">
+          <div className="mt-6 rounded-2xl border border-emerald-500/40 bg-[#121B16]/90 px-4 py-4 sm:px-5 backdrop-blur-md">
             <div className="flex items-center gap-3.5 sm:gap-4">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
                 <Lock className="h-5 w-5 stroke-[2.2]" />
@@ -226,7 +226,7 @@ export function SignInGateModal({ onNavigate }: SignInGateModalProps) {
             <button
               type="button"
               onClick={() => handleGoToAuth('/register')}
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded-full border border-emerald-500/50 bg-[#0C2E20]/90 hover:bg-emerald-600/25 px-5 py-3.5 text-sm sm:text-base font-bold text-white transition-colors cursor-pointer"
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-full border border-emerald-500/50 bg-[#121B16]/90 hover:bg-emerald-600/25 px-5 py-3.5 text-sm sm:text-base font-bold text-white transition-colors cursor-pointer"
             >
               <UserPlus className="h-4 w-4 text-emerald-400" />
               <span>Sign Up Free</span>

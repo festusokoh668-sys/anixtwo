@@ -330,7 +330,7 @@ export function HeroBanner({ featured, onWatch, onDetails }: HeroBannerProps) {
           );
         }
       }}
-      className="group relative w-full min-h-[360px] sm:min-h-[520px] lg:min-h-[600px] flex items-end overflow-hidden bg-[#04140E]"
+      className="group relative w-full min-h-[360px] sm:min-h-[520px] lg:min-h-[600px] flex items-end overflow-hidden bg-[#050706]"
     >
       {/* Instant Cover Artwork Backdrop & Graceful Fallback */}
       <img
@@ -373,7 +373,7 @@ export function HeroBanner({ featured, onWatch, onDetails }: HeroBannerProps) {
 
       {/* Measured Contrast Scrims preserving original anime artwork colors */}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/75 via-black/25 to-transparent" />
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-[#04140E] via-[#04140E]/55 to-transparent" />
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-[#050706] via-[#050706]/55 to-transparent" />
 
       {/* Click-to-Details Backdrop Surface */}
       <button

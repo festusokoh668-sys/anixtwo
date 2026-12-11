@@ -56,11 +56,11 @@ export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModal
       role="dialog"
       aria-modal="true"
       aria-label="Keyboard Shortcuts"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#020B08]/85 backdrop-blur-md animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#020303]/85 backdrop-blur-md animate-fade-in"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl bg-[#082117] border border-emerald-400/20 shadow-2xl p-6 sm:p-8 space-y-6 text-slate-100"
+        className="relative w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl bg-[#0A0F0D] border border-emerald-400/20 shadow-2xl p-6 sm:p-8 space-y-6 text-slate-100"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between pb-4 border-b border-emerald-400/20">
@@ -76,7 +76,7 @@ export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModal
           <button
             type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-lg bg-[#0C2E20]/75 hover:bg-white/10 border border-emerald-400/20 flex items-center justify-center text-slate-300 hover:text-white transition-colors"
+            className="w-9 h-9 rounded-lg bg-[#121B16]/75 hover:bg-white/10 border border-emerald-400/20 flex items-center justify-center text-slate-300 hover:text-white transition-colors"
             aria-label="Close shortcuts modal"
           >
             <X className="w-4 h-4" />
@@ -121,7 +121,7 @@ export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModal
 
           {/* Video Player */}
           <div>
-            <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-400 mb-3">
+            <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400 mb-3">
               <Film className="w-4 h-4" />
               <span>Anime Video Playback</span>
             </h3>
@@ -141,7 +141,7 @@ export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModal
                       ) : (
                         <kbd
                           key={ki}
-                          className="p-0 bg-transparent border-0 text-[11px] font-mono font-semibold text-sky-300"
+                          className="p-0 bg-transparent border-0 text-[11px] font-mono font-semibold text-emerald-300"
                         >
                           {k}
                         </kbd>

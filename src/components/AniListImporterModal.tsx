@@ -95,11 +95,11 @@ export function AniListImporterModal({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#020B08]/85 backdrop-blur-md animate-fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#020303]/85 backdrop-blur-md animate-fade-in"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-3xl max-h-[85vh] overflow-hidden flex flex-col bg-[#04140E]/95 text-slate-100"
+        className="relative w-full max-w-3xl max-h-[85vh] overflow-hidden flex flex-col bg-[#050706]/95 text-slate-100"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
@@ -111,7 +111,7 @@ export function AniListImporterModal({
             <div>
               <h2 className="text-base font-display font-bold text-white flex items-center gap-2">
                 <span>Import {type === 'ANIME' ? 'Anime' : 'Manga'} Metadata</span>
-                <span className="text-[10px] font-mono font-bold text-sky-300">
+                <span className="text-[10px] font-mono font-bold text-emerald-300">
                   Sora Catalog
                 </span>
               </h2>

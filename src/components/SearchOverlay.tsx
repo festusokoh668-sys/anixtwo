@@ -142,8 +142,8 @@ export function SearchOverlay({ open, onClose, onNavigate }: SearchOverlayProps)
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Search Sora anime catalog"
-      className="fixed inset-0 z-[60] bg-[#04140E] overflow-y-auto"
+      aria-label="Search Sora Two anime catalog"
+      className="fixed inset-0 z-[60] bg-[#050706] overflow-y-auto"
     >
       <div className="max-w-5xl mx-auto px-4 sm:px-8 py-6 sm:py-10 space-y-8">
         {/* Top Search Bar */}
@@ -180,7 +180,7 @@ export function SearchOverlay({ open, onClose, onNavigate }: SearchOverlayProps)
             type="button"
             aria-label="Close search"
             onClick={onClose}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#082117] border border-emerald-400/20 text-xs sm:text-sm font-semibold text-slate-200 hover:text-white hover:border-madder-400/50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0A0F0D] border border-emerald-400/20 text-xs sm:text-sm font-semibold text-slate-200 hover:text-white hover:border-madder-400/50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Back</span>
@@ -194,7 +194,7 @@ export function SearchOverlay({ open, onClose, onNavigate }: SearchOverlayProps)
               <section className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="flex items-center gap-2 font-display text-sm font-semibold text-slate-300 uppercase tracking-wider">
-                    <Clock className="w-4 h-4 text-sky-400" />
+                    <Clock className="w-4 h-4 text-emerald-400" />
                     <span>Recent Searches</span>
                   </h2>
                   <button
@@ -293,7 +293,7 @@ export function SearchOverlay({ open, onClose, onNavigate }: SearchOverlayProps)
                             img.style.display = 'none';
                           }
                         }}
-                        className="w-9 h-12 rounded object-cover shrink-0 bg-[#0C2E20]"
+                        className="w-9 h-12 rounded object-cover shrink-0 bg-[#121B16]"
                       />
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-white truncate">{item.title}</p>
@@ -311,7 +311,7 @@ export function SearchOverlay({ open, onClose, onNavigate }: SearchOverlayProps)
                           if (query.trim()) addRecentSearch(query.trim());
                           openBatchDownloader(item);
                         }}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#0C2E20] hover:bg-madder-600 text-emerald-200 hover:text-white border border-emerald-400/30 transition-colors cursor-pointer"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#121B16] hover:bg-madder-600 text-emerald-200 hover:text-white border border-emerald-400/30 transition-colors cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>

@@ -66,8 +66,8 @@ const THEME_STYLES: Record<
   }
 > = {
   dark: {
-    pageBg: 'bg-[#04140E]',
-    surfaceBg: 'bg-[#082117]/95',
+    pageBg: 'bg-[#050706]',
+    surfaceBg: 'bg-[#0A0F0D]/95',
     border: 'border-emerald-400/15',
     textPrimary: 'text-white',
     textSecondary: 'text-slate-300',
@@ -560,7 +560,7 @@ export function NovelReader({
                   className={`pl-7 pr-6 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer focus:outline-none focus:border-madder-500 ${theme.border} ${theme.surfaceBg} ${theme.textPrimary}`}
                 >
                   {availableSources.map((src) => (
-                    <option key={src.id} value={src.id} className="bg-[#082117] text-white">
+                    <option key={src.id} value={src.id} className="bg-[#0A0F0D] text-white">
                       {src.name}
                     </option>
                   ))}
@@ -630,7 +630,7 @@ export function NovelReader({
 
       {/* Reading Controls Panel */}
       {showSettings && (
-        <div className="fixed top-16 right-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-emerald-400/20 bg-[#0C2E20] text-white shadow-2xl p-5 space-y-5">
+        <div className="fixed top-16 right-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-emerald-400/20 bg-[#121B16] text-white shadow-2xl p-5 space-y-5">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-display font-bold flex items-center gap-2">
               <Type className="w-4 h-4 text-madder-400" />
@@ -662,7 +662,7 @@ export function NovelReader({
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  { id: 'dark', label: 'Dark', icon: Moon, preview: 'bg-[#04140E] text-slate-200' },
+                  { id: 'dark', label: 'Dark', icon: Moon, preview: 'bg-[#050706] text-slate-200' },
                   { id: 'sepia', label: 'Sepia', icon: BookOpen, preview: 'bg-[#F4ECD8] text-[#2C241B]' },
                   { id: 'light', label: 'Light', icon: Sun, preview: 'bg-white text-slate-900' },
                 ] as const
@@ -710,7 +710,7 @@ export function NovelReader({
                     className={`py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${f.cls} ${
                       active
                         ? 'bg-madder-600 text-white border-madder-500'
-                        : 'bg-[#0C2E20]/75 text-slate-300 border-emerald-400/20 hover:bg-white/10'
+                        : 'bg-[#121B16]/75 text-slate-300 border-emerald-400/20 hover:bg-white/10'
                     }`}
                   >
                     {f.label}
@@ -732,7 +732,7 @@ export function NovelReader({
               <button
                 type="button"
                 onClick={() => updateReaderSettings({ fontSizePx: readerSettings.fontSizePx - 1 })}
-                className="p-2 rounded-lg bg-[#0C2E20]/75 hover:bg-white/10 border border-emerald-400/20 cursor-pointer"
+                className="p-2 rounded-lg bg-[#121B16]/75 hover:bg-white/10 border border-emerald-400/20 cursor-pointer"
                 aria-label="Decrease font size"
               >
                 <Minus className="w-3.5 h-3.5" />
@@ -749,7 +749,7 @@ export function NovelReader({
               <button
                 type="button"
                 onClick={() => updateReaderSettings({ fontSizePx: readerSettings.fontSizePx + 1 })}
-                className="p-2 rounded-lg bg-[#0C2E20]/75 hover:bg-white/10 border border-emerald-400/20 cursor-pointer"
+                className="p-2 rounded-lg bg-[#121B16]/75 hover:bg-white/10 border border-emerald-400/20 cursor-pointer"
                 aria-label="Increase font size"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -800,7 +800,7 @@ export function NovelReader({
       {/* Chapters Drawer */}
       {showChaptersDrawer && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm">
-          <div className="w-full max-w-sm bg-[#082117] border-l border-emerald-400/20 h-full flex flex-col text-white shadow-2xl">
+          <div className="w-full max-w-sm bg-[#0A0F0D] border-l border-emerald-400/20 h-full flex flex-col text-white shadow-2xl">
             <div className="p-4 border-b border-emerald-400/20 flex items-center justify-between">
               <div>
                 <h3 className="font-display font-bold text-sm">Chapters ({chapters.length})</h3>
@@ -824,7 +824,7 @@ export function NovelReader({
                 value={chapterFilter}
                 onChange={(e) => setChapterFilter(e.target.value)}
                 placeholder="Filter chapters..."
-                className="w-full px-3 py-2 rounded-xl bg-[#0C2E20]/75 border border-emerald-400/20 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-madder-500"
+                className="w-full px-3 py-2 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-madder-500"
               />
             </div>
 
@@ -951,7 +951,7 @@ export function NovelReader({
                       className={`px-3 py-2 rounded-xl border text-xs font-semibold focus:outline-none focus:border-madder-500 ${theme.border} ${theme.surfaceBg} ${theme.textPrimary}`}
                     >
                       {availableSources.map((src) => (
-                        <option key={src.id} value={src.id} className="bg-[#082117] text-white">
+                        <option key={src.id} value={src.id} className="bg-[#0A0F0D] text-white">
                           {src.name}
                         </option>
                       ))}
@@ -1018,7 +1018,7 @@ export function NovelReader({
                 currentChapter.number <= 1 &&
                 nextChapter &&
                 !getSavedNovelChapter(novel.slug, nextChapter.id, nextChapter.number) && (
-                  <div className="mt-12 rounded-2xl border border-madder-500/35 bg-[#0C2E20] p-5 text-center space-y-3 text-white">
+                  <div className="mt-12 rounded-2xl border border-madder-500/35 bg-[#121B16] p-5 text-center space-y-3 text-white">
                     <p className="text-xs font-mono uppercase tracking-wider text-madder-300">
                       End of Chapter 1 Guest Preview
                     </p>

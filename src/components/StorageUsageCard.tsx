@@ -54,7 +54,7 @@ export function StorageUsageCard({
     <section
       id="storage-usage-settings"
       aria-labelledby="storage-usage-heading"
-      className="rounded-2xl border border-emerald-500/25 bg-[#072118]/90 p-5 sm:p-6 space-y-5 text-left"
+      className="rounded-2xl border border-emerald-500/25 bg-[#0A0F0D]/90 p-5 sm:p-6 space-y-5 text-left"
     >
       {/* Header & Total Space Consumed */}
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
@@ -102,7 +102,7 @@ export function StorageUsageCard({
       {/* Segmented Usage Bar */}
       <div className="space-y-2">
         <div
-          className="h-2.5 w-full rounded-full bg-[#04140E] border border-emerald-500/20 overflow-hidden flex"
+          className="h-2.5 w-full rounded-full bg-[#050706] border border-emerald-500/20 overflow-hidden flex"
           role="img"
           aria-label={`Offline storage usage breakdown: ${formatOfflineBytes(breakdown.totalOfflineBytes)} total`}
         >
@@ -147,7 +147,7 @@ export function StorageUsageCard({
           return (
             <div
               key={seg.key}
-              className="rounded-xl border border-emerald-400/15 bg-[#04140E]/75 px-3.5 py-2.5 space-y-1.5"
+              className="rounded-xl border border-emerald-400/15 bg-[#050706]/75 px-3.5 py-2.5 space-y-1.5"
             >
               <div className="flex items-center gap-2 min-w-0">
                 <span className={`w-2 h-2 rounded-full shrink-0 ${SEGMENT_DOT_CLASSES[seg.key]}`} />
@@ -172,7 +172,7 @@ export function StorageUsageCard({
         <button
           type="button"
           onClick={onOpenDownloads}
-          className="px-3.5 py-2 rounded-xl border border-emerald-400/25 bg-[#0C2E20] hover:bg-[#113D2B] text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+          className="px-3.5 py-2 rounded-xl border border-emerald-400/25 bg-[#121B16] hover:bg-[#18251E] text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
         >
           Manage Downloads
         </button>

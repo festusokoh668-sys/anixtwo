@@ -262,7 +262,7 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
 
   if (!manga && loadingExternal) {
     return (
-      <div className="min-h-screen bg-[#04140E] flex flex-col items-center justify-center p-6 text-center space-y-3">
+      <div className="min-h-screen bg-[#050706] flex flex-col items-center justify-center p-6 text-center space-y-3">
         <Loader2 className="w-9 h-9 text-madder-400 animate-spin" />
         <p className="text-sm font-mono text-slate-300">Loading official manga metadata...</p>
       </div>
@@ -271,7 +271,7 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
 
   if (!manga) {
     return (
-      <div className="min-h-screen bg-[#04140E] flex flex-col items-center justify-center p-6 text-center space-y-4">
+      <div className="min-h-screen bg-[#050706] flex flex-col items-center justify-center p-6 text-center space-y-4">
         <BookOpen className="w-16 h-16 text-slate-600" />
         <h1 className="text-2xl font-display font-bold text-white">Manga Not Found</h1>
         <p className="text-sm text-slate-400 max-w-md">
@@ -358,9 +358,9 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#04140E] text-slate-100 pb-24">
+    <div className="min-h-screen bg-[#050706] text-slate-100 pb-24">
       {/* Cinematic Widescreen Banner Backdrop */}
-      <div className="relative w-full h-[200px] sm:h-[440px] lg:h-[520px] overflow-hidden bg-[#082117]">
+      <div className="relative w-full h-[200px] sm:h-[440px] lg:h-[520px] overflow-hidden bg-[#0A0F0D]">
         <img
           src={bannerSrc}
           alt={manga.title}
@@ -372,7 +372,7 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
           }}
           className="w-full h-full object-cover object-top filter brightness-[0.65] blur-sm scale-105"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#04140E] via-black/25 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#050706] via-black/25 to-transparent" />
         <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/25 to-transparent" />
 
         <div className="absolute top-6 left-4 sm:left-8 z-20">
@@ -392,7 +392,7 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
         <div className="flex flex-col md:flex-row gap-5 sm:gap-6 lg:gap-10 items-start">
           {/* Cover Poster */}
           <div className="w-28 sm:w-56 lg:w-64 shrink-0 mx-auto md:mx-0">
-            <div className="aspect-[3/4] w-full rounded-2xl overflow-hidden bg-[#0C2E20] border-2 border-emerald-400/20 shadow-2xl relative">
+            <div className="aspect-[3/4] w-full rounded-2xl overflow-hidden bg-[#121B16] border-2 border-emerald-400/20 shadow-2xl relative">
               <img
                 src={coverSrc}
                 alt={manga.title}
@@ -499,14 +499,14 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
                 aria-label="Manga library status"
                 className="bg-transparent border-0 text-xs font-semibold text-white px-0 py-1.5 focus:outline-none cursor-pointer"
               >
-                <option value="none" className="bg-[#082117]">
+                <option value="none" className="bg-[#0A0F0D]">
                   {libraryEntry ? 'In Library' : '+ Add to Library'}
                 </option>
-                <option value="reading" className="bg-[#082117]">Reading</option>
-                <option value="plan_to_read" className="bg-[#082117]">Plan to Read</option>
-                <option value="completed" className="bg-[#082117]">Completed</option>
-                <option value="on_hold" className="bg-[#082117]">On Hold</option>
-                <option value="dropped" className="bg-[#082117]">Dropped</option>
+                <option value="reading" className="bg-[#0A0F0D]">Reading</option>
+                <option value="plan_to_read" className="bg-[#0A0F0D]">Plan to Read</option>
+                <option value="completed" className="bg-[#0A0F0D]">Completed</option>
+                <option value="on_hold" className="bg-[#0A0F0D]">On Hold</option>
+                <option value="dropped" className="bg-[#0A0F0D]">Dropped</option>
               </select>
 
               {/* Favorite Toggle */}
@@ -577,7 +577,7 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
                       Anime Adaptation Available
                     </span>
                     <h3 className="text-lg sm:text-xl font-display font-bold text-white">
-                      Watch {linkedAnime.title} on Sora
+                      Watch {linkedAnime.title} on Sora Two
                     </h3>
                     <p className="text-xs text-slate-300 font-mono">
                       Studio {linkedAnime.studio} · {linkedAnime.episodeCount} Episodes ·{' '}
@@ -630,7 +630,7 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
                       Related Novel
                     </span>
                     <h3 className="text-lg sm:text-xl font-display font-bold text-white group-hover:text-madder-400 transition-colors">
-                      Read {novel.title} on Sora
+                      Read {novel.title} on Sora Two
                     </h3>
                     <p className="text-xs text-slate-300 font-mono">
                       By {novel.author}
@@ -682,7 +682,7 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
                   onChange={(e) => setChapterQuery(e.target.value)}
                   placeholder="Search chapter # or title..."
                   aria-label="Search manga chapters"
-                  className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-[#0C2E20] border border-emerald-400/20 focus:border-madder-500/70 focus:outline-none text-xs text-white placeholder-slate-500"
+                  className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-[#121B16] border border-emerald-400/20 focus:border-madder-500/70 focus:outline-none text-xs text-white placeholder-slate-500"
                 />
               </div>
 
@@ -690,7 +690,7 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
               <button
                 type="button"
                 onClick={() => setChapterOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0C2E20] border border-emerald-400/20 hover:border-madder-500/60 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#121B16] border border-emerald-400/20 hover:border-madder-500/60 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
               >
                 <ArrowUpDown className="w-3.5 h-3.5 text-madder-400" />
                 <span>{chapterOrder === 'asc' ? 'Lowest → Highest' : 'Highest → Lowest'}</span>

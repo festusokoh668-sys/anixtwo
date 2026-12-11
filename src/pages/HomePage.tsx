@@ -89,7 +89,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
   const dubbedAnime = useMemo(() => getCatalogByDiscoverTab(catalog, 'dubbed'), [catalog]);
 
   return (
-    <main className="min-h-screen bg-[#04140E] overflow-x-clip">
+    <main className="min-h-screen bg-[#050706] overflow-x-clip">
       <HeroBanner
         featured={heroFeaturedAnime}
         onWatch={handleOpenDetails}

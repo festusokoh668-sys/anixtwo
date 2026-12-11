@@ -260,7 +260,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     const wantsOffline = new URLSearchParams(window.location.search).get('offline') === '1';
     if ((wantsOffline || !isOnline) && !isInstalled) {
       requirePWAForOffline(
-        `Install the Sora app to watch "${anime?.title || 'this episode'}" offline inside the platform.`
+        `Install the Sora Two app to watch "${anime?.title || 'this episode'}" offline inside the platform.`
       );
     }
   }, [isOnline, isInstalled, anime?.title, requirePWAForOffline]);
@@ -2164,7 +2164,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
   useEffect(() => {
     if (partyTransport !== 'firestore' || !firestoreRoomCode) return;
     if (!firebaseUser) {
-      setPartyError('Sign in with your Sora account to join Watch Party #' + firestoreRoomCode + '.');
+      setPartyError('Sign in with your Sora Two account to join Watch Party #' + firestoreRoomCode + '.');
       return;
     }
 
@@ -2331,7 +2331,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
 
     if (partyTransport === 'firestore') {
       if (!firebaseUser) {
-        setPartyError('Sign in with your Sora account to host or join Watch Parties.');
+        setPartyError('Sign in with your Sora Two account to host or join Watch Parties.');
         return;
       }
       const code = generatePartyCode(6);
@@ -2379,7 +2379,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
 
     if (partyTransport === 'firestore') {
       if (!firebaseUser) {
-        setPartyError('Sign in with your Sora account to join Watch Parties.');
+        setPartyError('Sign in with your Sora Two account to join Watch Parties.');
         return;
       }
       try {
@@ -2682,7 +2682,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
 
   if ((!anime && loadingExternal) || (anime && !episode && loadingLiveSeasons)) {
     return (
-      <main className="min-h-screen bg-[#04140E] pt-28 pb-16 px-4 flex items-center justify-center">
+      <main className="min-h-screen bg-[#050706] pt-28 pb-16 px-4 flex items-center justify-center">
         <div className="text-center space-y-3">
           <Loader2 className="w-9 h-9 text-madder-400 animate-spin mx-auto" />
           <p className="text-sm font-mono text-slate-300">Loading episode...</p>
@@ -2693,7 +2693,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
 
   if (!anime || !episode || !effectiveSource) {
     return (
-      <main className="min-h-screen bg-[#04140E] pt-28 pb-16 px-4">
+      <main className="min-h-screen bg-[#050706] pt-28 pb-16 px-4">
         <div className="max-w-xl mx-auto p-6 text-center space-y-4">
           <h1 className="font-display text-2xl font-bold text-white">Episode Not Found</h1>
           <p className="text-sm text-slate-400">
@@ -2817,7 +2817,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
   };
 
   return (
-    <main className="min-h-screen bg-[#04140E] pt-20 pb-24 lg:pb-16">
+    <main className="min-h-screen bg-[#050706] pt-20 pb-24 lg:pb-16">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-8 space-y-8">
         {/* Top Breadcrumb Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2949,7 +2949,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                   data-player-interactive="true"
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => e.stopPropagation()}
-                  className="relative w-full h-full flex flex-col items-center justify-center bg-[#082117] p-6 sm:p-10 text-center overflow-y-auto"
+                  className="relative w-full h-full flex flex-col items-center justify-center bg-[#0A0F0D] p-6 sm:p-10 text-center overflow-y-auto"
                 >
                   {(episode.thumbnail || anime.coverImage) && (
                     <img
@@ -3307,7 +3307,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
 
                   {/* 2x Press-and-Hold Speed Indicator */}
                   {isHoldSpeedActive && (
-                    <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#020B08]/85 border border-emerald-400/20 text-xs font-mono font-semibold text-white shadow-lg backdrop-blur-sm">
+                    <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#020303]/85 border border-emerald-400/20 text-xs font-mono font-semibold text-white shadow-lg backdrop-blur-sm">
                       <FastForward className="w-3.5 h-3.5 text-madder-400" />
                       <span>2x Speed</span>
                     </div>
@@ -3319,7 +3319,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       key={playPauseBadge.nonce}
                       className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center animate-fade-in"
                     >
-                      <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#020B08]/75 border border-emerald-400/20 text-white flex items-center justify-center backdrop-blur-sm shadow-2xl">
+                      <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#020303]/75 border border-emerald-400/20 text-white flex items-center justify-center backdrop-blur-sm shadow-2xl">
                         {playPauseBadge.kind === 'play' ? (
                           <Play className="w-7 h-7 sm:w-8 sm:h-8 fill-current ml-1" />
                         ) : (
@@ -3333,7 +3333,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                   {seekFeedback && (
                     <div
                       key={seekFeedback.nonce}
-                      className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-1.5 px-4 py-3 rounded-2xl bg-[#020B08]/80 border border-emerald-400/20 text-white backdrop-blur-sm shadow-2xl animate-fade-in ${
+                      className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-1.5 px-4 py-3 rounded-2xl bg-[#020303]/80 border border-emerald-400/20 text-white backdrop-blur-sm shadow-2xl animate-fade-in ${
                         seekFeedback.direction === 'left'
                           ? 'left-6 sm:left-12'
                           : 'right-6 sm:right-12'
@@ -3411,7 +3411,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           captionColor === 'yellow'
                             ? 'text-yellow-300'
                             : captionColor === 'cyan'
-                              ? 'text-sky-300'
+                              ? 'text-emerald-300'
                               : captionColor === 'green'
                                 ? 'text-emerald-300'
                                 : 'text-white'
@@ -3448,7 +3448,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         <button
                           type="button"
                           onClick={handleSkipIntro}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#082117]/90 hover:bg-madder-600 border border-white/25 hover:border-madder-400 text-xs sm:text-sm font-semibold text-white shadow-xl backdrop-blur-md transition-all cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0A0F0D]/90 hover:bg-madder-600 border border-white/25 hover:border-madder-400 text-xs sm:text-sm font-semibold text-white shadow-xl backdrop-blur-md transition-all cursor-pointer"
                         >
                           <span>Skip Intro</span>
                           <SkipForward className="w-3.5 h-3.5" />
@@ -3458,7 +3458,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         <button
                           type="button"
                           onClick={handleSkipOutro}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#082117]/90 hover:bg-madder-600 border border-white/25 hover:border-madder-400 text-xs sm:text-sm font-semibold text-white shadow-xl backdrop-blur-md transition-all cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0A0F0D]/90 hover:bg-madder-600 border border-white/25 hover:border-madder-400 text-xs sm:text-sm font-semibold text-white shadow-xl backdrop-blur-md transition-all cursor-pointer"
                         >
                           <span>Skip Outro</span>
                           <SkipForward className="w-3.5 h-3.5" />
@@ -3473,7 +3473,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       data-player-interactive="true"
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => e.stopPropagation()}
-                      className={`absolute right-3 sm:right-5 z-30 w-[min(320px,calc(100%-1.5rem))] rounded-xl bg-[#082117]/95 border border-emerald-400/20 shadow-2xl backdrop-blur-md overflow-hidden transition-all duration-300 animate-fade-in ${
+                      className={`absolute right-3 sm:right-5 z-30 w-[min(320px,calc(100%-1.5rem))] rounded-xl bg-[#0A0F0D]/95 border border-emerald-400/20 shadow-2xl backdrop-blur-md overflow-hidden transition-all duration-300 animate-fade-in ${
                         controlsVisible || !isPlaying
                           ? 'bottom-20 sm:bottom-24'
                           : 'bottom-4 sm:bottom-6'
@@ -3517,7 +3517,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                             src={adjacent.next.thumbnail || anime.coverImage || anime.posterImage}
                             alt={adjacent.next.title}
                             referrerPolicy="no-referrer"
-                            className="w-24 h-14 rounded-lg object-cover shrink-0 bg-[#0C2E20]"
+                            className="w-24 h-14 rounded-lg object-cover shrink-0 bg-[#121B16]"
                           />
                           <div className="min-w-0 flex-1">
                             <p className="text-[11px] text-slate-400 truncate">{anime.title}</p>
@@ -3568,7 +3568,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       data-player-interactive="true"
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => e.stopPropagation()}
-                      className={`absolute right-3 sm:right-5 z-30 w-[min(300px,calc(100%-1.5rem))] rounded-xl bg-[#082117]/95 border border-emerald-400/20 shadow-2xl backdrop-blur-md p-3.5 space-y-3 transition-all duration-300 animate-fade-in ${
+                      className={`absolute right-3 sm:right-5 z-30 w-[min(300px,calc(100%-1.5rem))] rounded-xl bg-[#0A0F0D]/95 border border-emerald-400/20 shadow-2xl backdrop-blur-md p-3.5 space-y-3 transition-all duration-300 animate-fade-in ${
                         controlsVisible || !isPlaying
                           ? 'bottom-20 sm:bottom-24'
                           : 'bottom-4 sm:bottom-6'
@@ -3873,7 +3873,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                             onClick={() => handleAudioTrackChange('dub')}
                             className={`p-0 bg-transparent border-0 text-[11px] font-semibold transition-colors whitespace-nowrap ${
                               resolvedAudioTrack === 'dub'
-                                ? 'text-sky-400 underline underline-offset-4 cursor-pointer'
+                                ? 'text-emerald-400 underline underline-offset-4 cursor-pointer'
                                 : hasDubStream
                                 ? 'text-slate-300 hover:text-white cursor-pointer'
                                 : 'text-slate-500 cursor-not-allowed'
@@ -3946,7 +3946,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                               data-player-interactive="true"
                               onPointerDown={(e) => e.stopPropagation()}
                               onClick={(e) => e.stopPropagation()}
-                              className="absolute right-[-72px] sm:right-0 bottom-10 sm:bottom-8 z-40 w-[min(90vw,330px)] max-h-[60vh] overflow-y-auto rounded-xl border border-emerald-400/20 bg-[#082117]/95 p-3.5 text-xs text-slate-200 shadow-2xl backdrop-blur-md space-y-3"
+                              className="absolute right-[-72px] sm:right-0 bottom-10 sm:bottom-8 z-40 w-[min(90vw,330px)] max-h-[60vh] overflow-y-auto rounded-xl border border-emerald-400/20 bg-[#0A0F0D]/95 p-3.5 text-xs text-slate-200 shadow-2xl backdrop-blur-md space-y-3"
                             >
                               <div className="flex items-center justify-between border-b border-emerald-400/20 pb-2">
                                 <span className="font-semibold text-white">Caption Settings</span>
@@ -3982,7 +3982,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                                       className={`w-full flex items-center justify-between px-2 py-1.5 rounded-lg border-0 text-left text-xs transition-colors cursor-pointer ${
                                         subtitleLang === opt.id
                                           ? 'bg-madder-600/25 text-madder-300 font-semibold'
-                                          : 'bg-[#0C2E20]/75 hover:bg-[#0F3827]/80 text-slate-200'
+                                          : 'bg-[#121B16]/75 hover:bg-[#0F3827]/80 text-slate-200'
                                       }`}
                                     >
                                       <span>{opt.label}</span>
@@ -4020,7 +4020,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                                       className={`w-full flex items-center justify-between px-2 py-1.5 rounded-lg border-0 text-left text-xs transition-colors cursor-pointer ${
                                         captionSize === opt.id
                                           ? 'bg-madder-600/25 text-madder-300 font-semibold'
-                                          : 'bg-[#0C2E20]/75 hover:bg-[#0F3827]/80 text-slate-200'
+                                          : 'bg-[#121B16]/75 hover:bg-[#0F3827]/80 text-slate-200'
                                       }`}
                                     >
                                       <span>{opt.label}</span>
@@ -4060,7 +4060,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                                       className={`inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg border text-[11px] transition-colors cursor-pointer ${
                                         captionColor === opt.id
                                           ? 'border-madder-400 bg-madder-600/20 text-white font-semibold'
-                                          : 'border-emerald-400/20 bg-[#0C2E20]/75 hover:bg-[#0F3827]/80 text-slate-300'
+                                          : 'border-emerald-400/20 bg-[#121B16]/75 hover:bg-[#0F3827]/80 text-slate-300'
                                       }`}
                                     >
                                       <span className={`w-2 h-2 rounded-full ${opt.dot}`} />
@@ -4101,7 +4101,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                                       className={`px-2.5 py-1.5 rounded-lg border text-[11px] text-center transition-colors cursor-pointer ${
                                         captionBackdrop === opt.id
                                           ? 'border-madder-400 bg-madder-600/20 text-white font-semibold'
-                                          : 'border-emerald-400/20 bg-[#0C2E20]/75 hover:bg-[#0F3827]/80 text-slate-300'
+                                          : 'border-emerald-400/20 bg-[#121B16]/75 hover:bg-[#0F3827]/80 text-slate-300'
                                       }`}
                                     >
                                       {opt.label}
@@ -4137,7 +4137,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                               data-player-interactive="true"
                               onPointerDown={(e) => e.stopPropagation()}
                               onClick={(e) => e.stopPropagation()}
-                              className="absolute right-[-36px] bottom-10 z-40 w-[min(86vw,270px)] max-h-[60vh] overflow-y-auto rounded-xl border border-emerald-400/20 bg-[#082117]/95 p-3.5 text-xs text-slate-200 shadow-2xl backdrop-blur-md space-y-3"
+                              className="absolute right-[-36px] bottom-10 z-40 w-[min(86vw,270px)] max-h-[60vh] overflow-y-auto rounded-xl border border-emerald-400/20 bg-[#0A0F0D]/95 p-3.5 text-xs text-slate-200 shadow-2xl backdrop-blur-md space-y-3"
                             >
                               <div className="flex items-center justify-between border-b border-emerald-400/20 pb-2">
                                 <span className="font-semibold text-white">Playback Settings</span>
@@ -4177,7 +4177,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                                         className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono cursor-pointer ${
                                           active
                                             ? 'border-madder-500 bg-madder-600/25 text-white font-semibold'
-                                            : 'border-emerald-400/20 bg-[#0C2E20]/75 text-slate-300'
+                                            : 'border-emerald-400/20 bg-[#121B16]/75 text-slate-300'
                                         }`}
                                       >
                                         {qOpt === 'auto' ? 'Auto' : qOpt}
@@ -4204,7 +4204,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                                       className={`py-1 rounded-lg border text-[11px] font-mono cursor-pointer ${
                                         playbackRate === spd
                                           ? 'border-madder-500 bg-madder-600/25 text-white font-semibold'
-                                          : 'border-emerald-400/20 bg-[#0C2E20]/75 text-slate-300'
+                                          : 'border-emerald-400/20 bg-[#121B16]/75 text-slate-300'
                                       }`}
                                     >
                                       {spd === 1 ? '1.0x' : `${spd}x`}
@@ -4222,7 +4222,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                                     className={`px-2 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
                                       resolvedAudioTrack === 'sub'
                                         ? 'border-madder-500 bg-madder-600/25 text-white'
-                                        : 'border-emerald-400/20 bg-[#0C2E20]/75 text-slate-300'
+                                        : 'border-emerald-400/20 bg-[#121B16]/75 text-slate-300'
                                     }`}
                                   >
                                     JP Sub
@@ -4233,9 +4233,9 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                                     onClick={() => handleAudioTrackChange('dub')}
                                     className={`px-2 py-1 rounded-lg border text-[11px] font-semibold ${
                                       resolvedAudioTrack === 'dub'
-                                        ? 'border-sky-400 bg-sky-500/25 text-white cursor-pointer'
+                                        ? 'border-emerald-400 bg-emerald-500/25 text-white cursor-pointer'
                                         : hasDubStream
-                                          ? 'border-emerald-400/20 bg-[#0C2E20]/75 text-slate-300 cursor-pointer'
+                                          ? 'border-emerald-400/20 bg-[#121B16]/75 text-slate-300 cursor-pointer'
                                           : 'border-white/5 text-slate-500 cursor-not-allowed'
                                     }`}
                                   >
@@ -4249,7 +4249,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                                   className={`px-2 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
                                     autoNext
                                       ? 'border-madder-500 bg-madder-600/25 text-madder-200'
-                                      : 'border-emerald-400/20 bg-[#0C2E20]/75 text-slate-400'
+                                      : 'border-emerald-400/20 bg-[#121B16]/75 text-slate-400'
                                   }`}
                                 >
                                   Auto-Next: {autoNext ? 'On' : 'Off'}
@@ -4273,12 +4273,12 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           }}
                           className="hidden md:inline-block bg-transparent border-0 p-0 text-xs font-mono tabular-nums text-white focus:outline-none cursor-pointer"
                         >
-                          <option value={0.5} className="bg-[#0C2E20]">0.5x</option>
-                          <option value={0.75} className="bg-[#0C2E20]">0.75x</option>
-                          <option value={1} className="bg-[#0C2E20]">1.0x</option>
-                          <option value={1.25} className="bg-[#0C2E20]">1.25x</option>
-                          <option value={1.5} className="bg-[#0C2E20]">1.5x</option>
-                          <option value={2} className="bg-[#0C2E20]">2.0x</option>
+                          <option value={0.5} className="bg-[#121B16]">0.5x</option>
+                          <option value={0.75} className="bg-[#121B16]">0.75x</option>
+                          <option value={1} className="bg-[#121B16]">1.0x</option>
+                          <option value={1.25} className="bg-[#121B16]">1.25x</option>
+                          <option value={1.5} className="bg-[#121B16]">1.5x</option>
+                          <option value={2} className="bg-[#121B16]">2.0x</option>
                         </select>
 
                         {/* Desktop Quality Selector */}
@@ -4294,9 +4294,9 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                               onChange={(e) => handleQualityChange(e.target.value)}
                               className="bg-transparent border-0 p-0 text-xs font-mono text-white focus:outline-none cursor-pointer"
                             >
-                              <option value="auto" className="bg-[#0C2E20]">Auto</option>
+                              <option value="auto" className="bg-[#121B16]">Auto</option>
                               {streamQualityOptions.map((o) => (
-                                <option key={o.label} value={o.label} className="bg-[#0C2E20]">
+                                <option key={o.label} value={o.label} className="bg-[#121B16]">
                                   {o.label}
                                 </option>
                               ))}
@@ -4313,10 +4313,10 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                               className="bg-transparent border-0 p-0 text-xs font-mono text-white focus:outline-none cursor-pointer"
                             >
                               {availableMp4Qualities.length > 1 && (
-                                <option value="auto" className="bg-[#0C2E20]">Auto</option>
+                                <option value="auto" className="bg-[#121B16]">Auto</option>
                               )}
                               {availableMp4Qualities.map((label) => (
-                                <option key={label} value={label} className="bg-[#0C2E20]">
+                                <option key={label} value={label} className="bg-[#121B16]">
                                   {label}
                                 </option>
                               ))}
@@ -4377,7 +4377,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       onClick={() => handleAudioTrackChange('dub')}
                       className={`p-0 bg-transparent border-0 text-xs font-semibold transition-colors ${
                         resolvedAudioTrack === 'dub'
-                          ? 'text-sky-400 underline underline-offset-4 cursor-pointer'
+                          ? 'text-emerald-400 underline underline-offset-4 cursor-pointer'
                           : hasDubStream
                           ? 'text-slate-300 hover:text-white cursor-pointer'
                           : 'text-slate-500 cursor-not-allowed'
@@ -4402,7 +4402,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/25'
                         : activeOfflineDl
                           ? 'bg-madder-600/20 border-madder-500 text-madder-300 hover:bg-madder-600/30'
-                          : 'bg-[#0C2E20] border-emerald-400/20 text-slate-200 hover:border-madder-500/70 hover:text-white'
+                          : 'bg-[#121B16] border-emerald-400/20 text-slate-200 hover:border-madder-500/70 hover:text-white'
                     }`}
                   >
                     {activeOfflineDl ? (
@@ -4499,7 +4499,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                   </span>
                 )}
                 {unreadChatCount > 0 && sidebarTab !== 'party' && (
-                  <span className="text-[10px] font-bold text-sky-400">
+                  <span className="text-[10px] font-bold text-emerald-400">
                     · {unreadChatCount}
                   </span>
                 )}
@@ -4566,7 +4566,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           ? 'Sorted Lowest to Highest — click to reverse'
                           : 'Sorted Highest to Lowest — click to reverse'
                       }
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#0C2E20] border border-emerald-400/20 hover:border-madder-500/60 text-[11px] font-medium text-slate-300 hover:text-white transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#121B16] border border-emerald-400/20 hover:border-madder-500/60 text-[11px] font-medium text-slate-300 hover:text-white transition-colors cursor-pointer"
                     >
                       {episodeSortOrder === 'asc' ? (
                         <>
@@ -4602,8 +4602,8 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                             isSelected
                               ? 'bg-madder-600/20 border-madder-500 text-madder-300'
                               : isPlayingSeason
-                              ? 'bg-[#0C2E20] border-madder-500/35 text-slate-200 hover:text-white'
-                              : 'bg-[#0C2E20] border-emerald-400/20 text-slate-400 hover:text-white'
+                              ? 'bg-[#121B16] border-madder-500/35 text-slate-200 hover:text-white'
+                              : 'bg-[#121B16] border-emerald-400/20 text-slate-400 hover:text-white'
                           }`}
                         >
                           {s.title}{' '}
@@ -4624,7 +4624,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       onChange={(e) => setEpisodeSearch(e.target.value)}
                       placeholder="Search episode # or title..."
                       aria-label="Search episodes in season"
-                      className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-[#0C2E20] border border-emerald-400/20 focus:border-madder-500/70 focus:outline-none text-xs text-white placeholder:text-slate-500"
+                      className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-[#121B16] border border-emerald-400/20 focus:border-madder-500/70 focus:outline-none text-xs text-white placeholder:text-slate-500"
                     />
                     {episodeSearch && (
                       <button
@@ -4649,7 +4649,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           className={`shrink-0 px-2 py-0.5 rounded text-[10px] font-mono border transition-colors cursor-pointer ${
                             idx === sidebarRangeIndex
                               ? 'bg-madder-600/20 border-madder-500 text-madder-300'
-                              : 'bg-[#0C2E20] border-emerald-400/20 text-slate-400 hover:text-white'
+                              : 'bg-[#121B16] border-emerald-400/20 text-slate-400 hover:text-white'
                           }`}
                         >
                           {r.label}
@@ -4697,7 +4697,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           className={`w-full flex items-center gap-3 py-2.5 px-1.5 rounded-lg bg-transparent border-0 text-left transition-colors cursor-pointer ${
                             active
                               ? 'bg-madder-600/15 text-madder-400'
-                              : 'hover:bg-[#0C2E20]/75 hover:text-madder-300'
+                              : 'hover:bg-[#121B16]/75 hover:text-madder-300'
                           }`}
                         >
                           <img
@@ -4705,7 +4705,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                             alt={ep.title}
                             loading="lazy"
                             referrerPolicy="no-referrer"
-                            className="w-20 h-12 rounded-md object-cover shrink-0 bg-[#0C2E20]"
+                            className="w-20 h-12 rounded-md object-cover shrink-0 bg-[#121B16]"
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-1">
@@ -4747,7 +4747,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
           role="dialog"
           aria-modal="true"
           aria-label="Manage Authorized Video Source"
-          className="fixed inset-0 z-50 bg-[#020B08]/80 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-[#020303]/80 backdrop-blur-sm flex items-center justify-center p-4"
         >
           <form
             onSubmit={async (e) => {
@@ -4760,7 +4760,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                 setSavingSource(false);
               }
             }}
-            className="max-w-lg w-full bg-[#04140E]/95 backdrop-blur-md p-6 space-y-4"
+            className="max-w-lg w-full bg-[#050706]/95 backdrop-blur-md p-6 space-y-4"
           >
             <h2 className="font-display text-xl font-bold text-white">
               Authorized Video Source — Ep. {episode.episodeNumber}
@@ -4781,9 +4781,9 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                 }
                 className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
               >
-                <option value="mp4" className="bg-[#082117]">Authorized MP4 Stream</option>
-                <option value="embed" className="bg-[#082117]">Authorized Streaming Embed</option>
-                <option value="unavailable" className="bg-[#082117]">Mark Unavailable (Licensing Pending)</option>
+                <option value="mp4" className="bg-[#0A0F0D]">Authorized MP4 Stream</option>
+                <option value="embed" className="bg-[#0A0F0D]">Authorized Streaming Embed</option>
+                <option value="unavailable" className="bg-[#0A0F0D]">Mark Unavailable (Licensing Pending)</option>
               </select>
             </div>
 
@@ -5089,7 +5089,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       setSavingSkipOverride(false);
                     }
                   }}
-                  className="p-0 bg-transparent border-0 text-xs font-semibold text-sky-400 hover:text-sky-300 cursor-pointer"
+                  className="p-0 bg-transparent border-0 text-xs font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer"
                 >
                   {savingSkipOverride ? 'Saving...' : 'Save Skip Timestamps'}
                 </button>

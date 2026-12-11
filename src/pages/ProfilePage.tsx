@@ -441,7 +441,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
 
   if (!loading && !firebaseUser) {
     return (
-      <main className="min-h-screen bg-[#04140E] pt-28 pb-24 px-4">
+      <main className="min-h-screen bg-[#050706] pt-28 pb-24 px-4">
         <div className="max-w-xl mx-auto py-8 text-center space-y-6">
           <div className="space-y-3">
             <h1 className="font-display text-2xl font-bold text-white">Member Profile</h1>
@@ -459,7 +459,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               <button
                 type="button"
                 onClick={() => onNavigate('/register')}
-                className="px-5 py-2.5 rounded-lg border border-emerald-400/25 bg-[#082117] hover:bg-[#0C2E20] text-sm font-medium text-white cursor-pointer transition-colors"
+                className="px-5 py-2.5 rounded-lg border border-emerald-400/25 bg-[#0A0F0D] hover:bg-[#121B16] text-sm font-medium text-white cursor-pointer transition-colors"
               >
                 Create Account
               </button>
@@ -473,11 +473,11 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
             onOpenDownloads={() => onNavigate('/downloads')}
           />
 
-          <section className="rounded-2xl border border-emerald-400/20 bg-[#082117] p-5 text-left flex items-center justify-between gap-4">
+          <section className="rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] p-5 text-left flex items-center justify-between gap-4">
             <div className="min-w-0 space-y-1">
-              <h2 className="font-display text-base font-semibold text-white">Share Sora</h2>
+              <h2 className="font-display text-base font-semibold text-white">Share Sora Two</h2>
               <p className="text-xs text-slate-400">
-                Invite friends to stream anime, read manga, and explore novels on Sora.
+                Invite friends to stream anime, read manga, and explore novels on Sora Two.
               </p>
             </div>
             <button
@@ -494,7 +494,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
         <ShareAppModal
           open={shareModalOpen}
           onClose={() => setShareModalOpen(false)}
-          onCopied={() => notify('success', 'Sora link copied to clipboard.')}
+          onCopied={() => notify('success', 'Sora Two link copied to clipboard.')}
         />
       </main>
     );
@@ -550,7 +550,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
   };
 
   return (
-    <main className="min-h-screen bg-[#04140E] pt-20 sm:pt-24 pb-20 lg:pb-16">
+    <main className="min-h-screen bg-[#050706] pt-20 sm:pt-24 pb-20 lg:pb-16">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-8 space-y-8">
         {/* Profile Header */}
         <section className="py-4 border-b border-emerald-400/15 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
@@ -588,7 +588,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-                  {profile?.displayName || 'Sora Member'}
+                  {profile?.displayName || 'Sora Two Member'}
                 </h1>
                 {isVerifiedStudent && (
                   <span
@@ -611,7 +611,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                 )}
                 {!canAccessAdminConsole && !isVerifiedStudent && studentVerificationStatus !== 'pending' && (
                   <span className="text-[11px] font-medium text-slate-400">
-                    Sora Member
+                    Sora Two Member
                   </span>
                 )}
               </div>
@@ -629,7 +629,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
             <button
               type="button"
               onClick={() => setShareModalOpen(true)}
-              className="inline-flex items-center gap-2 rounded-lg border border-emerald-400/25 bg-[#082117] hover:bg-[#0C2E20] px-3.5 py-2 text-xs sm:text-sm font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-lg border border-emerald-400/25 bg-[#0A0F0D] hover:bg-[#121B16] px-3.5 py-2 text-xs sm:text-sm font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
             >
               <Share2 className="w-4 h-4 text-madder-400" />
               <span>Share App</span>
@@ -686,7 +686,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
 
         {/* Device Storage & Share Cards */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <section className="rounded-2xl border border-emerald-500/25 bg-[#072118]/85 p-5 flex items-center justify-between gap-4">
+          <section className="rounded-2xl border border-emerald-500/25 bg-[#0A0F0D]/85 p-5 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
               <span className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
                 <HardDrive className="w-5 h-5 text-emerald-400" />
@@ -706,13 +706,13 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                             {formatOfflineBytes(ds.availableBytes)} available
                           </span>{' '}
                           ({formatOfflineBytes(storageSummary.browserUsageBytes || 0)} used ·{' '}
-                          {formatOfflineBytes(storageSummary.totalOfflineBytes)} in Sora)
+                          {formatOfflineBytes(storageSummary.totalOfflineBytes)} in Sora Two)
                         </>
                       );
                     }
                     return (
                       <>
-                        Sora offline storage used:{' '}
+                        Sora Two offline storage used:{' '}
                         <span className="text-emerald-300 font-semibold">
                           {formatOfflineBytes(storageSummary.totalOfflineBytes)}
                         </span>
@@ -733,27 +733,27 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                       ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                   }, 60);
                 }}
-                className="px-3 py-2 rounded-xl border border-emerald-400/25 bg-[#04140E] hover:bg-[#0C2E20] text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
+                className="px-3 py-2 rounded-xl border border-emerald-400/25 bg-[#050706] hover:bg-[#121B16] text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
               >
                 Storage Usage
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('/downloads')}
-                className="px-3.5 py-2 rounded-xl border border-emerald-400/25 bg-[#0C2E20] hover:bg-[#113D2B] text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+                className="px-3.5 py-2 rounded-xl border border-emerald-400/25 bg-[#121B16] hover:bg-[#18251E] text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
               >
                 Downloads
               </button>
             </div>
           </section>
 
-          <section className="rounded-2xl border border-emerald-400/20 bg-[#082117] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <section className="rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
               <BrandLogo size={38} />
               <div className="min-w-0">
-                <h2 className="font-display text-base font-bold text-white">Share Sora with Friends</h2>
+                <h2 className="font-display text-base font-bold text-white">Share Sora Two with Friends</h2>
                 <p className="text-xs text-slate-400">
-                  Send the official Sora link via WhatsApp, Telegram, X, Facebook, Messages, or copy it directly.
+                  Send the official Sora Two link via WhatsApp, Telegram, X, Facebook, Messages, or copy it directly.
                 </p>
               </div>
             </div>
@@ -797,7 +797,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                   key={`${item.manga.id}-${item.chapterId}`}
                   className="group w-[205px] sm:w-[280px] shrink-0"
                 >
-                  <div className="relative aspect-video rounded-xl bg-[#0C2E20] overflow-hidden border border-emerald-400/15 group-hover:border-madder-500/55 transition-colors">
+                  <div className="relative aspect-video rounded-xl bg-[#121B16] overflow-hidden border border-emerald-400/15 group-hover:border-madder-500/55 transition-colors">
                     <img
                       src={item.manga.bannerImage || item.manga.coverImage}
                       alt={`${item.manga.title} Chapter ${item.chapterNumber}`}
@@ -876,7 +876,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                   key={`${novel.id}-${progress.chapterId}`}
                   className="group w-[220px] sm:w-[290px] shrink-0"
                 >
-                  <div className="relative aspect-video rounded-xl bg-[#0C2E20] overflow-hidden border border-emerald-400/15 group-hover:border-madder-500/55 transition-colors">
+                  <div className="relative aspect-video rounded-xl bg-[#121B16] overflow-hidden border border-emerald-400/15 group-hover:border-madder-500/55 transition-colors">
                     <img
                       src={novel.bannerUrl || novel.coverUrl}
                       alt={`${novel.title} Chapter ${progress.chapterNumber}`}
@@ -1049,13 +1049,13 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
         {activeSection === 'membership' && (
           <div className="max-w-2xl space-y-6">
             {/* Primary Card: Become a Premium Member */}
-            <section className="rounded-2xl border border-emerald-400/15 bg-[#082117] p-6 sm:p-7 space-y-6">
+            <section className="rounded-2xl border border-emerald-400/15 bg-[#0A0F0D] p-6 sm:p-7 space-y-6">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="flex items-start gap-3.5">
                   <BrandLogo size={38} />
                   <div>
                     <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-400">
-                      Sora Premium
+                      Sora Two Premium
                     </span>
                     <h2 className="mt-0.5 font-display text-xl sm:text-2xl font-bold text-white">
                       Become a Premium Member
@@ -1073,7 +1073,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                     value={selectedCountry}
                     onChange={(e) => setSelectedCountry(e.target.value)}
                     aria-label="Select billing country for local currency pricing"
-                    className="rounded-xl border border-emerald-400/20 bg-[#0C2E20] px-3 py-1.5 text-xs font-semibold text-white focus:border-madder-500 focus:outline-none"
+                    className="rounded-xl border border-emerald-400/20 bg-[#121B16] px-3 py-1.5 text-xs font-semibold text-white focus:border-madder-500 focus:outline-none"
                   >
                     {SUPPORTED_PRICING_COUNTRIES.map((c) => (
                       <option key={c.countryCode} value={c.countryCode}>
@@ -1085,7 +1085,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               </div>
 
               {/* Dynamic Regional Price Box */}
-              <div className="rounded-xl border border-emerald-500/35 bg-[#0C2E20]/90 p-5">
+              <div className="rounded-xl border border-emerald-500/35 bg-[#121B16]/90 p-5">
                 <div className="flex items-baseline justify-between gap-4">
                   <div>
                     <p className="text-xs font-bold uppercase tracking-wider text-emerald-300">
@@ -1122,7 +1122,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                     value={premiumNote}
                     onChange={(e) => setPremiumNote(e.target.value)}
                     placeholder="Billing preference or account note..."
-                    className="w-full rounded-xl border border-emerald-400/20 bg-[#082117] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-madder-500 focus:outline-none"
+                    className="w-full rounded-xl border border-emerald-400/20 bg-[#0A0F0D] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-madder-500 focus:outline-none"
                   />
                 </div>
 
@@ -1152,7 +1152,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                   {myPremiumApps.slice(0, 3).map((app) => (
                     <div
                       key={app.id}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-emerald-400/15 bg-[#082117] px-3.5 py-2.5 text-xs"
+                      className="flex items-center justify-between gap-3 rounded-xl border border-emerald-400/15 bg-[#0A0F0D] px-3.5 py-2.5 text-xs"
                     >
                       <div>
                         <p className="font-semibold text-white">
@@ -1202,7 +1202,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               isVerifiedStudent ||
               studentVerificationStatus === 'pending' ||
               studentVerificationStatus === 'rejected') && (
-              <section className="rounded-2xl border border-emerald-400/15 bg-[#082117] p-6 space-y-5">
+              <section className="rounded-2xl border border-emerald-400/15 bg-[#0A0F0D] p-6 space-y-5">
                 <div className="flex items-center gap-3">
                   <BrandLogo size={28} variant="mark" />
                   <div>
@@ -1210,13 +1210,13 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                       Jaystarbliss Studios Student Access
                     </h3>
                     <p className="text-xs text-slate-400">
-                      Verified students receive the Sora Student badge attached to their account and free unlimited access.
+                      Verified students receive the Sora Two Student badge attached to their account and free unlimited access.
                     </p>
                   </div>
                 </div>
 
                 {/* Status Banner */}
-                <div className="rounded-xl border border-emerald-400/15 bg-[#0C2E20] p-4">
+                <div className="rounded-xl border border-emerald-400/15 bg-[#121B16] p-4">
                   <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
                     Student Access Status
                   </p>
@@ -1227,7 +1227,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                         Verified Student Badge Active (Unlimited Daily Episodes)
                       </p>
                       <p className="text-xs text-slate-400">
-                        Your Sora Student badge is attached to your account. Enjoy free unlimited streaming.
+                        Your Sora Two Student badge is attached to your account. Enjoy free unlimited streaming.
                       </p>
                     </div>
                   ) : studentVerificationStatus === 'pending' ? (
@@ -1237,7 +1237,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                         Access Request Pending Admin Review
                       </p>
                       <p className="text-xs text-slate-400">
-                        Your account remains active with full standard Sora access while an administrator reviews your request.
+                        Your account remains active with full standard Sora Two access while an administrator reviews your request.
                       </p>
                     </div>
                   ) : studentVerificationStatus === 'rejected' ? (
@@ -1256,7 +1256,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                     </div>
                   ) : (
                     <p className="mt-1.5 text-xs text-slate-300">
-                      Submit your student details below to request free Premium access and your Sora Student badge.
+                      Submit your student details below to request free Premium access and your Sora Two Student badge.
                     </p>
                   )}
                 </div>
@@ -1277,7 +1277,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                         value={studentFullName}
                         onChange={(e) => setStudentFullName(e.target.value)}
                         placeholder="e.g. Chinedu Okafor"
-                        className="w-full rounded-xl border border-emerald-400/20 bg-[#082117] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-madder-500 focus:outline-none"
+                        className="w-full rounded-xl border border-emerald-400/20 bg-[#0A0F0D] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-madder-500 focus:outline-none"
                       />
                     </div>
 
@@ -1295,7 +1295,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                         value={studentIdOrCohort}
                         onChange={(e) => setStudentIdOrCohort(e.target.value)}
                         placeholder="e.g. JSB-2026-SWE-042 or student email"
-                        className="w-full rounded-xl border border-emerald-400/20 bg-[#082117] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-madder-500 focus:outline-none"
+                        className="w-full rounded-xl border border-emerald-400/20 bg-[#0A0F0D] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-madder-500 focus:outline-none"
                       />
                     </div>
 
@@ -1312,7 +1312,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                         value={studentNote}
                         onChange={(e) => setStudentNote(e.target.value)}
                         placeholder="Program track, instructor name, or cohort details..."
-                        className="w-full rounded-xl border border-emerald-400/20 bg-[#082117] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-madder-500 focus:outline-none"
+                        className="w-full rounded-xl border border-emerald-400/20 bg-[#0A0F0D] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-madder-500 focus:outline-none"
                       />
                     </div>
 
@@ -1571,12 +1571,12 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                     onChange={(e) => setPreferredQuality(e.target.value as VideoQuality)}
                     className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500 cursor-pointer"
                   >
-                    <option value="auto" className="bg-[#082117]">Auto (Adaptive Connection Quality)</option>
-                    <option value="1080p" className="bg-[#082117]">1080p Full HD</option>
-                    <option value="720p" className="bg-[#082117]">720p HD</option>
-                    <option value="480p" className="bg-[#082117]">480p Standard</option>
-                    <option value="360p" className="bg-[#082117]">360p Low Data</option>
-                    <option value="240p" className="bg-[#082117]">240p Ultra Data Saver</option>
+                    <option value="auto" className="bg-[#0A0F0D]">Auto (Adaptive Connection Quality)</option>
+                    <option value="1080p" className="bg-[#0A0F0D]">1080p Full HD</option>
+                    <option value="720p" className="bg-[#0A0F0D]">720p HD</option>
+                    <option value="480p" className="bg-[#0A0F0D]">480p Standard</option>
+                    <option value="360p" className="bg-[#0A0F0D]">360p Low Data</option>
+                    <option value="240p" className="bg-[#0A0F0D]">240p Ultra Data Saver</option>
                   </select>
                 </div>
 
@@ -1634,7 +1634,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
       <ShareAppModal
         open={shareModalOpen}
         onClose={() => setShareModalOpen(false)}
-        onCopied={() => notify('success', 'Sora link copied to clipboard.')}
+        onCopied={() => notify('success', 'Sora Two link copied to clipboard.')}
       />
     </main>
   );

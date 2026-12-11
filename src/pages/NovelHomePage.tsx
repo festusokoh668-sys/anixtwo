@@ -110,7 +110,7 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
   }, [novelCatalog, filters, hasActiveRemoteQuery, remoteResults]);
 
   return (
-    <main className="min-h-screen bg-[#04140E] text-white pb-20">
+    <main className="min-h-screen bg-[#050706] text-white pb-20">
       {/* Category Switcher Bar */}
       <div className="pt-24 pb-4 px-4 sm:px-8 max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <MediaCategorySwitcher active="novels" onNavigate={onNavigate} />
@@ -122,13 +122,13 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
       {/* Featured Novel Hero */}
       {featuredNovel && (
         <section className="max-w-7xl mx-auto px-4 sm:px-8 mb-10">
-          <div className="relative rounded-3xl overflow-hidden border border-emerald-400/20 bg-[#082117] shadow-2xl">
+          <div className="relative rounded-3xl overflow-hidden border border-emerald-400/20 bg-[#0A0F0D] shadow-2xl">
             <img
               src={featuredNovel.bannerUrl || featuredNovel.coverUrl}
               alt={featuredNovel.title}
               className="absolute inset-0 w-full h-full object-cover opacity-35"
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#082117] via-black/45 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#0A0F0D] via-black/45 to-transparent" />
             <div className="relative p-6 sm:p-10 flex flex-col md:flex-row items-start md:items-center gap-6 md:gap-8">
               <img
                 src={featuredNovel.coverUrl}
@@ -176,7 +176,7 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                     <button
                       type="button"
                       onClick={() => onNavigate(`/anime/${featuredNovel.linkedAnimeSlug}`)}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0C2E20]/75 hover:bg-white/10 border border-emerald-400/20 text-sm font-medium text-slate-200 transition-colors"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#121B16]/75 hover:bg-white/10 border border-emerald-400/20 text-sm font-medium text-slate-200 transition-colors"
                     >
                       <Play className="w-4 h-4" />
                       Anime Adaptation
@@ -205,7 +205,7 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                 key={novel.id}
                 type="button"
                 onClick={() => onNavigate(`/read-novel/${novel.slug}/${progress.chapterId}`)}
-                className="group w-72 sm:w-80 shrink-0 text-left rounded-2xl border border-emerald-400/20 bg-[#082117] hover:border-madder-500/40 p-3.5 flex items-center gap-3.5 transition-all"
+                className="group w-72 sm:w-80 shrink-0 text-left rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] hover:border-madder-500/40 p-3.5 flex items-center gap-3.5 transition-all"
               >
                 <img
                   src={novel.coverUrl}
@@ -237,7 +237,7 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
 
       {/* Search & Filter Toolbar */}
       <section className="max-w-7xl mx-auto px-4 sm:px-8 mb-8">
-        <div className="rounded-2xl border border-emerald-400/20 bg-[#082117] p-4 space-y-4">
+        <div className="rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] p-4 space-y-4">
           <div className="flex flex-col md:flex-row gap-3">
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -246,7 +246,7 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                 value={filters.query}
                 onChange={(e) => setFilters((prev) => ({ ...prev, query: e.target.value }))}
                 placeholder="Search novels by title, author, or keyword..."
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#0C2E20]/75 border border-emerald-400/20 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-madder-500"
+                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-madder-500"
               />
             </div>
 
@@ -257,13 +257,13 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                   aria-label="Filter by genre"
                   value={filters.genre}
                   onChange={(e) => setFilters((prev) => ({ ...prev, genre: e.target.value }))}
-                  className="px-3 py-2.5 rounded-xl bg-[#0C2E20]/75 border border-emerald-400/20 text-xs font-medium text-slate-200 focus:outline-none focus:border-madder-500"
+                  className="px-3 py-2.5 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-xs font-medium text-slate-200 focus:outline-none focus:border-madder-500"
                 >
-                  <option value="All" className="bg-[#082117]">
+                  <option value="All" className="bg-[#0A0F0D]">
                     All Genres
                   </option>
                   {ALL_NOVEL_GENRES.map((genre) => (
-                    <option key={genre} value={genre} className="bg-[#082117]">
+                    <option key={genre} value={genre} className="bg-[#0A0F0D]">
                       {genre}
                     </option>
                   ))}
@@ -279,18 +279,18 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                     status: e.target.value as 'All' | NovelPublicationStatus,
                   }))
                 }
-                className="px-3 py-2.5 rounded-xl bg-[#0C2E20]/75 border border-emerald-400/20 text-xs font-medium text-slate-200 focus:outline-none focus:border-madder-500"
+                className="px-3 py-2.5 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-xs font-medium text-slate-200 focus:outline-none focus:border-madder-500"
               >
-                <option value="All" className="bg-[#082117]">
+                <option value="All" className="bg-[#0A0F0D]">
                   All Status
                 </option>
-                <option value="Ongoing" className="bg-[#082117]">
+                <option value="Ongoing" className="bg-[#0A0F0D]">
                   Ongoing
                 </option>
-                <option value="Completed" className="bg-[#082117]">
+                <option value="Completed" className="bg-[#0A0F0D]">
                   Completed
                 </option>
-                <option value="Hiatus" className="bg-[#082117]">
+                <option value="Hiatus" className="bg-[#0A0F0D]">
                   Hiatus
                 </option>
               </select>
@@ -301,18 +301,18 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                 onChange={(e) =>
                   setFilters((prev) => ({ ...prev, sortBy: e.target.value as NovelSortOption }))
                 }
-                className="px-3 py-2.5 rounded-xl bg-[#0C2E20]/75 border border-emerald-400/20 text-xs font-medium text-slate-200 focus:outline-none focus:border-madder-500"
+                className="px-3 py-2.5 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-xs font-medium text-slate-200 focus:outline-none focus:border-madder-500"
               >
-                <option value="popularity" className="bg-[#082117]">
+                <option value="popularity" className="bg-[#0A0F0D]">
                   Most Popular
                 </option>
-                <option value="rating" className="bg-[#082117]">
+                <option value="rating" className="bg-[#0A0F0D]">
                   Highest Rated
                 </option>
-                <option value="newest" className="bg-[#082117]">
+                <option value="newest" className="bg-[#0A0F0D]">
                   Newest Release
                 </option>
-                <option value="title" className="bg-[#082117]">
+                <option value="title" className="bg-[#0A0F0D]">
                   Title A–Z
                 </option>
               </select>
@@ -340,7 +340,7 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
         </div>
 
         {filteredNovels.length === 0 ? (
-          <div className="rounded-2xl border border-emerald-400/20 bg-[#082117] p-12 text-center space-y-3">
+          <div className="rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] p-12 text-center space-y-3">
             <BookText className="w-10 h-10 text-slate-500 mx-auto" />
             <p className="text-base font-semibold text-white">No novels match your filter</p>
             <p className="text-sm text-slate-400">
@@ -365,9 +365,9 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                   key={novel.id}
                   type="button"
                   onClick={() => onNavigate(`/novel/${novel.slug}`)}
-                  className="group text-left flex flex-col rounded-2xl border border-emerald-400/20 bg-[#082117] overflow-hidden hover:border-madder-500/45 hover:-translate-y-1 transition-all duration-200"
+                  className="group text-left flex flex-col rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] overflow-hidden hover:border-madder-500/45 hover:-translate-y-1 transition-all duration-200"
                 >
-                  <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#0C2E20]/75">
+                  <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#121B16]/75">
                     <img
                       src={novel.coverUrl}
                       alt={novel.title}
@@ -375,10 +375,10 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-                    <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-[#020B08]/80 backdrop-blur-sm text-[10px] font-mono uppercase text-slate-200 border border-emerald-400/20">
+                    <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-[#020303]/80 backdrop-blur-sm text-[10px] font-mono uppercase text-slate-200 border border-emerald-400/20">
                       {novel.status}
                     </div>
-                    <div className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-[#020B08]/80 backdrop-blur-sm text-[11px] font-mono text-amber-400 inline-flex items-center gap-1 border border-emerald-400/20">
+                    <div className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-[#020303]/80 backdrop-blur-sm text-[11px] font-mono text-amber-400 inline-flex items-center gap-1 border border-emerald-400/20">
                       <Star className="w-3 h-3 fill-amber-400" />
                       {novel.rating.toFixed(1)}
                     </div>

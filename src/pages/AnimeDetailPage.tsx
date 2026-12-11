@@ -354,7 +354,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
 
   if (!anime && loadingExternal) {
     return (
-      <main className="min-h-screen bg-[#04140E] pt-28 pb-16 px-4 flex items-center justify-center">
+      <main className="min-h-screen bg-[#050706] pt-28 pb-16 px-4 flex items-center justify-center">
         <div className="text-center space-y-3">
           <Loader2 className="w-9 h-9 text-madder-400 animate-spin mx-auto" />
           <p className="text-sm font-mono text-slate-300">Loading official anime metadata...</p>
@@ -365,11 +365,11 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
 
   if (!anime) {
     return (
-      <main className="min-h-screen bg-[#04140E] pt-28 pb-16 px-4">
+      <main className="min-h-screen bg-[#050706] pt-28 pb-16 px-4">
         <div className="max-w-xl mx-auto py-10 text-center space-y-4">
           <h1 className="font-display text-2xl font-bold text-white">Anime Not Found</h1>
           <p className="text-sm text-slate-400">
-            The requested title could not be located in the Sora catalog.
+            The requested title could not be located in the Sora Two catalog.
           </p>
           <button
             type="button"
@@ -510,9 +510,9 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
   };
 
   return (
-    <main className="min-h-screen bg-[#04140E] pb-20 lg:pb-16">
+    <main className="min-h-screen bg-[#050706] pb-20 lg:pb-16">
       {/* Cinematic Cover Banner */}
-      <div className="relative w-full h-[200px] sm:h-[440px] overflow-hidden bg-[#082117]">
+      <div className="relative w-full h-[200px] sm:h-[440px] overflow-hidden bg-[#0A0F0D]">
         <img
           src={coverImgSrc}
           alt={anime.title}
@@ -524,14 +524,14 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
           }}
           className="w-full h-full object-cover object-center"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#04140E] via-black/20 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#050706] via-black/20 to-transparent" />
       </div>
 
       {/* Main Content Container */}
       <div className="max-w-[1440px] mx-auto px-4 sm:px-8 -mt-24 sm:-mt-56 relative z-10 space-y-12 sm:space-y-14">
         {/* Header Split: Poster + Details */}
         <section className="flex flex-col md:flex-row gap-5 sm:gap-8 items-start">
-          <div className="w-28 sm:w-56 shrink-0 rounded-2xl overflow-hidden border border-emerald-400/20 shadow-2xl bg-[#0C2E20]">
+          <div className="w-28 sm:w-56 shrink-0 rounded-2xl overflow-hidden border border-emerald-400/20 shadow-2xl bg-[#121B16]">
             <img
               src={posterImgSrc}
               alt={`${anime.title} poster`}
@@ -560,7 +560,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
 
             {/* Clean Unboxed Metadata */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm text-slate-300 font-mono tabular-nums">
-              <span className="text-sky-300 font-semibold">
+              <span className="text-emerald-300 font-semibold">
                 {ratingStats.averageRating.toFixed(1)} ★ ({ratingStats.totalCount.toLocaleString()})
               </span>
               <span aria-hidden="true">·</span>
@@ -622,7 +622,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                       onClick={() =>
                         onNavigate(`/watch/${anime.slug}/${primaryWatchEp.id}?audio=dub`)
                       }
-                      className="inline-flex items-center gap-2 p-0 bg-transparent border-0 text-sm font-semibold text-sky-300 hover:text-sky-200 transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-2 p-0 bg-transparent border-0 text-sm font-semibold text-emerald-300 hover:text-emerald-200 transition-colors cursor-pointer"
                     >
                       <span>Watch English Dub</span>
                     </button>
@@ -661,7 +661,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                     className="px-0 py-1.5 rounded-none bg-transparent border-0 text-sm font-medium text-madder-400 focus:outline-none cursor-pointer"
                   >
                     {Object.entries(STATUS_LABELS).map(([key, label]) => (
-                      <option key={key} value={key} className="bg-[#082117]">
+                      <option key={key} value={key} className="bg-[#0A0F0D]">
                         {label}
                       </option>
                     ))}
@@ -708,7 +708,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                   <button
                     type="button"
                     onClick={() => openBatchDownloader(anime)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#0C2E20] hover:bg-madder-600/30 border border-emerald-400/30 hover:border-madder-500/60 px-3 py-1.5 text-sm font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#121B16] hover:bg-madder-600/30 border border-emerald-400/30 hover:border-madder-500/60 px-3 py-1.5 text-sm font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
                   >
                     {activeForAnime.length > 0 ? (
                       <>
@@ -757,7 +757,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                       Original Manga Available
                     </span>
                     <h3 className="text-lg sm:text-xl font-display font-bold text-white">
-                      Read the {linkedManga.title} Manga on Sora
+                      Read the {linkedManga.title} Manga on Sora Two
                     </h3>
                     <p className="text-xs text-slate-300 font-mono">
                       By {linkedManga.author} · {linkedManga.totalChapters} Chapters · {linkedManga.publicationStatus} · ★ {linkedManga.communityRating.toFixed(1)}
@@ -808,7 +808,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                       Related Novel
                     </span>
                     <h3 className="text-lg sm:text-xl font-display font-bold text-white group-hover:text-madder-400 transition-colors">
-                      Read {novel.title} on Sora
+                      Read {novel.title} on Sora Two
                     </h3>
                     <p className="text-xs text-slate-300 font-mono">
                       By {novel.author}
@@ -861,7 +861,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                     onChange={(e) => setEpisodeSearch(e.target.value)}
                     placeholder="Search episode # or title..."
                     aria-label="Search episodes"
-                    className="w-full pl-9 pr-8 py-1.5 rounded-lg bg-[#0C2E20] border border-emerald-400/20 focus:border-madder-500/70 focus:outline-none text-xs text-white placeholder:text-slate-500"
+                    className="w-full pl-9 pr-8 py-1.5 rounded-lg bg-[#121B16] border border-emerald-400/20 focus:border-madder-500/70 focus:outline-none text-xs text-white placeholder:text-slate-500"
                   />
                   {episodeSearch && (
                     <button
@@ -878,7 +878,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                 <button
                   type="button"
                   onClick={() => setEpisodeSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0C2E20] border border-emerald-400/20 hover:border-madder-500/60 text-xs font-medium text-slate-200 hover:text-white transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#121B16] border border-emerald-400/20 hover:border-madder-500/60 text-xs font-medium text-slate-200 hover:text-white transition-colors cursor-pointer"
                 >
                   {episodeSortOrder === 'asc' ? (
                     <>
@@ -934,7 +934,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                     className={`shrink-0 px-2.5 py-1 rounded-md text-[11px] font-mono transition-colors cursor-pointer border ${
                       idx === episodeRangeIndex
                         ? 'bg-madder-600/20 border-madder-500 text-madder-300'
-                        : 'bg-[#0C2E20] border-emerald-400/20 text-slate-400 hover:text-white'
+                        : 'bg-[#121B16] border-emerald-400/20 text-slate-400 hover:text-white'
                     }`}
                   >
                     {r.label}
@@ -979,7 +979,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                         <button
                           type="button"
                           onClick={() => onNavigate(`/watch/${anime.slug}/${ep.id}`)}
-                          className="group/ep relative block w-full aspect-video rounded-lg bg-[#0C2E20] overflow-hidden border border-transparent hover:border-madder-500/60 transition-colors cursor-pointer text-left"
+                          className="group/ep relative block w-full aspect-video rounded-lg bg-[#121B16] overflow-hidden border border-transparent hover:border-madder-500/60 transition-colors cursor-pointer text-left"
                         >
                           <img
                             src={ep.thumbnail}
@@ -1118,8 +1118,8 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                 onChange={(e) => setReviewSort(e.target.value as 'newest' | 'highest')}
                 className="px-0 py-1 rounded-none bg-transparent border-0 text-xs font-medium text-white focus:outline-none cursor-pointer"
               >
-                <option value="newest" className="bg-[#082117]">Newest First</option>
-                <option value="highest" className="bg-[#082117]">Highest Rated</option>
+                <option value="newest" className="bg-[#0A0F0D]">Newest First</option>
+                <option value="highest" className="bg-[#0A0F0D]">Highest Rated</option>
               </select>
             </div>
           </div>
@@ -1147,7 +1147,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="font-display text-lg font-semibold text-white">Your Review</h3>
-                    <span className="font-mono tabular-nums text-sm font-semibold text-sky-300">
+                    <span className="font-mono tabular-nums text-sm font-semibold text-emerald-300">
                       {myReview.rating} / 10 ★
                     </span>
                   </div>
@@ -1192,7 +1192,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                   <div>
                     <span className="block text-xs text-slate-400 mb-2">
                       Your Score (1–10):{' '}
-                      <strong className="text-sky-300 font-mono tabular-nums">
+                      <strong className="text-emerald-300 font-mono tabular-nums">
                         {reviewRating}/10
                       </strong>
                     </span>
@@ -1301,7 +1301,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                         </div>
                       </div>
 
-                      <div className="inline-flex items-center gap-1 text-sm font-mono tabular-nums font-semibold text-sky-300 shrink-0">
+                      <div className="inline-flex items-center gap-1 text-sm font-mono tabular-nums font-semibold text-emerald-300 shrink-0">
                         <Star className="w-4 h-4 fill-current" />
                         <span>{rev.rating}/10</span>
                       </div>

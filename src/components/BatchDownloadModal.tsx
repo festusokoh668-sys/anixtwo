@@ -445,16 +445,16 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
       aria-modal="true"
       aria-labelledby="batch-download-title"
       onClick={closeBatchDownloader}
-      className="fixed inset-0 z-[95] flex items-start sm:items-center justify-center overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] bg-[#020B08]/85 backdrop-blur-sm p-2.5 sm:p-4"
+      className="fixed inset-0 z-[95] flex items-start sm:items-center justify-center overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] bg-[#020303]/85 backdrop-blur-sm p-2.5 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="my-auto w-full max-w-2xl rounded-2xl border border-emerald-400/20 bg-[#082117] shadow-2xl flex flex-col max-h-[calc(100dvh-1.25rem)] sm:max-h-[88dvh]"
+        className="my-auto w-full max-w-2xl rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] shadow-2xl flex flex-col max-h-[calc(100dvh-1.25rem)] sm:max-h-[88dvh]"
       >
         {/* Pinned Header */}
         <div className="shrink-0 px-4 sm:px-5 pt-4 pb-3.5 border-b border-emerald-400/15 flex items-start justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-16 rounded-lg overflow-hidden bg-[#0C2E20] border border-emerald-400/20 shrink-0">
+            <div className="w-11 h-16 rounded-lg overflow-hidden bg-[#121B16] border border-emerald-400/20 shrink-0">
               {anime.posterImage || anime.coverImage ? (
                 <img
                   src={anime.posterImage || anime.coverImage}
@@ -497,7 +497,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                 onNavigate('/downloads');
               }}
               aria-label="Open Downloads manager"
-              className="px-2.5 py-1.5 rounded-lg border border-emerald-400/20 bg-[#0C2E20] hover:bg-[#113D2B] text-[11px] font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+              className="px-2.5 py-1.5 rounded-lg border border-emerald-400/20 bg-[#121B16] hover:bg-[#18251E] text-[11px] font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
             >
               Downloads
             </button>
@@ -525,7 +525,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                   className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors border cursor-pointer ${
                     s.seasonNumber === (currentSeason?.seasonNumber ?? selectedSeason)
                       ? 'bg-madder-600/25 border-madder-500/60 text-madder-300'
-                      : 'bg-[#0C2E20]/70 border-emerald-400/15 text-slate-300 hover:text-white'
+                      : 'bg-[#121B16]/70 border-emerald-400/15 text-slate-300 hover:text-white'
                   }`}
                 >
                   {s.title} ({s.episodes.length})
@@ -535,7 +535,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
           )}
 
           {/* Quality & Audio Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#04140E]/80 border border-emerald-400/15 px-3 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#050706]/80 border border-emerald-400/15 px-3 py-2.5">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
                 Quality
@@ -549,7 +549,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                     className={`px-2 py-1 rounded text-[11px] font-mono font-semibold transition-colors border cursor-pointer ${
                       quality === q
                         ? 'bg-madder-600 text-white border-madder-500'
-                        : 'bg-[#0C2E20] text-slate-300 border-emerald-400/15 hover:text-white'
+                        : 'bg-[#121B16] text-slate-300 border-emerald-400/15 hover:text-white'
                     }`}
                   >
                     {q}
@@ -575,8 +575,8 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                     onClick={() => setAudioTrack(track)}
                     className={`px-2.5 py-1 rounded text-[11px] font-mono font-semibold uppercase transition-colors border cursor-pointer ${
                       audioTrack === track
-                        ? 'bg-sky-600/35 text-sky-200 border-sky-400/60'
-                        : 'bg-[#0C2E20] text-slate-300 border-emerald-400/15 hover:text-white'
+                        ? 'bg-emerald-600/35 text-emerald-200 border-emerald-400/60'
+                        : 'bg-[#121B16] text-slate-300 border-emerald-400/15 hover:text-white'
                     }`}
                   >
                     {track === 'sub' ? 'Sub' : 'Dub'}
@@ -601,7 +601,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                     className={`p-1.5 rounded border cursor-pointer ${
                       viewMode === 'grid'
                         ? 'bg-madder-600/25 border-madder-500/60 text-madder-300'
-                        : 'bg-[#0C2E20]/70 border-emerald-400/15 text-slate-400 hover:text-white'
+                        : 'bg-[#121B16]/70 border-emerald-400/15 text-slate-400 hover:text-white'
                     }`}
                   >
                     <LayoutGrid className="w-3.5 h-3.5" />
@@ -613,7 +613,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                     className={`p-1.5 rounded border cursor-pointer ${
                       viewMode === 'list'
                         ? 'bg-madder-600/25 border-madder-500/60 text-madder-300'
-                        : 'bg-[#0C2E20]/70 border-emerald-400/15 text-slate-400 hover:text-white'
+                        : 'bg-[#121B16]/70 border-emerald-400/15 text-slate-400 hover:text-white'
                     }`}
                   >
                     <List className="w-3.5 h-3.5" />
@@ -633,7 +633,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                       className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-mono font-semibold border transition-colors cursor-pointer ${
                         isActive
                           ? 'bg-madder-600 text-white border-madder-400 shadow-sm'
-                          : 'bg-[#0C2E20]/80 text-slate-300 border-emerald-400/20 hover:border-madder-500/50 hover:text-white'
+                          : 'bg-[#121B16]/80 text-slate-300 border-emerald-400/20 hover:border-madder-500/50 hover:text-white'
                       }`}
                     >
                       <span>{r.label}</span>
@@ -657,7 +657,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                   type="button"
                   onClick={handleToggleSelectRange}
                   disabled={selectableInActiveRange.length === 0}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0C2E20] hover:bg-[#113D2B] disabled:opacity-45 border border-emerald-400/25 text-xs font-semibold text-emerald-200 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#121B16] hover:bg-[#18251E] disabled:opacity-45 border border-emerald-400/25 text-xs font-semibold text-emerald-200 transition-colors cursor-pointer"
                 >
                   <CheckSquare className="w-3.5 h-3.5 text-madder-400" />
                   <span>
@@ -671,7 +671,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                   <button
                     type="button"
                     onClick={handleSelectFirstTen}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#0C2E20]/70 hover:bg-[#113D2B] border border-emerald-400/20 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg bg-[#121B16]/70 hover:bg-[#18251E] border border-emerald-400/20 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
                   >
                     +10 Episodes
                   </button>
@@ -719,7 +719,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                           ? 'bg-madder-950/70 border-madder-400/60 text-madder-300 cursor-default'
                           : selected
                           ? 'bg-madder-600 border-madder-400 text-white shadow-[0_0_12px_rgba(16,185,129,0.35)] cursor-pointer'
-                          : 'bg-[#0C2E20]/75 border-emerald-400/20 text-slate-200 hover:border-madder-400 hover:text-white cursor-pointer'
+                          : 'bg-[#121B16]/75 border-emerald-400/20 text-slate-200 hover:border-madder-400 hover:text-white cursor-pointer'
                       }`}
                     >
                       <span className="text-sm leading-tight">{ep.episodeNumber}</span>
@@ -739,7 +739,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                 })}
               </div>
             ) : (
-              <div className="divide-y divide-white/[0.06] rounded-xl border border-emerald-400/15 bg-[#04140E]/60">
+              <div className="divide-y divide-white/[0.06] rounded-xl border border-emerald-400/15 bg-[#050706]/60">
                 {activeRange.episodes.map((ep) => {
                   const saved = isEpisodeSaved(ep);
                   const active = getEpisodeActiveState(ep);
@@ -754,7 +754,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                       className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors bg-transparent border-0 ${
                         saved || active
                           ? 'opacity-80 cursor-default'
-                          : 'hover:bg-[#0C2E20]/60 cursor-pointer'
+                          : 'hover:bg-[#121B16]/60 cursor-pointer'
                       }`}
                     >
                       <div className="min-w-0 flex items-center gap-3">

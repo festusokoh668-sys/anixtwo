@@ -42,7 +42,7 @@ export function MobileBottomNav({ currentPath, onNavigate }: MobileBottomNavProp
   return (
     <nav
       aria-label="Mobile bottom navigation"
-      className="lg:hidden fixed bottom-0 inset-x-0 z-50 min-h-[56px] pb-[env(safe-area-inset-bottom)] bg-[#082117]/95 backdrop-blur-md border-t border-emerald-400/15 px-1 flex items-center"
+      className="lg:hidden fixed bottom-0 inset-x-0 z-50 min-h-[56px] pb-[env(safe-area-inset-bottom)] bg-[#0A0F0D]/95 backdrop-blur-md border-t border-emerald-400/15 px-1 flex items-center"
     >
       {MOBILE_TABS.map((tab) => {
         const Icon = tab.icon;

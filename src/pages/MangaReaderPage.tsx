@@ -103,7 +103,7 @@ const ReaderPageImage = React.memo(function ReaderPageImage({
     }
   };
 
-  const placeholderBg = isLightTheme ? 'bg-slate-200/70 text-slate-600' : 'bg-[#0C2E20] text-slate-400';
+  const placeholderBg = isLightTheme ? 'bg-slate-200/70 text-slate-600' : 'bg-[#121B16] text-slate-400';
 
   return (
     <div
@@ -292,7 +292,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
     if (wantsOffline && !isInstalled && !offlineGatePromptedRef.current) {
       offlineGatePromptedRef.current = true;
       requirePWAForOffline(
-        'Install the Sora app to read downloaded manga chapters offline inside the platform.'
+        'Install the Sora Two app to read downloaded manga chapters offline inside the platform.'
       );
     }
   }, [isOnline, isInstalled, requirePWAForOffline]);
@@ -1039,7 +1039,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
 
   if (!manga && loadingExternal) {
     return (
-      <div className="min-h-screen bg-[#04140E] flex flex-col items-center justify-center p-6 text-center space-y-3">
+      <div className="min-h-screen bg-[#050706] flex flex-col items-center justify-center p-6 text-center space-y-3">
         <Loader2 className="w-9 h-9 text-madder-400 animate-spin" />
         <p className="text-sm font-mono text-slate-300">Loading chapter reader...</p>
       </div>
@@ -1048,7 +1048,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
 
   if (!manga || !activeChapter) {
     return (
-      <div className="min-h-screen bg-[#04140E] flex flex-col items-center justify-center p-6 text-center space-y-4">
+      <div className="min-h-screen bg-[#050706] flex flex-col items-center justify-center p-6 text-center space-y-4">
         <BookOpen className="w-16 h-16 text-slate-600" />
         <h1 className="text-xl font-bold text-white">Chapter Not Found</h1>
         <button
@@ -1063,7 +1063,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
   }
 
   const isLightTheme = readerSettings.theme === 'light';
-  const themeClass = isLightTheme ? 'bg-[#F8FAFC] text-slate-900' : 'bg-[#04140E] text-slate-100';
+  const themeClass = isLightTheme ? 'bg-[#F8FAFC] text-slate-900' : 'bg-[#050706] text-slate-100';
 
   const activeChapterKey = buildOfflineChapterKey(manga.slug, activeChapter.id);
   const savedActiveChapter = getSavedChapter(manga.slug, activeChapter.id);
@@ -1086,7 +1086,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
         className={`fixed top-0 inset-x-0 z-40 transition-transform duration-200 backdrop-blur-md border-b ${
           isLightTheme
             ? 'bg-white/92 border-slate-200 text-slate-900'
-            : 'bg-[#082117]/92 border-emerald-400/20 text-white'
+            : 'bg-[#0A0F0D]/92 border-emerald-400/20 text-white'
         } ${controlsVisible ? 'translate-y-0' : '-translate-y-full'}`}
       >
         <div className="max-w-7xl mx-auto px-3 sm:px-4 h-12 sm:h-14 flex items-center justify-between gap-2 sm:gap-3">
@@ -1145,12 +1145,12 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
             >
               {sortedChapters.length > 0 ? (
                 sortedChapters.map((ch) => (
-                  <option key={ch.id} value={ch.id} className="bg-[#0C2E20] text-white">
+                  <option key={ch.id} value={ch.id} className="bg-[#121B16] text-white">
                     Ch. {ch.chapterNumber}: {ch.title}
                   </option>
                 ))
               ) : (
-                <option value={activeChapter.id} className="bg-[#0C2E20] text-white">
+                <option value={activeChapter.id} className="bg-[#121B16] text-white">
                   Ch. {activeChapter.chapterNumber}
                 </option>
               )}
@@ -1288,7 +1288,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
 
         {/* Settings Dropdown Drawer */}
         {showSettingsMenu && (
-          <div className="border-t border-emerald-400/20 p-4 bg-[#04140E]/95 text-slate-200">
+          <div className="border-t border-emerald-400/20 p-4 bg-[#050706]/95 text-slate-200">
             <div className="max-w-4xl mx-auto grid grid-cols-2 sm:grid-cols-2 gap-4 text-xs">
               {/* Theme */}
               <div>
@@ -1371,7 +1371,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
         {guestLockedChapter ? (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="text-center p-10 max-w-md my-12 space-y-4 rounded-2xl bg-[#082117] border border-emerald-400/20"
+            className="text-center p-10 max-w-md my-12 space-y-4 rounded-2xl bg-[#0A0F0D] border border-emerald-400/20"
           >
             <div className="w-12 h-12 rounded-full bg-madder-600/15 border border-madder-500/30 flex items-center justify-center mx-auto">
               <Lock className="w-5 h-5 text-madder-400" />
@@ -1397,7 +1397,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
               <button
                 type="button"
                 onClick={() => onNavigate(`/manga/${manga.slug}`)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0C2E20]/75 hover:bg-white/10 border border-emerald-400/20 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#121B16]/75 hover:bg-white/10 border border-emerald-400/20 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
               >
                 <span>Back to Manga</span>
               </button>
@@ -1450,7 +1450,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
                       className={`w-full my-6 sm:my-10 px-4 py-6 border-y text-center space-y-1.5 ${
                         isLightTheme
                           ? 'border-slate-200 bg-slate-100/80'
-                          : 'border-emerald-400/20 bg-[#082117]/90'
+                          : 'border-emerald-400/20 bg-[#0A0F0D]/90'
                       }`}
                     >
                       <p className="text-[11px] font-mono uppercase tracking-[0.2em] text-madder-400">
@@ -1587,7 +1587,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
         className={`fixed bottom-0 inset-x-0 z-40 transition-transform duration-200 backdrop-blur-md border-t ${
           isLightTheme
             ? 'bg-white/92 border-slate-200 text-slate-900'
-            : 'bg-[#082117]/92 border-emerald-400/20 text-white'
+            : 'bg-[#0A0F0D]/92 border-emerald-400/20 text-white'
         } ${controlsVisible ? 'translate-y-0' : 'translate-y-full'}`}
       >
         <div className="max-w-4xl mx-auto px-3 sm:px-4 h-12 sm:h-14 flex items-center justify-between gap-3 sm:gap-4">

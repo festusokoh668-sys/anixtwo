@@ -161,7 +161,7 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
 
   if (!loading && !firebaseUser) {
     return (
-      <main className="min-h-screen bg-[#04140E] pt-28 pb-20 px-4">
+      <main className="min-h-screen bg-[#050706] pt-28 pb-20 px-4">
         <div className="max-w-lg mx-auto py-8 text-center space-y-4">
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
             Your Personal Library
@@ -191,7 +191,7 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
   }
 
   return (
-    <main className="min-h-screen bg-[#04140E] pt-20 sm:pt-24 pb-20 lg:pb-16">
+    <main className="min-h-screen bg-[#050706] pt-20 sm:pt-24 pb-20 lg:pb-16">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-8 space-y-8">
         {/* Top Header & Media Section Toggle */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -258,7 +258,7 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
                   No novels in your library yet
                 </h2>
                 <p className="text-sm text-slate-400 max-w-md mx-auto">
-                  Explore the Sora Novels library or discover related novels from your favorite anime pages and bookmark them here.
+                  Explore the Sora Two Novels library or discover related novels from your favorite anime pages and bookmark them here.
                 </p>
                 <button
                   type="button"
@@ -403,7 +403,7 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
                   No manga in this list yet
                 </h2>
                 <p className="text-sm text-slate-400 max-w-md mx-auto">
-                  Browse the Sora Japanese manga catalog and add series to track unread chapters and save favorites.
+                  Browse the Sora Two Japanese manga catalog and add series to track unread chapters and save favorites.
                 </p>
                 <button
                   type="button"
@@ -573,8 +573,8 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
                     onClick={() => setActiveTab(key)}
                     className={`p-0 pb-1 bg-transparent border-0 border-b-2 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
                       active
-                        ? 'border-sky-400 text-sky-300 font-semibold'
-                        : 'border-transparent text-sky-400/80 hover:text-sky-200'
+                        ? 'border-emerald-400 text-emerald-300 font-semibold'
+                        : 'border-transparent text-emerald-400/80 hover:text-emerald-200'
                     }`}
                   >
                     {col} <span className="font-mono tabular-nums opacity-75 ml-1">({count})</span>
@@ -589,7 +589,7 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
                   No titles in this collection yet
                 </h2>
                 <p className="text-sm text-slate-400 max-w-md mx-auto">
-                  Explore the Sora anime catalog and save series or films to track your episodes and custom collections.
+                  Explore the Sora Two anime catalog and save series or films to track your episodes and custom collections.
                 </p>
                 <button
                   type="button"
@@ -635,7 +635,7 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
                             {anime.releaseYear} · {anime.type} · {anime.communityRating.toFixed(1)} ★
                           </p>
                           {entry.customCollection && !isEditingCol && (
-                            <p className="text-xs text-sky-300 mt-1">
+                            <p className="text-xs text-emerald-300 mt-1">
                               Collection: {entry.customCollection}
                             </p>
                           )}
@@ -692,11 +692,11 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
                             aria-label={`Watch status for ${anime.title}`}
                             className="px-0 py-1 rounded-none bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer"
                           >
-                            <option value="watching" className="bg-[#082117]">Currently Watching</option>
-                            <option value="plan_to_watch" className="bg-[#082117]">Plan to Watch</option>
-                            <option value="completed" className="bg-[#082117]">Completed</option>
-                            <option value="on_hold" className="bg-[#082117]">On Hold</option>
-                            <option value="dropped" className="bg-[#082117]">Dropped</option>
+                            <option value="watching" className="bg-[#0A0F0D]">Currently Watching</option>
+                            <option value="plan_to_watch" className="bg-[#0A0F0D]">Plan to Watch</option>
+                            <option value="completed" className="bg-[#0A0F0D]">Completed</option>
+                            <option value="on_hold" className="bg-[#0A0F0D]">On Hold</option>
+                            <option value="dropped" className="bg-[#0A0F0D]">Dropped</option>
                           </select>
 
                           <button

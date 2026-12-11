@@ -8,7 +8,7 @@ interface PrivacyPolicyPageProps {
 
 export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
   return (
-    <main className="relative min-h-screen overflow-hidden bg-[#04140E] pt-24 pb-24 text-slate-200">
+    <main className="relative min-h-screen overflow-hidden bg-[#050706] pt-24 pb-24 text-slate-200">
       {/* Subtle Top-Right Sweeping Emerald Arc & Oversized Sora Emblem Watermark */}
       <div
         className="pointer-events-none absolute top-14 right-0 z-0 h-[420px] w-[520px] max-w-full overflow-hidden select-none"
@@ -32,7 +32,7 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
             >
               <stop offset="0%" stopColor="#047857" stopOpacity="0.4" />
               <stop offset="55%" stopColor="#064E3B" stopOpacity="0.2" />
-              <stop offset="100%" stopColor="#04140E" stopOpacity="0" />
+              <stop offset="100%" stopColor="#050706" stopOpacity="0" />
             </linearGradient>
           </defs>
           <path
@@ -58,7 +58,7 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
           className="mb-6 inline-flex items-center gap-2 border-0 bg-transparent p-0 text-xs font-bold text-emerald-200/75 transition-colors hover:text-white cursor-pointer"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          <span>Back to Sora</span>
+          <span>Back to Sora Two</span>
         </button>
 
         {/* Hero Header */}
@@ -73,7 +73,7 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
         </header>
 
         {/* Main Rounded Policy Card */}
-        <div className="rounded-2xl border border-emerald-400/15 bg-[#082117]/95 px-6 py-2 shadow-[0_24px_70px_rgba(0,0,0,0.75)] backdrop-blur-md sm:px-10 sm:py-4">
+        <div className="rounded-2xl border border-emerald-400/15 bg-[#0A0F0D]/95 px-6 py-2 shadow-[0_24px_70px_rgba(0,0,0,0.75)] backdrop-blur-md sm:px-10 sm:py-4">
           <div className="divide-y divide-white/[0.08] text-sm leading-relaxed text-slate-300 sm:text-[15px]">
             {/* 1. Information We Collect */}
             <section className="py-6 sm:py-7">

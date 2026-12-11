@@ -284,7 +284,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
   };
 
   return (
-    <main className="min-h-screen bg-[#04140E] pt-20 sm:pt-24 pb-20 lg:pb-16">
+    <main className="min-h-screen bg-[#050706] pt-20 sm:pt-24 pb-20 lg:pb-16">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-8 space-y-6 sm:space-y-8">
         {/* Content Switcher & View Controls */}
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -373,7 +373,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
             />
 
             {showSuggestions && suggestions.length > 0 && (
-              <div className="absolute left-0 right-0 mt-2 bg-[#04140E]/95 backdrop-blur-md divide-y divide-white/[0.06] z-30">
+              <div className="absolute left-0 right-0 mt-2 bg-[#050706]/95 backdrop-blur-md divide-y divide-white/[0.06] z-30">
                 <div className="py-2 text-xs font-medium text-slate-400">
                   Instant Title Suggestions
                 </div>
@@ -397,7 +397,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
                             img.style.display = 'none';
                           }
                         }}
-                        className="w-8 h-11 rounded object-cover shrink-0 bg-[#0C2E20]"
+                        className="w-8 h-11 rounded object-cover shrink-0 bg-[#121B16]"
                       />
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-white truncate">{item.title}</p>
@@ -500,7 +500,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
                       img.style.visibility = 'hidden';
                     }
                   }}
-                  className="w-20 h-28 rounded-lg object-cover shrink-0 bg-[#0C2E20]"
+                  className="w-20 h-28 rounded-lg object-cover shrink-0 bg-[#121B16]"
                 />
                 <div className="flex-1 min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">

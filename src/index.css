@@ -5,25 +5,25 @@
   --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
-  --color-madder-50: #F0F9FF;
-  --color-madder-100: #E0F2FE;
-  --color-madder-200: #BAE6FD;
-  --color-madder-300: #7DD3FC;
-  --color-madder-400: #38BDF8;
-  --color-madder-500: #3B82F6;
-  --color-madder-600: #2563EB;
-  --color-madder-700: #1D4ED8;
-  --color-madder-800: #1E40AF;
-  --color-madder-900: #1E3A8A;
-  --color-madder-950: #0F172A;
+  --color-madder-50: #ECFDF5;
+  --color-madder-100: #D1FAE5;
+  --color-madder-200: #A7F3D0;
+  --color-madder-300: #6EE7B7;
+  --color-madder-400: #34D399;
+  --color-madder-500: #10B981;
+  --color-madder-600: #059669;
+  --color-madder-700: #047857;
+  --color-madder-800: #065F46;
+  --color-madder-900: #064E3B;
+  --color-madder-950: #022C22;
 }
 
 @layer base {
   html,
   body {
     font-family: var(--font-sans);
-    background-color: #060913;
-    color: #F0F9FF;
+    background-color: #050706;
+    color: #ECFDF5;
     scroll-behavior: smooth;
     overflow-x: clip;
   }

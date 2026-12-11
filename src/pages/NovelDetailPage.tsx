@@ -228,7 +228,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
 
   if (!novel && loadingNovel) {
     return (
-      <main className="min-h-screen bg-[#04140E] pt-28 pb-16 px-4 flex items-center justify-center">
+      <main className="min-h-screen bg-[#050706] pt-28 pb-16 px-4 flex items-center justify-center">
         <div className="text-center space-y-3">
           <Loader2 className="w-9 h-9 text-madder-400 animate-spin mx-auto" />
           <p className="text-sm font-mono text-slate-300">Loading novel metadata...</p>
@@ -239,7 +239,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
 
   if (!novel) {
     return (
-      <main className="min-h-screen bg-[#04140E] pt-28 pb-16 px-4 text-center space-y-4">
+      <main className="min-h-screen bg-[#050706] pt-28 pb-16 px-4 text-center space-y-4">
         <BookText className="w-10 h-10 text-slate-500 mx-auto" />
         <h1 className="font-display text-2xl font-bold text-white">Novel Not Found</h1>
         <p className="text-sm text-slate-400">
@@ -288,7 +288,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
     (isOnline ? 'External Sources' : 'Offline Device Storage');
 
   return (
-    <main className="min-h-screen bg-[#04140E] text-white pb-20">
+    <main className="min-h-screen bg-[#050706] text-white pb-20">
       {/* Top Backdrop Banner */}
       <div className="relative pt-24 pb-10 border-b border-emerald-400/20 overflow-hidden">
         {novel.bannerUrl || novel.coverUrl ? (
@@ -298,7 +298,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
             className="absolute inset-0 w-full h-full object-cover opacity-20"
           />
         ) : null}
-        <div className="absolute inset-0 bg-gradient-to-t from-[#04140E] via-black/40 to-black/20" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#050706] via-black/40 to-black/20" />
 
         <div className="relative max-w-6xl mx-auto px-4 sm:px-8 space-y-6">
           <button
@@ -324,7 +324,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                 <span className="px-2.5 py-0.5 rounded-md bg-madder-600/20 border border-madder-500/35 text-madder-300 uppercase">
                   Novel
                 </span>
-                <span className="px-2.5 py-0.5 rounded-md bg-[#0C2E20]/75 border border-emerald-400/20 text-slate-300">
+                <span className="px-2.5 py-0.5 rounded-md bg-[#121B16]/75 border border-emerald-400/20 text-slate-300">
                   {novel.status}
                 </span>
                 {novel.rating > 0 && (
@@ -372,7 +372,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                 {novel.genres.map((genre) => (
                   <span
                     key={genre}
-                    className="px-2.5 py-1 rounded-lg bg-[#0C2E20]/75 border border-emerald-400/20 text-xs text-slate-300"
+                    className="px-2.5 py-1 rounded-lg bg-[#121B16]/75 border border-emerald-400/20 text-xs text-slate-300"
                   >
                     {genre}
                   </span>
@@ -421,13 +421,13 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                       setLibraryStatus(novel.id, e.target.value as NovelLibraryStatus);
                     }
                   }}
-                  className="px-3.5 py-2.5 rounded-xl bg-[#0C2E20]/75 border border-emerald-400/20 text-xs font-semibold text-slate-200 focus:outline-none focus:border-madder-500 cursor-pointer"
+                  className="px-3.5 py-2.5 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-xs font-semibold text-slate-200 focus:outline-none focus:border-madder-500 cursor-pointer"
                 >
-                  <option value="" className="bg-[#082117]">
+                  <option value="" className="bg-[#0A0F0D]">
                     + Add to Reading List
                   </option>
                   {LIBRARY_STATUS_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value} className="bg-[#082117]">
+                    <option key={opt.value} value={opt.value} className="bg-[#0A0F0D]">
                       {opt.label}
                     </option>
                   ))}
@@ -439,7 +439,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                   className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
                     libraryEntry?.isBookmarked
                       ? 'bg-madder-600/20 border-madder-500/50 text-madder-300'
-                      : 'bg-[#0C2E20]/75 border-emerald-400/20 text-slate-300 hover:bg-white/10'
+                      : 'bg-[#121B16]/75 border-emerald-400/20 text-slate-300 hover:bg-white/10'
                   }`}
                 >
                   <Bookmark
@@ -454,7 +454,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                   className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
                     libraryEntry?.isFavorite
                       ? 'bg-madder-600/20 border-madder-500/50 text-madder-300'
-                      : 'bg-[#0C2E20]/75 border-emerald-400/20 text-slate-300 hover:bg-white/10'
+                      : 'bg-[#121B16]/75 border-emerald-400/20 text-slate-300 hover:bg-white/10'
                   }`}
                 >
                   <Heart
@@ -467,7 +467,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                   <button
                     type="button"
                     onClick={() => onNavigate(`/anime/${novel.linkedAnimeSlug}`)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#0C2E20]/75 hover:bg-white/10 border border-emerald-400/20 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#121B16]/75 hover:bg-white/10 border border-emerald-400/20 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
                   >
                     <Play className="w-3.5 h-3.5" />
                     Watch Anime
@@ -478,7 +478,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                   <button
                     type="button"
                     onClick={() => onNavigate(`/manga/${novel.linkedMangaSlug}`)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#0C2E20]/75 hover:bg-white/10 border border-emerald-400/20 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#121B16]/75 hover:bg-white/10 border border-emerald-400/20 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
                   >
                     <BookOpen className="w-3.5 h-3.5" />
                     Read Manga
@@ -517,13 +517,13 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                   aria-label="Switch novel source"
                   value={selectedSourceOverride || activeSourceId}
                   onChange={(e) => setSelectedSourceOverride(e.target.value)}
-                  className="pl-8 pr-6 py-2 rounded-xl bg-[#0C2E20]/75 border border-emerald-400/20 text-xs font-semibold text-white focus:outline-none focus:border-madder-500 cursor-pointer"
+                  className="pl-8 pr-6 py-2 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-xs font-semibold text-white focus:outline-none focus:border-madder-500 cursor-pointer"
                 >
-                  <option value="" className="bg-[#082117]">
+                  <option value="" className="bg-[#0A0F0D]">
                     Auto (Best Match)
                   </option>
                   {availableSources.map((src) => (
-                    <option key={src.id} value={src.id} className="bg-[#082117]">
+                    <option key={src.id} value={src.id} className="bg-[#0A0F0D]">
                       {src.name}
                     </option>
                   ))}
@@ -538,14 +538,14 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                 value={chapterQuery}
                 onChange={(e) => setChapterQuery(e.target.value)}
                 placeholder="Filter chapters..."
-                className="pl-8 pr-3 py-2 rounded-xl bg-[#0C2E20]/75 border border-emerald-400/20 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-madder-500 w-44 sm:w-56"
+                className="pl-8 pr-3 py-2 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-madder-500 w-44 sm:w-56"
               />
             </div>
 
             <button
               type="button"
               onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0C2E20]/75 hover:bg-white/10 border border-emerald-400/20 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#121B16]/75 hover:bg-white/10 border border-emerald-400/20 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
             >
               {sortOrder === 'asc' ? (
                 <>
@@ -564,7 +564,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
 
         {/* 100-Chapter Batch Offline Downloads Bar */}
         {!loadingChapters && chapterBatches.length > 0 && isOnline && (
-          <div className="rounded-xl border border-emerald-400/20 bg-[#082117] p-4 space-y-3">
+          <div className="rounded-xl border border-emerald-400/20 bg-[#0A0F0D] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Download className="w-4 h-4 text-madder-400" />
@@ -619,7 +619,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                         ? 'border-madder-500 bg-madder-600/20 text-madder-200'
                         : allSaved
                           ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                          : 'border-emerald-400/20 bg-[#0C2E20]/75 text-slate-200 hover:border-madder-500/60 hover:text-white'
+                          : 'border-emerald-400/20 bg-[#121B16]/75 text-slate-200 hover:border-madder-500/60 hover:text-white'
                     }`}
                   >
                     {activeBatch ? (
@@ -653,7 +653,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
 
         {/* Loading Skeleton */}
         {loadingChapters && (
-          <div className="divide-y divide-white/[0.06] rounded-xl border border-emerald-400/20 bg-[#082117] animate-pulse">
+          <div className="divide-y divide-white/[0.06] rounded-xl border border-emerald-400/20 bg-[#0A0F0D] animate-pulse">
             {Array.from({ length: 8 }).map((_, idx) => (
               <div key={idx} className="h-14 px-4 flex items-center justify-between">
                 <div className="h-4 w-48 bg-white/10 rounded" />
@@ -665,7 +665,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
 
         {/* Graceful Error/Empty State — ZERO mock chapters */}
         {!loadingChapters && chaptersLoadedOnce && chapters.length === 0 && (
-          <div className="rounded-2xl border border-emerald-400/20 bg-[#082117] p-8 sm:p-10 text-center space-y-4">
+          <div className="rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] p-8 sm:p-10 text-center space-y-4">
             <AlertCircle className="w-9 h-9 text-madder-400 mx-auto" />
             <div className="space-y-1.5">
               <h3 className="font-display text-lg font-bold text-white">
@@ -682,13 +682,13 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                   aria-label="Switch source"
                   value={selectedSourceOverride || activeSourceId}
                   onChange={(e) => setSelectedSourceOverride(e.target.value)}
-                  className="px-3.5 py-2 rounded-xl bg-[#0C2E20]/75 border border-emerald-400/20 text-xs font-semibold text-white focus:outline-none focus:border-madder-500"
+                  className="px-3.5 py-2 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-xs font-semibold text-white focus:outline-none focus:border-madder-500"
                 >
-                  <option value="" className="bg-[#082117]">
+                  <option value="" className="bg-[#0A0F0D]">
                     Auto (All Sources)
                   </option>
                   {availableSources.map((src) => (
-                    <option key={src.id} value={src.id} className="bg-[#082117]">
+                    <option key={src.id} value={src.id} className="bg-[#0A0F0D]">
                       Switch Source: {src.name}
                     </option>
                   ))}
@@ -708,7 +708,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
 
         {/* Clean Vertical Chapter List (Ch. 1, Ch. 2, Ch. 3...) */}
         {!loadingChapters && filteredChapters.length > 0 && (
-          <div className="divide-y divide-white/[0.06] rounded-xl border border-emerald-400/20 bg-[#082117]/80 max-h-[680px] overflow-y-auto px-3 sm:px-5">
+          <div className="divide-y divide-white/[0.06] rounded-xl border border-emerald-400/20 bg-[#0A0F0D]/80 max-h-[680px] overflow-y-auto px-3 sm:px-5">
             {filteredChapters.map((ch) => {
               const isCompleted = completedSet.has(ch.id);
               const isCurrent = progress?.chapterId === ch.id;

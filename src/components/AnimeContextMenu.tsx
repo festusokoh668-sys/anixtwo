@@ -164,7 +164,7 @@ export function AnimeContextMenu({
       aria-label={`Options for ${anime.title}`}
       style={{ left: `${position.left}px`, top: `${position.top}px` }}
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-[160] w-[232px] rounded-xl bg-[#082117]/95 backdrop-blur-md border border-emerald-400/20 shadow-2xl py-1.5 text-slate-100 select-none animate-fade-in"
+      className="fixed z-[160] w-[232px] rounded-xl bg-[#0A0F0D]/95 backdrop-blur-md border border-emerald-400/20 shadow-2xl py-1.5 text-slate-100 select-none animate-fade-in"
     >
       {/* Anime Title Header */}
       <div className="px-3 py-2 border-b border-emerald-400/15">

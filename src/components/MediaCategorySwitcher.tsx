@@ -30,7 +30,7 @@ export function MediaCategorySwitcher({ active, onNavigate }: MediaCategorySwitc
 
   return (
     <div
-      className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/20 bg-[#082117]/95 p-1 backdrop-blur-md"
+      className="inline-flex items-center gap-1 rounded-xl border border-emerald-400/20 bg-[#0A0F0D]/95 p-1 backdrop-blur-md"
       aria-label="Unified Content Switcher"
     >
       {tabs.map((tab) => {

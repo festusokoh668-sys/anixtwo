@@ -166,11 +166,11 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#04140E] text-slate-100 pb-20">
+    <div className="min-h-screen bg-[#050706] text-slate-100 pb-20">
       {/* Hero Featured Manga Banner */}
       {!hasActiveFilters && activeHero && (
         <section
-          className="relative w-full aspect-[16/9] sm:aspect-[21/9] lg:aspect-[24/9] max-h-[640px] overflow-hidden bg-[#082117]"
+          className="relative w-full aspect-[16/9] sm:aspect-[21/9] lg:aspect-[24/9] max-h-[640px] overflow-hidden bg-[#0A0F0D]"
           onTouchStart={(e) => {
             heroTouchStartX.current = e.touches[0]?.clientX ?? null;
           }}
@@ -203,7 +203,7 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
               className="w-full h-full object-cover object-center filter brightness-[0.88] transition-transform duration-700 hover:scale-105"
             />
             {/* Film gradient overlays */}
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-[#04140E] via-black/30 to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-[#050706] via-black/30 to-transparent" />
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/75 via-black/25 to-transparent w-full lg:w-3/4" />
           </div>
 
@@ -263,7 +263,7 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
                   <button
                     type="button"
                     onClick={() => onNavigate(`/anime/${activeHero.linkedAnimeSlug}`)}
-                    className="inline-flex items-center gap-2 p-0 bg-transparent border-0 text-sm font-semibold text-sky-400 hover:text-sky-300 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-2 p-0 bg-transparent border-0 text-sm font-semibold text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
                   >
                     <span>Watch Anime Adaptation</span>
                   </button>
@@ -361,10 +361,10 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
               aria-label="Publication status"
               className="px-0 py-1 rounded-none bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer"
             >
-              <option value="all" className="bg-[#082117]">All Status</option>
-              <option value="Ongoing" className="bg-[#082117]">Ongoing</option>
-              <option value="Completed" className="bg-[#082117]">Completed</option>
-              <option value="Hiatus" className="bg-[#082117]">On Hiatus</option>
+              <option value="all" className="bg-[#0A0F0D]">All Status</option>
+              <option value="Ongoing" className="bg-[#0A0F0D]">Ongoing</option>
+              <option value="Completed" className="bg-[#0A0F0D]">Completed</option>
+              <option value="Hiatus" className="bg-[#0A0F0D]">On Hiatus</option>
             </select>
 
             {/* Sort Selector */}
@@ -379,11 +379,11 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
               aria-label="Sort manga"
               className="px-0 py-1 rounded-none bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer"
             >
-              <option value="popular" className="bg-[#082117]">Most Popular</option>
-              <option value="rating" className="bg-[#082117]">Top Rated</option>
-              <option value="most_read" className="bg-[#082117]">Most Read</option>
-              <option value="latest" className="bg-[#082117]">Latest Releases</option>
-              <option value="alphabetical" className="bg-[#082117]">A to Z</option>
+              <option value="popular" className="bg-[#0A0F0D]">Most Popular</option>
+              <option value="rating" className="bg-[#0A0F0D]">Top Rated</option>
+              <option value="most_read" className="bg-[#0A0F0D]">Most Read</option>
+              <option value="latest" className="bg-[#0A0F0D]">Latest Releases</option>
+              <option value="alphabetical" className="bg-[#0A0F0D]">A to Z</option>
             </select>
 
             {/* Genre Links */}
@@ -484,7 +484,7 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
                         onClick={() => onNavigate(`/read/${manga.slug}/${prog.chapterId}`)}
                         className="group w-40 sm:w-56 shrink-0 text-left bg-transparent border-0 p-0 cursor-pointer"
                       >
-                        <div className="relative aspect-[16/10] rounded-lg bg-[#0C2E20] overflow-hidden">
+                        <div className="relative aspect-[16/10] rounded-lg bg-[#121B16] overflow-hidden">
                           <img
                             src={manga.bannerImage || manga.coverImage}
                             alt={manga.title}

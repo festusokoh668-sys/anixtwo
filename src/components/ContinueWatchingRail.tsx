@@ -43,7 +43,7 @@ export function ContinueWatchingRail({
             key={`${anime.id}-${episode.id}`}
             className="group w-[205px] sm:w-[300px] shrink-0"
           >
-            <div className="relative aspect-video rounded-xl bg-[#0C2E20] overflow-hidden border border-emerald-400/15 group-hover:border-madder-500/55 transition-colors">
+            <div className="relative aspect-video rounded-xl bg-[#121B16] overflow-hidden border border-emerald-400/15 group-hover:border-madder-500/55 transition-colors">
               <img
                 src={episode.thumbnail || anime.coverImage || anime.posterImage}
                 alt={`${anime.title} Episode ${episode.episodeNumber}`}

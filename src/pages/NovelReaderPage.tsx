@@ -88,7 +88,7 @@ export function NovelReaderPage({
     if (wantsOffline && !isInstalled && !offlineGatePromptedRef.current) {
       offlineGatePromptedRef.current = true;
       requirePWAForOffline(
-        'Install the Sora app to read downloaded novel chapters offline inside the platform.'
+        'Install the Sora Two app to read downloaded novel chapters offline inside the platform.'
       );
     }
   }, [isOnline, isInstalled, requirePWAForOffline]);
@@ -186,7 +186,7 @@ export function NovelReaderPage({
 
   if (!novel && loadingNovel) {
     return (
-      <main className="min-h-screen bg-[#04140E] text-white flex items-center justify-center p-6">
+      <main className="min-h-screen bg-[#050706] text-white flex items-center justify-center p-6">
         <div className="text-center space-y-3">
           <Loader2 className="w-8 h-8 text-madder-400 animate-spin mx-auto" />
           <p className="text-sm font-mono text-slate-300">Opening novel reader...</p>
@@ -197,7 +197,7 @@ export function NovelReaderPage({
 
   if (!novel) {
     return (
-      <main className="min-h-screen bg-[#04140E] text-white flex items-center justify-center p-6">
+      <main className="min-h-screen bg-[#050706] text-white flex items-center justify-center p-6">
         <div className="text-center space-y-4">
           <BookText className="w-10 h-10 text-slate-500 mx-auto" />
           <h1 className="font-display text-2xl font-bold">Novel Not Found</h1>

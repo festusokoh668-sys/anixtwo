@@ -33,7 +33,7 @@ export function PWAInstallButton({ compact = false, className = '' }: PWAInstall
       await installPWA();
     } else {
       openPWAGate(
-        'Install the Sora app on your device to download episodes and manga chapters for offline playback.'
+        'Install the Sora Two app on your device to download episodes and manga chapters for offline playback.'
       );
     }
   };
@@ -42,8 +42,8 @@ export function PWAInstallButton({ compact = false, className = '' }: PWAInstall
     <button
       type="button"
       onClick={() => void handleClick()}
-      aria-label="Install Sora App"
-      title="Install Sora App for offline viewing"
+      aria-label="Install Sora Two App"
+      title="Install Sora Two App for offline viewing"
       className={`inline-flex items-center gap-1.5 rounded-md border border-madder-500/45 bg-madder-600/15 hover:bg-madder-600/30 text-madder-200 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
         compact ? 'px-2.5 py-1.5 text-xs font-semibold' : 'px-3 py-1.5 text-xs font-semibold'
       } ${className}`}
@@ -78,11 +78,11 @@ export function PWAInstallGateModal() {
       aria-modal="true"
       aria-labelledby="pwa-gate-title"
       onClick={closePWAGate}
-      className="fixed inset-0 z-[80] flex items-start sm:items-center justify-center overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] bg-[#020B08]/80 backdrop-blur-sm p-3 sm:p-4"
+      className="fixed inset-0 z-[80] flex items-start sm:items-center justify-center overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] bg-[#020303]/80 backdrop-blur-sm p-3 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="my-auto w-full max-w-md rounded-xl bg-[#082117] border border-emerald-400/20 shadow-2xl flex flex-col max-h-[calc(100dvh-1.5rem)] sm:max-h-[88dvh]"
+        className="my-auto w-full max-w-md rounded-xl bg-[#0A0F0D] border border-emerald-400/20 shadow-2xl flex flex-col max-h-[calc(100dvh-1.5rem)] sm:max-h-[88dvh]"
       >
         <div className="shrink-0 px-4 sm:px-5 pt-4 pb-3.5 sm:pt-5 sm:pb-4 flex items-start justify-between gap-3 border-b border-emerald-400/15">
           <div className="flex items-center gap-3">
@@ -90,8 +90,8 @@ export function PWAInstallGateModal() {
             <div>
               <h2 id="pwa-gate-title" className="font-display text-base font-bold text-white">
                 {installAcceptedPending && isAndroid
-                  ? 'Find Sora on Your Phone'
-                  : 'Install Sora for Offline Access'}
+                  ? 'Find Sora Two on Your Phone'
+                  : 'Install Sora Two for Offline Access'}
               </h2>
               <p className="text-[11px] font-mono text-madder-400">
                 App required for offline playback &amp; reading
@@ -129,13 +129,13 @@ export function PWAInstallGateModal() {
           )}
 
           {isInAppBrowser ? (
-            <div className="rounded-lg bg-[#0C2E20]/75 border border-emerald-400/20 p-3.5 space-y-2 text-xs text-slate-200">
+            <div className="rounded-lg bg-[#121B16]/75 border border-emerald-400/20 p-3.5 space-y-2 text-xs text-slate-200">
               <p className="font-semibold text-white flex items-center gap-1.5">
                 <ExternalLink className="w-3.5 h-3.5 text-madder-400" />
                 <span>Open in Chrome or Safari First</span>
               </p>
               <p className="text-slate-300 leading-relaxed">
-                You opened Sora inside an in-app browser, which cannot add real apps to your Home Screen. Tap the top-right menu (⋮ or Share) and choose{' '}
+                You opened Sora Two inside an in-app browser, which cannot add real apps to your Home Screen. Tap the top-right menu (⋮ or Share) and choose{' '}
                 <strong className="text-white">Open in Chrome</strong> (Android) or{' '}
                 <strong className="text-white">Open in Safari</strong> (iPhone), then install from there.
               </p>
@@ -150,7 +150,7 @@ export function PWAInstallGateModal() {
               <span>{pwaGate.actionLabel}</span>
             </button>
           ) : isIOS ? (
-            <div className="rounded-lg bg-[#0C2E20]/75 border border-emerald-400/20 p-3.5 space-y-2 text-xs text-slate-200">
+            <div className="rounded-lg bg-[#121B16]/75 border border-emerald-400/20 p-3.5 space-y-2 text-xs text-slate-200">
               <p className="font-semibold text-white flex items-center gap-1.5">
                 <Share className="w-3.5 h-3.5 text-madder-400" />
                 <span>Install on iPhone / iPad (Safari)</span>
@@ -168,7 +168,7 @@ export function PWAInstallGateModal() {
               </ol>
             </div>
           ) : isAndroid ? (
-            <div className="rounded-lg bg-[#0C2E20]/75 border border-emerald-400/20 p-3.5 space-y-2.5 text-xs text-slate-200">
+            <div className="rounded-lg bg-[#121B16]/75 border border-emerald-400/20 p-3.5 space-y-2.5 text-xs text-slate-200">
               <p className="font-semibold text-white flex items-center gap-1.5">
                 <Smartphone className="w-3.5 h-3.5 text-madder-400" />
                 <span>Phone says &ldquo;Added&rdquo; but icon is missing?</span>
@@ -186,27 +186,27 @@ export function PWAInstallGateModal() {
               </ol>
             </div>
           ) : (
-            <div className="rounded-lg bg-[#0C2E20]/75 border border-emerald-400/20 p-3.5 space-y-2 text-xs text-slate-200">
+            <div className="rounded-lg bg-[#121B16]/75 border border-emerald-400/20 p-3.5 space-y-2 text-xs text-slate-200">
               <p className="font-semibold text-white flex items-center gap-1.5">
                 <HardDriveDownload className="w-3.5 h-3.5 text-madder-400" />
-                <span>How to Install Sora</span>
+                <span>How to Install Sora Two</span>
               </p>
               <ol className="list-decimal list-inside space-y-1 text-slate-300 leading-relaxed">
                 <li>
-                  Open Sora directly in Chrome, Edge, or Brave (outside an embedded preview if applicable).
+                  Open Sora Two directly in Chrome, Edge, or Brave (outside an embedded preview if applicable).
                 </li>
                 <li>
-                  Click the <strong className="text-white">Install</strong> icon in your browser&apos;s address bar or browser menu (<strong className="text-white">Install Sora</strong> / <strong className="text-white">Add to Home Screen</strong>).
+                  Click the <strong className="text-white">Install</strong> icon in your browser&apos;s address bar or browser menu (<strong className="text-white">Install Sora Two</strong> / <strong className="text-white">Add to Home Screen</strong>).
                 </li>
                 <li>
-                  Launch the installed Sora app to download and play episodes &amp; manga offline.
+                  Launch the installed Sora Two app to download and play episodes &amp; manga offline.
                 </li>
               </ol>
             </div>
           )}
 
           {isAndroid && isInstallable && !isInAppBrowser && (
-            <div className="rounded-lg bg-[#0C2E20]/55 border border-emerald-400/15 p-3 space-y-1.5 text-[11px] text-slate-300">
+            <div className="rounded-lg bg-[#121B16]/55 border border-emerald-400/15 p-3 space-y-1.5 text-[11px] text-slate-300">
               <p className="font-semibold text-emerald-200">
                 If your phone says &ldquo;Added&rdquo; but no icon shows:
               </p>
@@ -219,7 +219,7 @@ export function PWAInstallGateModal() {
           <button
             type="button"
             onClick={closePWAGate}
-            className="w-full rounded-lg border border-emerald-400/20 bg-transparent hover:bg-[#0C2E20]/75 py-2 text-xs font-medium text-slate-300 hover:text-white transition-colors cursor-pointer"
+            className="w-full rounded-lg border border-emerald-400/20 bg-transparent hover:bg-[#121B16]/75 py-2 text-xs font-medium text-slate-300 hover:text-white transition-colors cursor-pointer"
           >
             {installAcceptedPending ? 'Done' : 'Not Now'}
           </button>
@@ -243,7 +243,7 @@ export function OfflineIndicator({ onNavigate }: { onNavigate: (path: string) =>
   return (
     <div
       role="status"
-      className="fixed bottom-16 lg:bottom-4 left-3 right-3 sm:right-auto sm:left-4 z-[60] flex items-center justify-between sm:justify-start gap-3 rounded-lg bg-[#0C2E20]/95 border border-madder-500/45 backdrop-blur-md px-3.5 py-2 text-xs text-slate-100 shadow-2xl"
+      className="fixed bottom-16 lg:bottom-4 left-3 right-3 sm:right-auto sm:left-4 z-[60] flex items-center justify-between sm:justify-start gap-3 rounded-lg bg-[#121B16]/95 border border-madder-500/45 backdrop-blur-md px-3.5 py-2 text-xs text-slate-100 shadow-2xl"
     >
       <div className="flex items-center gap-2 min-w-0">
         <WifiOff className="w-3.5 h-3.5 text-madder-400 shrink-0" />

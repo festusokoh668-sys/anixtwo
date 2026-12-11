@@ -1185,7 +1185,7 @@ export function VideoPlayer({
 
       {/* Minimal Loading State */}
       {loadingStream && !playerError && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#082117]/85 pointer-events-none">
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#0A0F0D]/85 pointer-events-none">
           {poster && (
             <img
               src={poster}
@@ -1200,7 +1200,7 @@ export function VideoPlayer({
 
       {/* Clean Fallback Error Overlay */}
       {playerError && (
-        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#082117]/95 p-6 text-center">
+        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#0A0F0D]/95 p-6 text-center">
           {poster && (
             <img
               src={poster}
@@ -1224,7 +1224,7 @@ export function VideoPlayer({
                 <button
                   type="button"
                   onClick={onManageSource}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-transparent border border-emerald-400/20 hover:border-white/30 text-xs font-semibold text-sky-300 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-transparent border border-emerald-400/20 hover:border-white/30 text-xs font-semibold text-emerald-300 transition-colors cursor-pointer"
                 >
                   <Shield className="w-3.5 h-3.5" />
                   <span>Manage Source</span>
@@ -1377,9 +1377,9 @@ export function VideoPlayer({
                     onChange={(e) => setLocalSubtitleIndex(Number(e.target.value))}
                     className="bg-transparent border-0 p-0 text-xs text-white focus:outline-none cursor-pointer"
                   >
-                    <option value={-1} className="bg-[#0C2E20]">Off</option>
+                    <option value={-1} className="bg-[#121B16]">Off</option>
                     {proxiedSubtitles.map((sub, idx) => (
-                      <option key={sub.id} value={idx} className="bg-[#0C2E20]">
+                      <option key={sub.id} value={idx} className="bg-[#121B16]">
                         {sub.lang}
                       </option>
                     ))}
@@ -1399,9 +1399,9 @@ export function VideoPlayer({
                   }}
                   className="bg-transparent border-0 p-0 text-xs font-mono text-white focus:outline-none cursor-pointer"
                 >
-                  <option value={-1} className="bg-[#0C2E20]">Auto</option>
+                  <option value={-1} className="bg-[#121B16]">Auto</option>
                   {qualityOptions.map((opt) => (
-                    <option key={opt.label} value={opt.levelIndex} className="bg-[#0C2E20]">
+                    <option key={opt.label} value={opt.levelIndex} className="bg-[#121B16]">
                       {opt.label}
                     </option>
                   ))}

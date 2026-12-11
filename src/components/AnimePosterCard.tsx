@@ -56,7 +56,7 @@ export function AnimePosterCard({
         compact ? 'w-[120px] sm:w-[184px] lg:w-[208px]' : 'w-full'
       }`}
     >
-      <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#0C2E20] border border-emerald-400/15 shadow-lg transition-transform duration-200 lg:group-hover:-translate-y-1 lg:group-hover:border-madder-500/55">
+      <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#121B16] border border-emerald-400/15 shadow-lg transition-transform duration-200 lg:group-hover:-translate-y-1 lg:group-hover:border-madder-500/55">
         {!imgError && imgSrc ? (
           <img
             src={imgSrc}
@@ -72,7 +72,7 @@ export function AnimePosterCard({
             className="w-full h-full object-cover transition-transform duration-300 lg:group-hover:scale-[1.06]"
           />
         ) : (
-          <div className="w-full h-full bg-gradient-to-br from-[#0C2E20] via-[#0C2E20] to-[#082117] flex flex-col items-center justify-center p-3 text-center">
+          <div className="w-full h-full bg-gradient-to-br from-[#121B16] via-[#121B16] to-[#0A0F0D] flex flex-col items-center justify-center p-3 text-center">
             <span className="font-display text-xs sm:text-sm font-semibold text-slate-200">{anime.title}</span>
           </div>
         )}
@@ -121,7 +121,7 @@ export function AnimePosterCard({
                     e.stopPropagation();
                     openBatchDownloader(anime);
                   }}
-                  className="inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-full bg-[#04140E]/85 hover:bg-madder-600 text-emerald-200 hover:text-white border border-emerald-400/35 hover:border-madder-400 backdrop-blur-sm transition-colors shadow-md cursor-pointer"
+                  className="inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-full bg-[#050706]/85 hover:bg-madder-600 text-emerald-200 hover:text-white border border-emerald-400/35 hover:border-madder-400 backdrop-blur-sm transition-colors shadow-md cursor-pointer"
                 >
                   <Download className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                 </button>

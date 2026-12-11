@@ -140,7 +140,7 @@ export function SearchPage({ initialSearch = '', onNavigate, onBack }: SearchPag
   };
 
   return (
-    <main className="min-h-screen bg-[#04140E] pt-5 sm:pt-8 pb-12">
+    <main className="min-h-screen bg-[#050706] pt-5 sm:pt-8 pb-12">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-8 space-y-6 sm:space-y-8">
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3">
@@ -149,7 +149,7 @@ export function SearchPage({ initialSearch = '', onNavigate, onBack }: SearchPag
                 type="button"
                 aria-label="Go back"
                 onClick={handleBack}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#082117] border border-emerald-400/20 text-xs sm:text-sm font-semibold text-slate-200 hover:text-white hover:border-madder-400/50 transition-colors cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#0A0F0D] border border-emerald-400/20 text-xs sm:text-sm font-semibold text-slate-200 hover:text-white hover:border-madder-400/50 transition-colors cursor-pointer shrink-0"
               >
                 <ArrowLeft className="w-4 h-4" />
                 <span>Back</span>
@@ -198,7 +198,7 @@ export function SearchPage({ initialSearch = '', onNavigate, onBack }: SearchPag
               <section className="space-y-3">
                 <div className="flex items-center justify-between max-w-3xl">
                   <h2 className="flex items-center gap-2 font-display text-sm font-semibold text-slate-300 uppercase tracking-wider">
-                    <Clock className="w-4 h-4 text-sky-400" />
+                    <Clock className="w-4 h-4 text-emerald-400" />
                     <span>Recent Searches</span>
                   </h2>
                   <button
@@ -297,7 +297,7 @@ export function SearchPage({ initialSearch = '', onNavigate, onBack }: SearchPag
                             img.style.display = 'none';
                           }
                         }}
-                        className="w-9 h-12 rounded object-cover shrink-0 bg-[#0C2E20]"
+                        className="w-9 h-12 rounded object-cover shrink-0 bg-[#121B16]"
                       />
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-white truncate">{item.title}</p>
@@ -315,7 +315,7 @@ export function SearchPage({ initialSearch = '', onNavigate, onBack }: SearchPag
                           if (query.trim()) addRecentSearch(query.trim());
                           openBatchDownloader(item);
                         }}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#0C2E20] hover:bg-madder-600 text-emerald-200 hover:text-white border border-emerald-400/30 transition-colors cursor-pointer"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#121B16] hover:bg-madder-600 text-emerald-200 hover:text-white border border-emerald-400/30 transition-colors cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>

@@ -240,7 +240,7 @@ export function WatchPartyPanel({
               onClick={() => onToggleHostOnly(!partyState.hostOnlyControls)}
               className={`inline-flex items-center gap-1 p-0 bg-transparent border-0 transition-colors cursor-pointer ${
                 partyState.hostOnlyControls
-                  ? 'text-sky-300 hover:text-sky-200'
+                  ? 'text-emerald-300 hover:text-emerald-200'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
@@ -255,7 +255,7 @@ export function WatchPartyPanel({
             <span className="inline-flex items-center gap-1 text-slate-400">
               {partyState.hostOnlyControls ? (
                 <>
-                  <Lock className="w-3 h-3 text-sky-400" />
+                  <Lock className="w-3 h-3 text-emerald-400" />
                   <span>Synced to host</span>
                 </>
               ) : (
@@ -347,7 +347,7 @@ export function WatchPartyPanel({
                   <div className="flex items-baseline gap-2">
                     <span
                       className={`font-semibold truncate ${
-                        isSelf ? 'text-madder-300' : 'text-sky-300'
+                        isSelf ? 'text-madder-300' : 'text-emerald-300'
                       }`}
                     >
                       {msg.senderName}

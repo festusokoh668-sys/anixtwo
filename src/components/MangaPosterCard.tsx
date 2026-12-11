@@ -44,7 +44,7 @@ export function MangaPosterCard({
         compact ? 'w-[114px] sm:w-[184px] lg:w-[208px]' : 'w-full'
       }`}
     >
-      <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#0C2E20] border border-emerald-400/15 shadow-lg transition-transform duration-200 lg:group-hover:-translate-y-1 lg:group-hover:border-madder-500/40">
+      <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#121B16] border border-emerald-400/15 shadow-lg transition-transform duration-200 lg:group-hover:-translate-y-1 lg:group-hover:border-madder-500/40">
         {!imgError && imgSrc ? (
           <img
             src={imgSrc}
@@ -60,7 +60,7 @@ export function MangaPosterCard({
             className="w-full h-full object-cover transition-transform duration-300 lg:group-hover:scale-[1.06]"
           />
         ) : (
-          <div className="w-full h-full bg-gradient-to-br from-[#0C2E20] via-[#0C2E20] to-[#082117] flex flex-col items-center justify-center p-4 text-center">
+          <div className="w-full h-full bg-gradient-to-br from-[#121B16] via-[#121B16] to-[#0A0F0D] flex flex-col items-center justify-center p-4 text-center">
             <span className="font-display text-sm font-semibold text-slate-200">{manga.title}</span>
             <span className="text-xs text-slate-400 mt-1">{manga.author}</span>
           </div>
@@ -129,7 +129,7 @@ export function MangaPosterCard({
         </div>
 
         {/* Desktop Hover Overlay */}
-        <div className="hidden lg:flex flex-col justify-end absolute inset-0 bg-gradient-to-t from-[#04140E] via-[#04140E]/90 to-[#04140E]/40 p-3.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200 z-20 pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto">
+        <div className="hidden lg:flex flex-col justify-end absolute inset-0 bg-gradient-to-t from-[#050706] via-[#050706]/90 to-[#050706]/40 p-3.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200 z-20 pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto">
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-300">
               <span className="text-amber-300 font-semibold inline-flex items-center gap-1">

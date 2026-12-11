@@ -185,7 +185,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
   };
 
   return (
-    <main className="min-h-screen bg-[#04140E] text-slate-100 pt-20 sm:pt-24 pb-24 px-4 sm:px-8">
+    <main className="min-h-screen bg-[#050706] text-slate-100 pt-20 sm:pt-24 pb-24 px-4 sm:px-8">
       <div className="max-w-5xl mx-auto space-y-6">
         {/* Header & Storage Summary */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-emerald-400/15 pb-5">
@@ -254,7 +254,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
             storageSummary.browserUsageBytes
           );
           return (
-            <div className="rounded-xl border border-emerald-500/25 bg-[#072118]/80 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="rounded-xl border border-emerald-500/25 bg-[#0A0F0D]/80 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <span className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
                   <HardDrive className="w-5 h-5 text-emerald-400" />
@@ -272,7 +272,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                       </>
                     ) : (
                       <>
-                        Sora local library usage:{' '}
+                        Sora Two local library usage:{' '}
                         <span className="text-emerald-300 font-semibold">
                           {formatOfflineBytes(storageSummary.totalOfflineBytes)}
                         </span>
@@ -303,7 +303,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
 
         {/* PWA Install Prompt Banner (shown whenever not running as installed PWA) */}
         {!isInstalled && (
-          <section className="rounded-xl border border-madder-500/35 bg-gradient-to-r from-madder-950/55 via-[#0C2E20] to-[#082117] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <section className="rounded-xl border border-madder-500/35 bg-gradient-to-r from-madder-950/55 via-[#121B16] to-[#0A0F0D] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-start gap-3">
               <span className="w-9 h-9 rounded-lg bg-madder-600/20 border border-madder-500/35 flex items-center justify-center shrink-0 mt-0.5">
                 <Smartphone className="w-4 h-4 text-madder-400" />
@@ -313,7 +313,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                   Install the Sora App to Watch &amp; Read Offline
                 </h2>
                 <p className="text-xs text-slate-300 leading-relaxed max-w-xl">
-                  Offline anime episodes, manga chapters, and novels require the installed Sora app so your device keeps cached segments and chapters ready without internet access.
+                  Offline anime episodes, manga chapters, and novels require the installed Sora Two app so your device keeps cached segments and chapters ready without internet access.
                 </p>
               </div>
             </div>
@@ -324,14 +324,14 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                   void installPWA();
                 } else {
                   openPWAGate(
-                    'Install the Sora app on your device to save and enjoy anime, manga, and novels offline.'
+                    'Install the Sora Two app on your device to save and enjoy anime, manga, and novels offline.'
                   );
                 }
               }}
               className="inline-flex items-center justify-center gap-2 rounded-lg bg-madder-600 hover:bg-madder-500 px-4 py-2 text-xs font-semibold text-white transition-colors shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Install Sora App</span>
+              <span>Install Sora Two App</span>
             </button>
           </section>
         )}
@@ -378,8 +378,8 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
 
             <p className="text-[11px] text-slate-400">
               {isBackgroundFetchSupported
-                ? 'Background download mode enabled — active episodes continue downloading even when you leave Sora.'
-                : 'Resumable queue enabled — saved segments are preserved if you leave Sora and auto-resume when you return.'}
+                ? 'Background download mode enabled — active episodes continue downloading even when you leave Sora Two.'
+                : 'Resumable queue enabled — saved segments are preserved if you leave Sora Two and auto-resume when you return.'}
             </p>
 
             <div className="space-y-2.5">
@@ -397,7 +397,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                 return (
                   <div
                     key={dl.id}
-                    className={`rounded-xl border px-3.5 py-3 flex items-center justify-between gap-3.5 bg-[#082117] ${
+                    className={`rounded-xl border px-3.5 py-3 flex items-center justify-between gap-3.5 bg-[#0A0F0D] ${
                       dl.phase === 'failed' || dl.phase === 'paused'
                         ? 'border-amber-500/35'
                         : dl.phase === 'queued'
@@ -406,7 +406,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                     }`}
                   >
                     {/* Thumbnail */}
-                    <div className="w-11 h-15 rounded-lg overflow-hidden bg-[#0C2E20] shrink-0 hidden xs:block sm:block">
+                    <div className="w-11 h-15 rounded-lg overflow-hidden bg-[#121B16] shrink-0 hidden xs:block sm:block">
                       {dl.posterImage ? (
                         <img
                           src={dl.posterImage}
@@ -549,7 +549,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
               <button
                 type="button"
                 onClick={() => setShowAllQueue((prev) => !prev)}
-                className="w-full py-2 rounded-lg border border-emerald-400/20 bg-[#082117] hover:bg-[#0C2E20] text-xs font-medium text-emerald-200 hover:text-white transition-colors cursor-pointer"
+                className="w-full py-2 rounded-lg border border-emerald-400/20 bg-[#0A0F0D] hover:bg-[#121B16] text-xs font-medium text-emerald-200 hover:text-white transition-colors cursor-pointer"
               >
                 {showAllQueue
                   ? 'Show Fewer Queued Episodes'
@@ -623,9 +623,9 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
               {offlineEpisodes.map((ep) => (
                 <div
                   key={ep.id}
-                  className="rounded-xl border border-emerald-400/15 bg-[#082117] p-3.5 flex items-center gap-3.5"
+                  className="rounded-xl border border-emerald-400/15 bg-[#0A0F0D] p-3.5 flex items-center gap-3.5"
                 >
-                  <div className="w-16 h-22 rounded-lg overflow-hidden bg-[#0C2E20] shrink-0">
+                  <div className="w-16 h-22 rounded-lg overflow-hidden bg-[#121B16] shrink-0">
                     {ep.posterImage ? (
                       <img
                         src={ep.posterImage}
@@ -702,9 +702,9 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
               {offlineChapters.map((ch) => (
                 <div
                   key={ch.id}
-                  className="rounded-xl border border-emerald-400/15 bg-[#082117] p-3.5 flex items-center gap-3.5"
+                  className="rounded-xl border border-emerald-400/15 bg-[#0A0F0D] p-3.5 flex items-center gap-3.5"
                 >
-                  <div className="w-16 h-22 rounded-lg overflow-hidden bg-[#0C2E20] shrink-0">
+                  <div className="w-16 h-22 rounded-lg overflow-hidden bg-[#121B16] shrink-0">
                     {ch.coverImage ? (
                       <img
                         src={ch.coverImage}
@@ -786,11 +786,11 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
               return (
                 <div
                   key={book.novelSlug}
-                  className="rounded-xl border border-emerald-400/15 bg-[#082117] overflow-hidden"
+                  className="rounded-xl border border-emerald-400/15 bg-[#0A0F0D] overflow-hidden"
                 >
                   <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="w-14 h-20 rounded-lg overflow-hidden bg-[#0C2E20] shrink-0">
+                      <div className="w-14 h-20 rounded-lg overflow-hidden bg-[#121B16] shrink-0">
                         {book.coverUrl ? (
                           <img
                             src={book.coverUrl}
@@ -843,7 +843,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                             [book.novelSlug]: !prev[book.novelSlug],
                           }))
                         }
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-emerald-400/20 bg-[#0C2E20]/75 hover:bg-[#0F3827]/80 text-xs font-medium text-slate-200 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-emerald-400/20 bg-[#121B16]/75 hover:bg-[#0F3827]/80 text-xs font-medium text-slate-200 cursor-pointer"
                       >
                         <span>Chapters</span>
                         {expanded ? (
@@ -866,7 +866,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                   </div>
 
                   {expanded && (
-                    <div className="border-t border-emerald-400/15 divide-y divide-white/[0.05] max-h-72 overflow-y-auto px-4 bg-[#082117]">
+                    <div className="border-t border-emerald-400/15 divide-y divide-white/[0.05] max-h-72 overflow-y-auto px-4 bg-[#0A0F0D]">
                       {book.chapters.map((ch) => (
                         <div
                           key={ch.id}
@@ -935,9 +935,9 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
               {otherAnimeToDownload.map((anime) => (
                 <article
                   key={anime.id}
-                  className="rounded-xl border border-emerald-400/15 bg-[#082117] overflow-hidden flex flex-col"
+                  className="rounded-xl border border-emerald-400/15 bg-[#0A0F0D] overflow-hidden flex flex-col"
                 >
-                  <div className="relative aspect-[3/4] w-full bg-[#0C2E20] overflow-hidden">
+                  <div className="relative aspect-[3/4] w-full bg-[#121B16] overflow-hidden">
                     <button
                       type="button"
                       onClick={() => onNavigate(`/anime/${anime.slug}`)}
@@ -960,7 +960,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                           e.stopPropagation();
                           openBatchDownloader(anime);
                         }}
-                        className="pointer-events-auto inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#04140E]/85 hover:bg-madder-600 text-emerald-200 hover:text-white border border-emerald-400/35 cursor-pointer shadow-md"
+                        className="pointer-events-auto inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#050706]/85 hover:bg-madder-600 text-emerald-200 hover:text-white border border-emerald-400/35 cursor-pointer shadow-md"
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>
@@ -989,7 +989,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                     <button
                       type="button"
                       onClick={() => openBatchDownloader(anime)}
-                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0C2E20] hover:bg-madder-600 border border-emerald-400/25 hover:border-madder-500 py-1.5 text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#121B16] hover:bg-madder-600 border border-emerald-400/25 hover:border-madder-500 py-1.5 text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>Download</span>
