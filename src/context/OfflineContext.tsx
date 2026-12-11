@@ -61,6 +61,11 @@ import {
   shouldDeferAutoReloadForDownloads,
   type DownloadQueuePhase,
 } from '../utils/offlineDownloadResumeLogic';
+import {
+  computeEtaSeconds,
+  computeNetworkFlowProfile,
+  subscribeToNetworkFlowChanges,
+} from '../utils/adaptiveNetworkDownloader';
 
 export interface ActiveOfflineDownload {
   id: string;
@@ -82,6 +87,8 @@ export interface ActiveOfflineDownload {
   completedSegments?: number;
   totalSegments?: number;
   speedBytesPerSec?: number;
+  etaSeconds?: number;
+  networkLabel?: string;
   startedAt?: number;
 }
 
@@ -276,6 +283,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   activeDownloadsRef.current = activeDownloads;
   const isOnlineRef = useRef<boolean>(isOnline);
   isOnlineRef.current = isOnline;
+  const latestThroughputRef = useRef<number>(0);
 
   const refreshOfflineIndex = useCallback(async () => {
     if (!isIndexedDBAvailable()) {
@@ -462,6 +470,18 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
                 typeof data.totalSegments === 'number'
                   ? data.totalSegments
                   : existing.totalSegments,
+              speedBytesPerSec:
+                typeof data.speedBytesPerSec === 'number' && data.speedBytesPerSec > 0
+                  ? data.speedBytesPerSec
+                  : existing.speedBytesPerSec,
+              etaSeconds:
+                typeof data.etaSeconds === 'number' && data.etaSeconds > 0
+                  ? data.etaSeconds
+                  : existing.etaSeconds,
+              networkLabel:
+                typeof data.networkLabel === 'string' && data.networkLabel
+                  ? data.networkLabel
+                  : existing.networkLabel,
               errorMessage: undefined,
             },
           };
@@ -794,22 +814,42 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           audioTrack,
           signal: controller.signal,
           onProgress: (percent, phase, details) => {
+            if (details?.speedBytesPerSec && details.speedBytesPerSec > 0) {
+              latestThroughputRef.current = details.speedBytesPerSec;
+            }
             setActiveDownloads((prev) => {
               const existing = prev[id];
               if (!existing) return prev;
               const elapsedSec = Math.max(0.4, (Date.now() - startedAt) / 1000);
               const receivedBytes = details?.receivedBytes ?? existing.receivedBytes;
+              const estTotal = details?.estimatedTotalBytes ?? existing.estimatedTotalBytes;
               const speedBytesPerSec =
-                receivedBytes && receivedBytes > 0 ? receivedBytes / elapsedSec : existing.speedBytesPerSec;
+                details?.speedBytesPerSec && details.speedBytesPerSec > 0
+                  ? details.speedBytesPerSec
+                  : receivedBytes && receivedBytes > 0
+                    ? receivedBytes / elapsedSec
+                    : existing.speedBytesPerSec;
+              const remainingBytes =
+                estTotal && receivedBytes && estTotal > receivedBytes
+                  ? estTotal - receivedBytes
+                  : undefined;
+              const etaSeconds =
+                details?.etaSeconds ?? computeEtaSeconds(remainingBytes, speedBytesPerSec);
+              const networkLabel =
+                details?.networkLabel ||
+                computeNetworkFlowProfile({ observedBytesPerSec: speedBytesPerSec }).label;
+
               const updated: ActiveOfflineDownload = {
                 ...existing,
                 progress: percent,
                 phase,
                 receivedBytes,
-                estimatedTotalBytes: details?.estimatedTotalBytes ?? existing.estimatedTotalBytes,
+                estimatedTotalBytes: estTotal,
                 completedSegments: details?.completedSegments ?? existing.completedSegments,
                 totalSegments: details?.totalSegments ?? existing.totalSegments,
                 speedBytesPerSec,
+                etaSeconds,
+                networkLabel,
               };
               const lastPct = lastSavedPctRef.current.get(id) ?? -10;
               if (percent - lastPct >= 10 || phase === 'saving') {
@@ -909,9 +949,12 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   const pumpEpisodeQueue = useCallback(
     (suppressIndividualToast = false) => {
       if (!isOnlineRef.current) return;
-      const MAX_CONCURRENT = 2;
+      const profile = computeNetworkFlowProfile({
+        observedBytesPerSec: latestThroughputRef.current,
+      });
+      const maxConcurrent = Math.max(1, profile.episodeConcurrency || 1);
       while (
-        runningEpisodesCountRef.current < MAX_CONCURRENT &&
+        runningEpisodesCountRef.current < maxConcurrent &&
         episodeQueueRef.current.length > 0
       ) {
         const nextId = episodeQueueRef.current.shift();
@@ -926,6 +969,15 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     },
     [executeQueuedEpisode]
   );
+
+  // React to live network bandwidth / online transitions and widen or resume queue immediately
+  useEffect(() => {
+    return subscribeToNetworkFlowChanges(() => {
+      if (isOnlineRef.current && episodeQueueRef.current.length > 0) {
+        pumpEpisodeQueue(episodeQueueRef.current.length > 1);
+      }
+    });
+  }, [pumpEpisodeQueue]);
 
   const runChapterDownload = useCallback(
     async (params: Omit<SaveOfflineMangaChapterParams, 'signal' | 'onProgress'>) => {

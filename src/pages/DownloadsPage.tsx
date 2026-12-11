@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -27,6 +27,11 @@ import {
 } from '../utils/batchDownloadLogic';
 import { calculateDeviceStorageBreakdown } from '../utils/offlineDownloadResumeLogic';
 import { formatOfflineBytes } from '../utils/offlineManifestLogic';
+import {
+  computeNetworkFlowProfile,
+  formatEtaDuration,
+  subscribeToNetworkFlowChanges,
+} from '../utils/adaptiveNetworkDownloader';
 
 interface DownloadsPageProps {
   onNavigate: (path: string) => void;
@@ -71,6 +76,13 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [expandedNovelSlugs, setExpandedNovelSlugs] = useState<Record<string, boolean>>({});
   const [showAllQueue, setShowAllQueue] = useState(false);
+  const [networkTick, setNetworkTick] = useState(0);
+
+  useEffect(() => {
+    return subscribeToNetworkFlowChanges(() => setNetworkTick((n) => n + 1));
+  }, []);
+
+  const networkFlow = useMemo(() => computeNetworkFlowProfile(), [networkTick]);
 
   const activeList = useMemo(() => {
     const orderRank: Record<string, number> = {
@@ -378,13 +390,14 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
 
             <p className="text-[11px] text-slate-400">
               {isBackgroundFetchSupported
-                ? 'Background download mode enabled — active episodes continue downloading even when you leave Sora Two.'
-                : 'Resumable queue enabled — saved segments are preserved if you leave Sora Two and auto-resume when you return.'}
+                ? `Background mode · Auto-paced to ${networkFlow.label} (${networkFlow.episodeConcurrency || 1} concurrent, ${networkFlow.segmentConcurrency || 1} streams)`
+                : `Resumable queue · Auto-paced to ${networkFlow.label} (${networkFlow.episodeConcurrency || 1} concurrent, ${networkFlow.segmentConcurrency || 1} streams)`}
             </p>
 
             <div className="space-y-2.5">
               {visibleQueueList.map((dl) => {
                 const speedLabel = formatDownloadSpeed(dl.speedBytesPerSec);
+                const etaLabel = formatEtaDuration(dl.etaSeconds);
                 const receivedLabel = dl.receivedBytes ? formatOfflineBytes(dl.receivedBytes) : '';
                 const totalEstLabel = dl.estimatedTotalBytes
                   ? formatOfflineBytes(dl.estimatedTotalBytes)
@@ -507,6 +520,10 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                             ) : null}
                             {segmentLabel && <span>{segmentLabel}</span>}
                             {speedLabel && <span className="text-emerald-300">{speedLabel}</span>}
+                            {etaLabel && <span>{etaLabel}</span>}
+                            {dl.networkLabel && (
+                              <span className="text-slate-500">· {dl.networkLabel}</span>
+                            )}
                             {!receivedLabel && !segmentLabel && dl.phase !== 'background' && (
                               <span>Connecting to media stream...</span>
                             )}

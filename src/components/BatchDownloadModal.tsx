@@ -28,12 +28,17 @@ import {
   probeRealEpisodeSize,
   type ProbedEpisodeSize,
 } from '../lib/streamSizeProbe';
+import {
+  computeNetworkFlowProfile,
+  resolveNetworkAdaptiveQuality,
+  subscribeToNetworkFlowChanges,
+} from '../utils/adaptiveNetworkDownloader';
 
 interface BatchDownloadModalProps {
   onNavigate: (path: string) => void;
 }
 
-const QUALITY_OPTIONS = ['1080p', '720p', '480p', '360p'] as const;
+const QUALITY_OPTIONS = ['auto', '1080p', '720p', '480p', '360p'] as const;
 
 export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
   const {
@@ -56,12 +61,23 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
   const [selectedSeason, setSelectedSeason] = useState(1);
   const [rangeIndex, setRangeIndex] = useState(0);
   const [audioTrack, setAudioTrack] = useState<'sub' | 'dub'>('sub');
-  const [quality, setQuality] = useState<string>('1080p');
+  const [quality, setQuality] = useState<string>('auto');
+  const [networkTick, setNetworkTick] = useState(0);
   const [selectedEpisodeIds, setSelectedEpisodeIds] = useState<Set<string>>(new Set());
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [queuedNotice, setQueuedNotice] = useState<number>(0);
   const [probedByKey, setProbedByKey] = useState<Record<string, ProbedEpisodeSize>>({});
   const [isProbingSelected, setIsProbingSelected] = useState(false);
+
+  useEffect(() => {
+    return subscribeToNetworkFlowChanges(() => setNetworkTick((n) => n + 1));
+  }, []);
+
+  const networkProfile = useMemo(() => computeNetworkFlowProfile(), [networkTick]);
+  const effectiveQuality = useMemo(
+    () => (quality === 'auto' ? networkProfile.recommendedQuality : resolveNetworkAdaptiveQuality(quality)),
+    [quality, networkProfile]
+  );
 
   // Hydrate full season/episode list & device storage when modal opens
   useEffect(() => {
@@ -138,8 +154,8 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     const cachedUpdates: Record<string, ProbedEpisodeSize> = {};
 
     for (const ep of candidates) {
-      const key = buildSizeProbeCacheKey(ep.id, quality, audioTrack);
-      const cached = getCachedProbedEpisodeSize(ep.id, quality, audioTrack);
+      const key = buildSizeProbeCacheKey(ep.id, effectiveQuality, audioTrack);
+      const cached = getCachedProbedEpisodeSize(ep.id, effectiveQuality, audioTrack);
       if (cached) {
         cachedUpdates[key] = cached;
       } else {
@@ -167,12 +183,12 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
             seasonNumber: meta?.seasonNum || ep.seasonNumber || 1,
             episodeNumber: ep.episodeNumber,
             audioTrack,
-            quality,
+            quality: effectiveQuality,
           },
           controller.signal
         );
         if (result && !controller.signal.aborted) {
-          const key = buildSizeProbeCacheKey(ep.id, quality, audioTrack);
+          const key = buildSizeProbeCacheKey(ep.id, effectiveQuality, audioTrack);
           setProbedByKey((prev) =>
             prev[key]?.bytes === result.bytes ? prev : { ...prev, [key]: result }
           );
@@ -182,7 +198,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     void Promise.all(workers);
 
     return () => controller.abort();
-  }, [anime?.id, activeRange?.label, quality, audioTrack, allSeasonEpisodes, activeRange]);
+  }, [anime?.id, activeRange?.label, effectiveQuality, audioTrack, allSeasonEpisodes, activeRange]);
 
   // Also immediately probe any newly selected episodes outside the initial visible slice
   useEffect(() => {
@@ -194,7 +210,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     const missing: Episode[] = [];
     for (const item of allSeasonEpisodes) {
       if (!selectedEpisodeIds.has(item.ep.id)) continue;
-      if (getCachedProbedEpisodeSize(item.ep.id, quality, audioTrack)) continue;
+      if (getCachedProbedEpisodeSize(item.ep.id, effectiveQuality, audioTrack)) continue;
       missing.push(item.ep);
     }
     if (missing.length === 0) {
@@ -220,12 +236,12 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
             seasonNumber: meta?.seasonNum || ep.seasonNumber || 1,
             episodeNumber: ep.episodeNumber,
             audioTrack,
-            quality,
+            quality: effectiveQuality,
           },
           controller.signal
         );
         if (result && !controller.signal.aborted) {
-          const key = buildSizeProbeCacheKey(ep.id, quality, audioTrack);
+          const key = buildSizeProbeCacheKey(ep.id, effectiveQuality, audioTrack);
           setProbedByKey((prev) =>
             prev[key]?.bytes === result.bytes ? prev : { ...prev, [key]: result }
           );
@@ -239,7 +255,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     });
 
     return () => controller.abort();
-  }, [anime?.id, anime?.slug, anime?.title, anime?.anilistId, allSeasonEpisodes, audioTrack, quality, selectedEpisodeIds]);
+  }, [anime?.id, anime?.slug, anime?.title, anime?.anilistId, allSeasonEpisodes, audioTrack, effectiveQuality, selectedEpisodeIds]);
 
   const { resolvedBytesById, observedResolvedQuality } = useMemo(() => {
     const map = new Map<string, number>();
@@ -249,9 +265,9 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     let observedTotalDuration = 0;
 
     for (const { ep } of allSeasonEpisodes) {
-      const key = buildSizeProbeCacheKey(ep.id, quality, audioTrack);
+      const key = buildSizeProbeCacheKey(ep.id, effectiveQuality, audioTrack);
       const probed =
-        probedByKey[key] ?? getCachedProbedEpisodeSize(ep.id, quality, audioTrack);
+        probedByKey[key] ?? getCachedProbedEpisodeSize(ep.id, effectiveQuality, audioTrack);
       if (probed && probed.bytes > 0) {
         map.set(ep.id, probed.bytes);
         observedProbes.push(probed);
@@ -297,7 +313,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
           map.set(ep.id, Math.round(observedBytesPerSec * epDur * varianceFactor));
         }
       }
-    } else if (observedProbes.length > 0 && dominantQuality && dominantQuality !== quality) {
+    } else if (observedProbes.length > 0 && dominantQuality && dominantQuality !== effectiveQuality) {
       for (const { ep } of allSeasonEpisodes) {
         if (!map.has(ep.id)) {
           map.set(ep.id, estimateEpisodeDownloadBytes(ep, dominantQuality));
@@ -308,9 +324,9 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     return {
       resolvedBytesById: map,
       observedResolvedQuality:
-        dominantQuality && dominantQuality !== quality ? dominantQuality : null,
+        dominantQuality && dominantQuality !== effectiveQuality ? dominantQuality : null,
     };
-  }, [allSeasonEpisodes, audioTrack, probedByKey, quality]);
+  }, [allSeasonEpisodes, audioTrack, probedByKey, effectiveQuality]);
 
   if (!anime) return null;
 
@@ -394,7 +410,8 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
         episodeNumber: ep.episodeNumber,
         episodeTitle: ep.title,
         durationSeconds: ep.durationSeconds,
-        estimatedTotalBytes: resolvedBytesById.get(ep.id) ?? estimateEpisodeDownloadBytes(ep, quality),
+        estimatedTotalBytes:
+          resolvedBytesById.get(ep.id) ?? estimateEpisodeDownloadBytes(ep, effectiveQuality),
         audioTrack,
         quality,
       }));
@@ -409,7 +426,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
   const selectedTotalBytes = calculateSelectedEpisodesBytes(
     allSeasonEpisodes.map((item) => item.ep),
     selectedEpisodeIds,
-    quality,
+    effectiveQuality,
     resolvedBytesById
   );
   const selectedTotalLabel = formatMbSize(selectedTotalBytes);
@@ -419,7 +436,9 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
   );
   const activeForThisAnimeBytes = activeForThisAnime.reduce(
     (sum, dl) =>
-      sum + (dl.estimatedTotalBytes || estimateEpisodeDownloadBytes(undefined, dl.quality || quality)),
+      sum +
+      (dl.estimatedTotalBytes ||
+        estimateEpisodeDownloadBytes(undefined, dl.quality || effectiveQuality)),
     0
   );
   const activeAvgProgress =
@@ -540,7 +559,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
               <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
                 Quality
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 flex-wrap">
                 {QUALITY_OPTIONS.map((q) => (
                   <button
                     key={q}
@@ -552,11 +571,16 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                         : 'bg-[#121B16] text-slate-300 border-emerald-400/15 hover:text-white'
                     }`}
                   >
-                    {q}
+                    {q === 'auto' ? 'Auto' : q}
                   </button>
                 ))}
               </div>
-              {observedResolvedQuality && (
+              {quality === 'auto' && (
+                <span className="text-[10px] font-mono text-emerald-300/90">
+                  {observedResolvedQuality || effectiveQuality} · {networkProfile.label}
+                </span>
+              )}
+              {quality !== 'auto' && observedResolvedQuality && (
                 <span className="text-[10px] font-mono text-emerald-300/80">
                   (Source stream: {observedResolvedQuality})
                 </span>
@@ -830,7 +854,11 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
             <div className="min-w-0">
               {selectedEpisodeIds.size > 0 ? (
                 <p className="text-xs text-slate-200 font-medium">
-                  {selectedEpisodeIds.size} episode{selectedEpisodeIds.size === 1 ? '' : 's'} · {quality} {audioTrack.toUpperCase()}
+                  {selectedEpisodeIds.size} episode{selectedEpisodeIds.size === 1 ? '' : 's'} ·{' '}
+                  {quality === 'auto'
+                    ? `Auto (${effectiveQuality} · ${networkProfile.label})`
+                    : quality}{' '}
+                  {audioTrack.toUpperCase()}
                 </p>
               ) : activeForThisAnime.length > 0 ? (
                 <p className="text-xs text-emerald-300 font-medium">

@@ -1,6 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Mic, Users } from 'lucide-react';
-import type { AnimeCastEntry, AnimeCastResponse } from '../utils/animeCastResolver';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Mic, RotateCcw, Users } from 'lucide-react';
+import {
+  fetchAniListCastDirectly,
+  type AnimeCastEntry,
+  type AnimeCastResponse,
+} from '../utils/animeCastResolver';
 
 interface AnimeCastSectionProps {
   animeTitle: string;
@@ -28,7 +32,7 @@ function PortraitImage({
     return (
       <div
         aria-hidden="true"
-        className="w-12 h-16 sm:w-14 sm:h-[74px] rounded-lg bg-[#121B16] border border-emerald-400/20 flex items-center justify-center shrink-0 text-xs font-display font-bold text-emerald-300 select-none"
+        className="w-11 h-14 sm:w-14 sm:h-[74px] rounded-lg bg-[#121B16] border border-emerald-400/20 flex items-center justify-center shrink-0 text-xs font-display font-bold text-emerald-300 select-none"
       >
         {fallbackInitials}
       </div>
@@ -42,7 +46,7 @@ function PortraitImage({
       loading="lazy"
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
-      className="w-12 h-16 sm:w-14 sm:h-[74px] rounded-lg object-cover object-top bg-[#121B16] border border-emerald-400/15 shrink-0"
+      className="w-11 h-14 sm:w-14 sm:h-[74px] rounded-lg object-cover object-top bg-[#121B16] border border-emerald-400/15 shrink-0"
     />
   );
 }
@@ -60,59 +64,84 @@ export function AnimeCastSection({ animeTitle, anilistId }: AnimeCastSectionProp
   const [error, setError] = useState<string | null>(null);
   const [languageTab, setLanguageTab] = useState<CastLanguageTab>('japanese');
   const [showAll, setShowAll] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+
+  const loadCast = useCallback(
+    async (signal: AbortSignal) => {
+      if (!animeTitle && !anilistId) {
+        setCast([]);
+        setLoading(false);
+        return;
+      }
+
+      setLoading(true);
+      setError(null);
+
+      const qs = new URLSearchParams();
+      if (anilistId && Number.isInteger(anilistId) && anilistId > 0) {
+        qs.set('anilistId', String(anilistId));
+      }
+      if (animeTitle) {
+        qs.set('title', animeTitle);
+      }
+
+      let rows: AnimeCastEntry[] = [];
+
+      try {
+        const res = await fetch(`/api/anime/cast?${qs.toString()}`, { signal });
+        const contentType = res.headers.get('content-type') || '';
+        if (res.ok && contentType.includes('application/json')) {
+          const data = (await res.json()) as AnimeCastResponse;
+          if (Array.isArray(data?.cast)) {
+            rows = data.cast;
+          }
+        }
+      } catch {
+        // Fall through to direct CORS AniList lookup below
+      }
+
+      if (signal.aborted) return;
+
+      // Direct client AniList GraphQL fallback ensures Voice Cast renders reliably on mobile PWA & serverless hosts
+      if (rows.length === 0) {
+        try {
+          rows = await fetchAniListCastDirectly({
+            title: animeTitle,
+            anilistId: anilistId && Number.isInteger(anilistId) && anilistId > 0 ? anilistId : undefined,
+          });
+        } catch (fallbackErr) {
+          if (signal.aborted) return;
+          setError(
+            fallbackErr instanceof Error
+              ? fallbackErr.message
+              : 'Unable to load voice cast right now.'
+          );
+          setCast([]);
+          setLoading(false);
+          return;
+        }
+      }
+
+      if (signal.aborted) return;
+
+      setCast(rows);
+      const hasJp = rows.some((entry) => Boolean(entry.japaneseActor));
+      const hasEn = rows.some((entry) => Boolean(entry.englishActor));
+      if (!hasJp && hasEn) {
+        setLanguageTab('english');
+      }
+      setLoading(false);
+    },
+    [animeTitle, anilistId]
+  );
 
   useEffect(() => {
     setShowAll(false);
     setLanguageTab('japanese');
-    if (!animeTitle && !anilistId) {
-      setCast([]);
-      setLoading(false);
-      return;
-    }
-
     const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-
-    const qs = new URLSearchParams();
-    if (anilistId && Number.isInteger(anilistId) && anilistId > 0) {
-      qs.set('anilistId', String(anilistId));
-    }
-    if (animeTitle) {
-      qs.set('title', animeTitle);
-    }
-
-    fetch(`/api/anime/cast?${qs.toString()}`, { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        return (await res.json()) as AnimeCastResponse;
-      })
-      .then((data) => {
-        if (controller.signal.aborted) return;
-        const rows = Array.isArray(data?.cast) ? data.cast : [];
-        setCast(rows);
-        // Default to English tab only when Japanese credits aren't available
-        const hasJp = rows.some((entry) => Boolean(entry.japaneseActor));
-        const hasEn = rows.some((entry) => Boolean(entry.englishActor));
-        if (!hasJp && hasEn) {
-          setLanguageTab('english');
-        }
-      })
-      .catch((err) => {
-        if (controller.signal.aborted) return;
-        setError(err instanceof Error ? err.message : 'Unable to load cast credits');
-        setCast([]);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      });
-
+    void loadCast(controller.signal);
     return () => controller.abort();
-  }, [animeTitle, anilistId]);
+  }, [loadCast, retryCount]);
 
   const hasJapanese = useMemo(
     () => cast.some((entry) => Boolean(entry.japaneseActor)),
@@ -133,15 +162,11 @@ export function AnimeCastSection({ animeTitle, anilistId }: AnimeCastSectionProp
     return showAll ? filtered : filtered.slice(0, 9);
   }, [cast, languageTab, showAll]);
 
-  if (!loading && (error || cast.length === 0)) {
-    return null;
-  }
-
   return (
     <section
       aria-labelledby="voice-actors-heading"
       data-testid="anime-cast-section"
-      className="pt-8 border-t border-emerald-400/15 space-y-5"
+      className="pt-8 pb-4 border-t border-emerald-400/15 space-y-5"
     >
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
@@ -164,13 +189,13 @@ export function AnimeCastSection({ animeTitle, anilistId }: AnimeCastSectionProp
           <div
             role="group"
             aria-label="Voice cast language"
-            className="inline-flex items-center rounded-lg border border-emerald-400/20 bg-[#0A0F0D] p-1 self-start sm:self-auto"
+            className="grid grid-cols-2 sm:inline-flex items-center rounded-lg border border-emerald-400/20 bg-[#0A0F0D] p-1 w-full sm:w-auto"
           >
             <button
               type="button"
               disabled={!hasJapanese}
               onClick={() => setLanguageTab('japanese')}
-              className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 languageTab === 'japanese'
                   ? 'bg-madder-600 text-white shadow-sm'
                   : 'text-slate-300 hover:text-white bg-transparent'
@@ -182,7 +207,7 @@ export function AnimeCastSection({ animeTitle, anilistId }: AnimeCastSectionProp
               type="button"
               disabled={!hasEnglish}
               onClick={() => setLanguageTab('english')}
-              className={`min-h-[36px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 languageTab === 'english'
                   ? 'bg-madder-600 text-white shadow-sm'
                   : 'text-slate-300 hover:text-white bg-transparent'
@@ -199,13 +224,29 @@ export function AnimeCastSection({ animeTitle, anilistId }: AnimeCastSectionProp
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={idx}
-              className="h-[92px] rounded-xl border border-emerald-400/15 bg-[#0A0F0D]/80 animate-pulse"
+              className="h-[88px] rounded-xl border border-emerald-400/15 bg-[#0A0F0D]/80 animate-pulse"
             />
           ))}
         </div>
+      ) : error || cast.length === 0 ? (
+        <div className="rounded-xl border border-emerald-400/15 bg-[#0A0F0D]/80 px-4 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-xs sm:text-sm text-slate-400">
+            {error
+              ? 'Unable to load voice cast credits from AniList right now.'
+              : `No voice cast credits found for ${animeTitle} yet.`}
+          </p>
+          <button
+            type="button"
+            onClick={() => setRetryCount((n) => n + 1)}
+            className="inline-flex items-center gap-1.5 self-start sm:self-auto px-3 py-1.5 rounded-lg border border-emerald-400/25 bg-[#121B16] hover:bg-[#18251E] text-xs font-semibold text-emerald-200 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Retry Cast</span>
+          </button>
+        </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-3.5">
             {visibleCast.map((entry) => {
               const actor =
                 languageTab === 'english'
@@ -217,25 +258,25 @@ export function AnimeCastSection({ animeTitle, anilistId }: AnimeCastSectionProp
                 <article
                   key={`${entry.character.id}-${actor.id}`}
                   data-testid="cast-credit-card"
-                  className="flex items-center justify-between gap-2.5 sm:gap-3 rounded-xl border border-emerald-400/15 bg-[#0A0F0D]/95 hover:border-emerald-400/35 px-2.5 sm:px-3 py-2.5 transition-colors"
+                  className="flex items-center justify-between gap-2 sm:gap-3 rounded-xl border border-emerald-400/15 bg-[#0A0F0D]/95 hover:border-emerald-400/35 px-2.5 sm:px-3 py-2.5 transition-colors"
                 >
                   {/* Left: Real Voice Actor */}
-                  <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                  <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
                     <PortraitImage
                       src={actor.image}
                       alt={actor.name}
                       fallbackInitials={getInitials(actor.name)}
                     />
                     <div className="min-w-0 flex-1">
-                      <p className="font-display text-[13px] sm:text-sm font-semibold text-white truncate">
+                      <p className="font-display text-[12.5px] sm:text-sm font-semibold text-white leading-tight line-clamp-2">
                         {actor.name}
                       </p>
                       {actor.nativeName && (
-                        <p className="text-[10.5px] sm:text-[11px] text-slate-400 truncate">
+                        <p className="text-[10px] sm:text-[11px] text-slate-400 truncate mt-0.5">
                           {actor.nativeName}
                         </p>
                       )}
-                      <p className="text-[10.5px] sm:text-[11px] font-mono text-emerald-400/90 mt-1 truncate">
+                      <p className="text-[10px] sm:text-[11px] font-mono text-emerald-400/90 mt-1 truncate">
                         {actor.language} VA
                       </p>
                     </div>
@@ -244,13 +285,13 @@ export function AnimeCastSection({ animeTitle, anilistId }: AnimeCastSectionProp
                   {/* Right: Character They Voiced */}
                   <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 justify-end text-right">
                     <div className="min-w-0 flex-1">
-                      <p className="text-[10px] font-mono uppercase tracking-wider text-emerald-400/80 truncate">
+                      <p className="text-[9.5px] sm:text-[10px] font-mono uppercase tracking-wider text-emerald-400/80 truncate">
                         Voiced
                       </p>
-                      <p className="text-[12.5px] sm:text-sm font-semibold text-slate-100 truncate">
+                      <p className="text-[12px] sm:text-sm font-semibold text-slate-100 leading-tight line-clamp-2">
                         {entry.character.name}
                       </p>
-                      <p className="text-[10.5px] sm:text-[11px] text-slate-400 mt-0.5 truncate">
+                      <p className="text-[10px] sm:text-[11px] text-slate-400 mt-0.5 truncate">
                         {entry.roleLabel}
                       </p>
                     </div>

@@ -35,6 +35,7 @@ import { getCachedProbedEpisodeSize, probeRealEpisodeSize } from '../lib/streamS
 import { VideoPlayer, type QualityLevelOption } from '../components/VideoPlayer';
 import { WatchPartyPanel, type PartyConnectionStatus } from '../components/WatchPartyPanel';
 import { downloadEpisodeVideo } from '../utils/episodeDownloader';
+import { resolveNetworkAdaptiveQuality } from '../utils/adaptiveNetworkDownloader';
 import {
   GUEST_WATCH_CUTOFF_SECONDS,
   buildOfflineEpisodeKey,
@@ -2742,7 +2743,9 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       onNavigate('/downloads');
       return;
     }
-    const chosenQuality = streamQuality !== 'auto' ? streamQuality : '720p';
+    const chosenQuality = streamQuality !== 'auto' ? streamQuality : 'auto';
+    const estimateQuality =
+      chosenQuality === 'auto' ? resolveNetworkAdaptiveQuality('auto') : chosenQuality;
     await saveEpisodeOffline({
       animeId: anime.id,
       animeSlug: anime.slug,
@@ -2755,7 +2758,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       episodeTitle: episode.title,
       durationSeconds: episode.durationSeconds,
       estimatedTotalBytes:
-        probedEpBytes ?? estimateEpisodeDownloadBytes(episode, chosenQuality),
+        probedEpBytes ?? estimateEpisodeDownloadBytes(episode, estimateQuality),
       audioTrack: resolvedAudioTrack,
       quality: chosenQuality,
     });
@@ -2787,7 +2790,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
         seasonNumber: activeSeasonObj?.anilistId ? 1 : episode.seasonNumber,
         episodeNumber: episode.episodeNumber,
         audioTrack: resolvedAudioTrack,
-        quality: streamQuality !== 'auto' ? streamQuality : quality,
+        quality: streamQuality !== 'auto' ? streamQuality : 'auto',
         signal: controller.signal,
         onProgress: (pct) => setDownloadPct(pct),
       });

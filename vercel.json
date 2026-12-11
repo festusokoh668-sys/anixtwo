@@ -56,6 +56,10 @@
       "destination": "/api/stream?__route=seasons"
     },
     {
+      "source": "/api/anime/cast",
+      "destination": "/api/stream?__route=cast"
+    },
+    {
       "source": "/api/manga/chapters",
       "destination": "/api/manga?__route=chapters"
     },

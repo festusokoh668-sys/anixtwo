@@ -295,23 +295,80 @@ export function pickBestCastSearchCandidate(
 
 async function queryAniListCast<T>(
   query: string,
-  variables: Record<string, unknown>
+  variables: Record<string, unknown>,
+  endpointOverride?: string
 ): Promise<T | null> {
-  const endpoint =
-    (process.env.ANILIST_GRAPHQL_URL || ANILIST_ENDPOINT).trim() || ANILIST_ENDPOINT;
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      'User-Agent': 'SoraTwoCatalog/2.0',
-    },
-    body: JSON.stringify({ query, variables }),
-    signal: AbortSignal.timeout(9000),
-  });
-  if (!res.ok) return null;
-  const json = (await res.json()) as { data?: T };
-  return json.data ?? null;
+  const endpoint = endpointOverride || ANILIST_ENDPOINT;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 9000);
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({ query, variables }),
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const json = (await res.json()) as { data?: T };
+          return json.data ?? null;
+        }
+        if (res.status !== 429 && res.status < 500) {
+          return null;
+        }
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    } catch {
+      // retry once on transient network glitch
+    }
+    if (attempt === 0) {
+      await new Promise((r) => setTimeout(r, 350));
+    }
+  }
+  return null;
+}
+
+/**
+ * Direct browser/client AniList GraphQL lookup (CORS-enabled) so Voice Cast stays
+ * visible on mobile phones even if a CDN/PWA cache or proxy skips /api/anime/cast.
+ */
+export async function fetchAniListCastDirectly(params: {
+  title?: string;
+  anilistId?: number;
+}): Promise<AnimeCastEntry[]> {
+  const parsedId = params.anilistId ? Number(params.anilistId) : NaN;
+  const title = (params.title || '').trim().slice(0, 160);
+  const hasValidId = Number.isInteger(parsedId) && parsedId > 0;
+  if (!hasValidId && !title) return [];
+
+  let entries: AnimeCastEntry[] = [];
+  if (hasValidId) {
+    const data = await queryAniListCast<{ Media?: RawAniListCastMedia | null }>(
+      CAST_BY_ID_QUERY,
+      { id: parsedId }
+    );
+    if (data?.Media) {
+      entries = normalizeAnimeCastEdges(data.Media.characters?.edges);
+    }
+  }
+
+  if (entries.length === 0 && title) {
+    const data = await queryAniListCast<{ Page?: { media?: RawAniListCastMedia[] } }>(
+      CAST_BY_SEARCH_QUERY,
+      { search: title }
+    );
+    const best = pickBestCastSearchCandidate(data?.Page?.media || [], title);
+    if (best) {
+      entries = normalizeAnimeCastEdges(best.characters?.edges);
+    }
+  }
+
+  return entries;
 }
 
 export async function resolveAnimeCast(params: {
@@ -340,21 +397,40 @@ export async function resolveAnimeCast(params: {
     body: AnimeCastResponse | { error: string };
   }> => {
     try {
+      const endpoint =
+        (typeof process !== 'undefined' && process.env?.ANILIST_GRAPHQL_URL
+          ? process.env.ANILIST_GRAPHQL_URL
+          : ANILIST_ENDPOINT
+        ).trim() || ANILIST_ENDPOINT;
+
       let media: RawAniListCastMedia | null = null;
+      let cast: AnimeCastEntry[] = [];
       if (hasValidId) {
         const data = await queryAniListCast<{ Media?: RawAniListCastMedia | null }>(
           CAST_BY_ID_QUERY,
-          { id: parsedId }
+          { id: parsedId },
+          endpoint
         );
         media = data?.Media ?? null;
+        if (media) {
+          cast = normalizeAnimeCastEdges(media.characters?.edges);
+        }
       }
 
-      if (!media && title) {
+      if ((!media || cast.length === 0) && title) {
         const data = await queryAniListCast<{ Page?: { media?: RawAniListCastMedia[] } }>(
           CAST_BY_SEARCH_QUERY,
-          { search: title }
+          { search: title },
+          endpoint
         );
-        media = pickBestCastSearchCandidate(data?.Page?.media || [], title);
+        const searched = pickBestCastSearchCandidate(data?.Page?.media || [], title);
+        if (searched) {
+          const searchedCast = normalizeAnimeCastEdges(searched.characters?.edges);
+          if (searchedCast.length > 0 || !media) {
+            media = searched;
+            cast = searchedCast;
+          }
+        }
       }
 
       if (!media) {
@@ -363,7 +439,6 @@ export async function resolveAnimeCast(params: {
 
       const animeTitle =
         (media.title?.english || media.title?.romaji || title || 'Anime').trim();
-      const cast = normalizeAnimeCastEdges(media.characters?.edges);
 
       const payload: AnimeCastResponse = {
         anilistId: media.id,

@@ -1,4 +1,14 @@
 import type { StreamApiResponse } from '../components/VideoPlayer';
+import {
+  resolveNetworkAdaptiveQuality,
+  runAdaptiveSegmentPool,
+  waitUntilOnline,
+} from './adaptiveNetworkDownloader';
+import {
+  isMasterHlsPlaylist,
+  parseMasterHlsVariants,
+  pickPreferredMasterVariant,
+} from './offlineManifestLogic';
 
 export interface EpisodeDownloadOptions {
   animeTitle: string;
@@ -165,37 +175,51 @@ async function downloadViaClientFallback(options: EpisodeDownloadOptions): Promi
 
   const manifestRes = await fetchWithBackgroundRetry(proxiedEntry, signal);
   if (!manifestRes.ok) throw new Error('Unable to fetch episode stream.');
-  let parsed = parseRewrittenManifestUrls(await manifestRes.text());
+  const rawManifestText = await manifestRes.text();
+  let parsed = parseRewrittenManifestUrls(rawManifestText);
 
-  if (parsed.isMaster && parsed.urls.length > 0) {
-    const variantRes = await fetchWithBackgroundRetry(parsed.urls[0], signal);
-    if (!variantRes.ok) throw new Error('Unable to fetch episode playlist.');
-    parsed = parseRewrittenManifestUrls(await variantRes.text());
+  if (isMasterHlsPlaylist(rawManifestText) || (parsed.isMaster && parsed.urls.length > 0)) {
+    const variants = parseMasterHlsVariants(rawManifestText);
+    const adaptiveQuality = resolveNetworkAdaptiveQuality(options.quality || 'auto');
+    const picked = pickPreferredMasterVariant(variants, adaptiveQuality);
+    const variantUrl = picked?.url || parsed.urls[0];
+    if (variantUrl) {
+      const variantRes = await fetchWithBackgroundRetry(variantUrl, signal);
+      if (!variantRes.ok) throw new Error('Unable to fetch episode playlist.');
+      parsed = parseRewrittenManifestUrls(await variantRes.text());
+    }
   }
 
   if (parsed.urls.length === 0) {
     throw new Error('No downloadable segments found for this episode.');
   }
 
-  const chunks: ArrayBuffer[] = [];
   const total = parsed.urls.length;
-  const batchSize = 4;
+  const orderedChunks = new Array<ArrayBuffer>(total);
+  const indices = Array.from({ length: total }, (_, idx) => idx);
 
-  for (let i = 0; i < total; i += batchSize) {
-    if (signal?.aborted) throw new Error('Download cancelled.');
-    const slice = parsed.urls.slice(i, i + batchSize);
-    const buffers = await Promise.all(
-      slice.map(async (segUrl) => {
-        const segRes = await fetchWithBackgroundRetry(segUrl, signal);
-        if (!segRes.ok) throw new Error('Episode download interrupted.');
-        return segRes.arrayBuffer();
-      })
-    );
-    chunks.push(...buffers);
-    const pct = Math.min(99, Math.round(((i + slice.length) / total) * 100));
-    onProgress?.(pct, 'downloading');
-  }
+  await runAdaptiveSegmentPool<{ index: number; buffer: ArrayBuffer }>({
+    indices,
+    signal,
+    fetchItem: async (segIndex, segSignal) => {
+      await waitUntilForegroundAndOnline(segSignal);
+      const segRes = await fetchWithBackgroundRetry(parsed.urls[segIndex], segSignal);
+      if (!segRes.ok) throw new Error('Episode download interrupted.');
+      const buffer = await segRes.arrayBuffer();
+      return { item: { index: segIndex, buffer }, byteLength: buffer.byteLength };
+    },
+    onFlushBatch: async (items) => {
+      for (const entry of items) {
+        orderedChunks[entry.index] = entry.buffer;
+      }
+    },
+    onProgress: (poolProg) => {
+      const pct = Math.min(99, Math.round((poolProg.completedMissing / total) * 100));
+      onProgress?.(pct, 'downloading');
+    },
+  });
 
+  const chunks = orderedChunks.filter(Boolean);
   onProgress?.(100, 'saving');
   const blob = new Blob(chunks, { type: 'video/mp2t' });
   triggerBlobDownload(blob, buildCleanFilename(animeTitle, seasonNumber, episodeNumber, 'ts'));
@@ -208,26 +232,28 @@ export async function downloadEpisodeVideo(options: EpisodeDownloadOptions): Pro
     seasonNumber,
     episodeNumber,
     audioTrack = 'sub',
-    quality = '1080p',
+    quality = 'auto',
     signal,
     onProgress,
   } = options;
 
+  const effectiveQuality = resolveNetworkAdaptiveQuality(quality);
   onProgress?.(null, 'preparing');
+  await waitUntilOnline(signal);
 
   const params = new URLSearchParams({
     title: animeTitle,
     season: String(seasonNumber),
     episode: String(episodeNumber),
     audio: audioTrack,
-    quality,
+    quality: effectiveQuality,
   });
   if (anilistId) params.set('anilistId', String(anilistId));
 
   const response = await fetch(`/api/stream/download?${params.toString()}`, { signal });
 
   if (response.status === 501) {
-    await downloadViaClientFallback(options);
+    await downloadViaClientFallback({ ...options, quality: effectiveQuality });
     return;
   }
 

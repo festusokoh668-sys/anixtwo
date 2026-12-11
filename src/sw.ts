@@ -49,6 +49,11 @@ import {
   shouldServiceWorkerTakeOverDownloads,
 } from './utils/offlineDownloadResumeLogic';
 import { estimateEpisodeDownloadBytes } from './utils/batchDownloadLogic';
+import {
+  computeEtaSeconds,
+  resolveNetworkAdaptiveQuality,
+  runAdaptiveSegmentPool,
+} from './utils/adaptiveNetworkDownloader';
 
 interface PrecacheManifestItem {
   url: string;
@@ -321,6 +326,7 @@ async function resolveEpisodeStreamPlanInSw(
     url: buildProxiedMediaUrlInSw(sub.url, referer),
   }));
 
+  const effectiveQuality = resolveNetworkAdaptiveQuality(quality);
   const entryUrl = buildProxiedMediaUrlInSw(source.url, referer);
   const isHls = Boolean(source.isM3U8 || source.url.includes('.m3u8'));
 
@@ -328,7 +334,7 @@ async function resolveEpisodeStreamPlanInSw(
     return {
       isHls: false,
       entryUrl,
-      resolvedQuality: source.quality || quality,
+      resolvedQuality: source.quality || effectiveQuality,
       subtitles,
       keyUrls: [],
       mapUrls: [],
@@ -339,11 +345,11 @@ async function resolveEpisodeStreamPlanInSw(
   const entryRes = await fetch(entryUrl);
   if (!entryRes.ok) throw new Error('Unable to load episode playlist for background download.');
   let mediaManifestText = await entryRes.text();
-  let resolvedQuality = source.quality || quality;
+  let resolvedQuality = source.quality || effectiveQuality;
 
   if (isMasterHlsPlaylist(mediaManifestText)) {
     const variants = parseMasterHlsVariants(mediaManifestText);
-    const picked = pickPreferredMasterVariant(variants, quality);
+    const picked = pickPreferredMasterVariant(variants, effectiveQuality);
     if (!picked) {
       throw new Error('No playable stream quality found for background download.');
     }
@@ -630,72 +636,96 @@ async function downloadEpisodeDirectInSw(
   const missingSegIndices = filterMissingIndices(totalSegments, existingSummary.segIndices);
   let completedSegments = totalSegments - missingSegIndices.length;
 
-  const batchSize = 4;
-  for (let i = 0; i < missingSegIndices.length; i += batchSize) {
-    // Bail cleanly only if the user removed/cancelled the job from IndexedDB
-    const stillQueued = await getDownloadQueueJob(job.id);
-    if (!stillQueued) return;
+  const initialCompleted = completedSegments;
+  const initialExistingBytes = totalBytes;
+  const controller = new AbortController();
+  let lastProgressAt = 0;
 
-    const slice = missingSegIndices.slice(i, i + batchSize);
-    const batchRecords = await Promise.all(
-      slice.map(async (segIndex) => {
-        const segUrl = plan.segmentUrls[segIndex];
-        let lastErr: unknown;
-        for (let attempt = 0; attempt < 3; attempt += 1) {
-          try {
-            const segRes = await fetch(segUrl);
-            if (!segRes.ok) throw new Error(`Segment ${segIndex} returned ${segRes.status}`);
-            const buf = await segRes.arrayBuffer();
-            return {
-              key: buildSegmentStorageKey(episodeKey, 'seg', segIndex),
-              episodeKey,
-              kind: 'seg' as const,
-              index: segIndex,
-              data: buf,
-              mimeType: segRes.headers.get('content-type') || 'video/mp2t',
-            };
-          } catch (err) {
-            lastErr = err;
-            if (attempt < 2) {
-              await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
-            }
-          }
+  const poolResult = await runAdaptiveSegmentPool<StoredVideoSegment>({
+    indices: missingSegIndices,
+    signal: controller.signal,
+    fetchItem: async (segIndex, segSignal) => {
+      const segUrl = plan.segmentUrls[segIndex];
+      const segRes = await fetch(segUrl, { signal: segSignal });
+      if (!segRes.ok) throw new Error(`Segment ${segIndex} returned ${segRes.status}`);
+      const buf = await segRes.arrayBuffer();
+      return {
+        item: {
+          key: buildSegmentStorageKey(episodeKey, 'seg', segIndex),
+          episodeKey,
+          kind: 'seg' as const,
+          index: segIndex,
+          data: buf,
+          mimeType: segRes.headers.get('content-type') || 'video/mp2t',
+        },
+        byteLength: buf.byteLength,
+      };
+    },
+    onFlushBatch: async (batchRecords) => {
+      const stillQueued = await getDownloadQueueJob(job.id);
+      if (!stillQueued) {
+        controller.abort();
+        return;
+      }
+      await putVideoSegmentsBatch(batchRecords);
+    },
+    onProgress: (poolProg) => {
+      const currentBytes = initialExistingBytes + poolProg.totalBytesAdded;
+      const currentCompleted = initialCompleted + poolProg.completedMissing;
+      totalBytes = currentBytes;
+      completedSegments = currentCompleted;
+
+      const now = Date.now();
+      if (poolProg.completedMissing < poolProg.totalMissing && now - lastProgressAt < 180) {
+        return;
+      }
+      lastProgressAt = now;
+
+      const computed = computeResumedProgress(currentCompleted, totalSegments, currentBytes);
+      const estTotal = computed.estimatedTotalBytes || fallbackEstimate;
+      const remainingBytes =
+        estTotal && estTotal > currentBytes ? estTotal - currentBytes : undefined;
+      const etaSeconds = computeEtaSeconds(remainingBytes, poolProg.speedBytesPerSec);
+
+      void getDownloadQueueJob(job.id).then((stillQueued) => {
+        if (!stillQueued) {
+          controller.abort();
+          return;
         }
-        throw lastErr || new Error('Background video segment download failed.');
-      })
-    );
+        const updatedJob: PersistedDownloadJob = {
+          ...stillQueued,
+          phase: 'downloading',
+          progress: computed.progress,
+          receivedBytes: currentBytes,
+          estimatedTotalBytes: estTotal,
+          completedSegments: currentCompleted,
+          totalSegments,
+          errorMessage: undefined,
+          updatedAt: Date.now(),
+        };
+        return upsertDownloadQueueJob(updatedJob).then(() => {
+          broadcastDownloadEvent({
+            type: 'sw_download_progress',
+            queueJobId: job.id,
+            phase: 'downloading',
+            progress: computed.progress,
+            receivedBytes: currentBytes,
+            estimatedTotalBytes: estTotal,
+            completedSegments: currentCompleted,
+            totalSegments,
+            speedBytesPerSec: poolProg.speedBytesPerSec,
+            etaSeconds,
+            networkLabel: poolProg.profile.label,
+          });
+        });
+      });
+    },
+  });
 
-    for (const rec of batchRecords) {
-      totalBytes += rec.data.byteLength;
-    }
-    await putVideoSegmentsBatch(batchRecords);
-
-    completedSegments += batchRecords.length;
-    const computed = computeResumedProgress(completedSegments, totalSegments, totalBytes);
-    const estTotal = computed.estimatedTotalBytes || fallbackEstimate;
-    const updatedJob: PersistedDownloadJob = {
-      ...stillQueued,
-      phase: 'downloading',
-      progress: computed.progress,
-      receivedBytes: totalBytes,
-      estimatedTotalBytes: estTotal,
-      completedSegments,
-      totalSegments,
-      errorMessage: undefined,
-      updatedAt: Date.now(),
-    };
-    await upsertDownloadQueueJob(updatedJob);
-    broadcastDownloadEvent({
-      type: 'sw_download_progress',
-      queueJobId: job.id,
-      phase: 'downloading',
-      progress: computed.progress,
-      receivedBytes: totalBytes,
-      estimatedTotalBytes: estTotal,
-      completedSegments,
-      totalSegments,
-    });
+  if (controller.signal.aborted || !(await getDownloadQueueJob(job.id))) {
+    return;
   }
+  totalBytes = initialExistingBytes + poolResult.totalBytesAdded;
 
   const record: OfflineEpisodeRecord = {
     id: episodeKey,

@@ -1,3 +1,4 @@
+import { resolveAnimeCast } from '../src/utils/animeCastResolver.ts';
 import { resolveAnimeSeasons } from '../src/utils/animeSeasonsResolver.ts';
 import { resolveLicensedStreamQuery } from '../src/utils/serverApiLogic.ts';
 import { extractAnimeStream } from '../src/utils/streamExtractor.ts';
@@ -33,6 +34,20 @@ export async function GET(request: Request) {
       },
       { status: 501, headers: { 'Cache-Control': 'no-store' } }
     );
+  }
+
+  if (route === 'cast' || pathname.endsWith('/anime/cast')) {
+    const result = await resolveAnimeCast({
+      title: searchParams.get('title') || undefined,
+      anilistId: searchParams.get('anilistId') || undefined,
+    });
+    return Response.json(result.body, {
+      status: result.status,
+      headers:
+        result.status === 200
+          ? { 'Cache-Control': 'public, max-age=1800, stale-while-revalidate=3600' }
+          : { 'Cache-Control': 'no-store' },
+    });
   }
 
   if (route === 'seasons' || pathname.endsWith('/anime/seasons')) {
