@@ -25,7 +25,10 @@ import {
   formatMbSize,
   pickOtherDownloadableAnime,
 } from '../utils/batchDownloadLogic';
-import { calculateDeviceStorageBreakdown } from '../utils/offlineDownloadResumeLogic';
+import {
+  calculateDeviceStorageBreakdown,
+  sortEpisodeQueueItems,
+} from '../utils/offlineDownloadResumeLogic';
 import { formatOfflineBytes } from '../utils/offlineManifestLogic';
 import {
   computeNetworkFlowProfile,
@@ -70,6 +73,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
     removeOfflineNovelBook,
     cancelOfflineDownload,
     clearAllOfflineDownloads,
+    refreshOfflineIndex,
   } = useOffline();
 
   const [tab, setTab] = useState<'episodes' | 'manga' | 'novels'>('episodes');
@@ -77,6 +81,10 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
   const [expandedNovelSlugs, setExpandedNovelSlugs] = useState<Record<string, boolean>>({});
   const [showAllQueue, setShowAllQueue] = useState(false);
   const [networkTick, setNetworkTick] = useState(0);
+
+  useEffect(() => {
+    void refreshOfflineIndex();
+  }, [refreshOfflineIndex]);
 
   useEffect(() => {
     return subscribeToNetworkFlowChanges(() => setNetworkTick((n) => n + 1));
@@ -94,10 +102,16 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
       failed: 5,
       queued: 6,
     };
-    return Object.values(activeDownloads).sort((a, b) => {
+    const sequenced = sortEpisodeQueueItems(
+      Object.values(activeDownloads).map((item) => ({
+        ...item,
+        createdAt: item.startedAt,
+      }))
+    );
+    return sequenced.sort((a, b) => {
       const rankDiff = (orderRank[a.phase] ?? 7) - (orderRank[b.phase] ?? 7);
       if (rankDiff !== 0) return rankDiff;
-      return (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0);
+      return 0;
     });
   }, [activeDownloads]);
 
@@ -259,11 +273,12 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
           )}
         </div>
 
-        {/* Device Storage Remaining Card */}
+        {/* App & Device Storage Remaining Card */}
         {(() => {
           const ds = calculateDeviceStorageBreakdown(
             storageSummary.browserQuotaBytes,
-            storageSummary.browserUsageBytes
+            storageSummary.browserUsageBytes,
+            storageSummary.totalOfflineBytes
           );
           return (
             <div className="rounded-xl border border-emerald-500/25 bg-[#0A0F0D]/80 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -272,15 +287,19 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                   <HardDrive className="w-5 h-5 text-emerald-400" />
                 </span>
                 <div className="space-y-0.5">
-                  <h2 className="text-sm font-semibold text-white">Device Storage Remaining</h2>
+                  <h2 className="text-sm font-semibold text-white">App Storage Remaining</h2>
                   <p className="text-xs text-slate-300">
                     {ds.hasDeviceQuota && ds.availableBytes !== null ? (
                       <>
                         <span className="text-emerald-300 font-semibold">
                           {formatOfflineBytes(ds.availableBytes)} available
                         </span>{' '}
-                        ({formatOfflineBytes(storageSummary.browserUsageBytes || 0)} used of{' '}
-                        {formatOfflineBytes(storageSummary.browserQuotaBytes || 0)} total device quota)
+                        ({formatOfflineBytes(ds.effectiveUsageBytes ?? storageSummary.totalOfflineBytes)} used of{' '}
+                        {formatOfflineBytes(storageSummary.browserQuotaBytes || 0)} app quota
+                        {storageSummary.partialOfflineBytes > 0
+                          ? ` · ${formatOfflineBytes(storageSummary.partialOfflineBytes)} downloading`
+                          : ''}
+                        )
                       </>
                     ) : (
                       <>
@@ -389,7 +408,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
             </div>
 
             <p className="text-[11px] text-slate-400">
-              {`Resumable adaptive queue · Auto-paced to ${networkFlow.label} (${networkFlow.episodeConcurrency || 1} concurrent, ${networkFlow.segmentConcurrency || 1} streams)`}
+              {`Sequential adaptive queue · Downloads 1-by-1 in episode order (${networkFlow.label}, ${networkFlow.segmentConcurrency || 1} streams)`}
             </p>
 
             <div className="space-y-2.5">

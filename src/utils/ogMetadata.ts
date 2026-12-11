@@ -165,7 +165,7 @@ export function buildSocialPreviewHtml(params: {
     <meta charset="UTF-8" />
     <title>${title}</title>
     <meta name="description" content="${description}" />
-    <meta name="theme-color" content="#10B981" />
+    <meta name="theme-color" content="#050706" />
     <link rel="canonical" href="${safeCanonical}" />
     <link rel="icon" type="image/png" sizes="32x32" href="${escapeHtmlAttr(favicon32)}" />
     <link rel="apple-touch-icon" sizes="180x180" href="${escapeHtmlAttr(appleIcon)}" />

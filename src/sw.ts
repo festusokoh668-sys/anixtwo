@@ -47,6 +47,7 @@ import {
   filterMissingIndices,
   isSoraBgFetchId,
   shouldServiceWorkerTakeOverDownloads,
+  sortEpisodeQueueItems,
 } from './utils/offlineDownloadResumeLogic';
 import { estimateEpisodeDownloadBytes } from './utils/batchDownloadLogic';
 import {
@@ -879,8 +880,9 @@ async function pumpDownloadQueueInSw(): Promise<void> {
   try {
     do {
       swPumpRequested = false;
-      const jobs = await listDownloadQueueJobs();
-      if (jobs.length === 0) break;
+      const rawJobs = await listDownloadQueueJobs();
+      if (rawJobs.length === 0) break;
+      const jobs = sortEpisodeQueueItems(rawJobs);
 
       const clients = await self.clients.matchAll({
         type: 'window',
@@ -901,7 +903,7 @@ async function pumpDownloadQueueInSw(): Promise<void> {
             if (!plan.isHls) {
               const handedOffToBg = await tryStartEpisodeBgFetchInSw(job, payload, plan);
               if (handedOffToBg) {
-                continue;
+                break;
               }
             }
             await downloadEpisodeDirectInSw(job, payload, plan);

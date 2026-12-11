@@ -128,31 +128,48 @@ export function shouldDeferAutoReloadForDownloads(phases: readonly DownloadQueue
 
 export interface DeviceStorageBreakdown {
   hasDeviceQuota: boolean;
+  effectiveUsageBytes: number | null;
   availableBytes: number | null;
   usedPercent: number | null;
 }
 
 /**
- * Calculates remaining device storage and percentage used from Web Storage API quota estimates.
+ * Calculates remaining device browser quota and percentage used from Web Storage API
+ * quota estimates, falling back safely to verified IndexedDB bytes when mobile browsers
+ * lag or omit est.usage.
  */
 export function calculateDeviceStorageBreakdown(
   quotaBytes: number | null,
-  usageBytes: number | null
+  usageBytes: number | null,
+  minVerifiedUsageBytes?: number
 ): DeviceStorageBreakdown {
+  const hasMinVerified =
+    typeof minVerifiedUsageBytes === 'number' &&
+    Number.isFinite(minVerifiedUsageBytes) &&
+    minVerifiedUsageBytes >= 0;
+
   if (
     quotaBytes === null ||
-    usageBytes === null ||
     !Number.isFinite(quotaBytes) ||
-    !Number.isFinite(usageBytes) ||
-    quotaBytes <= 0
+    quotaBytes <= 0 ||
+    ((usageBytes === null || !Number.isFinite(usageBytes)) && !hasMinVerified)
   ) {
-    return { hasDeviceQuota: false, availableBytes: null, usedPercent: null };
+    return {
+      hasDeviceQuota: false,
+      effectiveUsageBytes: null,
+      availableBytes: null,
+      usedPercent: null,
+    };
   }
-  const safeUsage = Math.max(0, usageBytes);
+
+  const rawBrowserUsage =
+    usageBytes !== null && Number.isFinite(usageBytes) ? Math.max(0, usageBytes) : 0;
+  const safeUsage = Math.max(rawBrowserUsage, hasMinVerified ? minVerifiedUsageBytes! : 0);
   const availableBytes = Math.max(0, quotaBytes - safeUsage);
   const usedPercent = Math.min(100, Math.max(0, Math.round((safeUsage / quotaBytes) * 100)));
   return {
     hasDeviceQuota: true,
+    effectiveUsageBytes: safeUsage,
     availableBytes,
     usedPercent,
   };
@@ -169,6 +186,55 @@ export function shouldServiceWorkerTakeOverDownloads(
   return clients.every((c) => c.visibilityState !== 'visible');
 }
 
+export interface SortableEpisodeQueueItem {
+  id: string;
+  animeSlug?: string;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  createdAt?: number;
+}
+
+/**
+ * Orders queued episode jobs strictly sequentially by anime batch FIFO order, then
+ * ascending seasonNumber and ascending episodeNumber (1 -> 2 -> ... -> 10) so downloads
+ * never jump ahead or execute out of order on resume or batch selection.
+ */
+export function sortEpisodeQueueItems<T extends SortableEpisodeQueueItem>(
+  items: readonly T[]
+): T[] {
+  if (items.length <= 1) return [...items];
+
+  const earliestByAnime = new Map<string, number>();
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    const groupKey = item.animeSlug || `__single_${i}`;
+    const ts =
+      typeof item.createdAt === 'number' && Number.isFinite(item.createdAt)
+        ? item.createdAt
+        : i;
+    const existing = earliestByAnime.get(groupKey);
+    if (existing === undefined || ts < existing) {
+      earliestByAnime.set(groupKey, ts);
+    }
+  }
+
+  return [...items].sort((a, b) => {
+    const groupA = a.animeSlug || a.id;
+    const groupB = b.animeSlug || b.id;
+    if (groupA !== groupB) {
+      const tsA = earliestByAnime.get(groupA) ?? Number.MAX_SAFE_INTEGER;
+      const tsB = earliestByAnime.get(groupB) ?? Number.MAX_SAFE_INTEGER;
+      if (tsA !== tsB) return tsA - tsB;
+      return groupA.localeCompare(groupB);
+    }
+    const seasonDiff = (a.seasonNumber ?? 1) - (b.seasonNumber ?? 1);
+    if (seasonDiff !== 0) return seasonDiff;
+    const epDiff = (a.episodeNumber ?? 0) - (b.episodeNumber ?? 0);
+    if (epDiff !== 0) return epDiff;
+    return (a.createdAt ?? 0) - (b.createdAt ?? 0);
+  });
+}
+
 export interface OfflineStorageCategorySegment {
   key: 'episodes' | 'manga' | 'novels';
   label: string;
@@ -179,6 +245,7 @@ export interface OfflineStorageCategorySegment {
 
 export interface OfflineStorageUsageBreakdown {
   totalOfflineBytes: number;
+  partialOfflineBytes: number;
   episodeCount: number;
   mangaChapterCount: number;
   novelChapterCount: number;
@@ -198,14 +265,18 @@ export interface OfflineStorageSummaryInput {
   episodeBytes: number;
   mangaBytes: number;
   novelBytes: number;
+  partialOfflineBytes?: number;
   totalOfflineBytes: number;
   browserUsageBytes: number | null;
   browserQuotaBytes: number | null;
+  appCacheBytes?: number | null;
+  isStoragePersisted?: boolean | null;
 }
 
 /**
  * Computes structured Storage Usage breakdown for the Profile settings view
- * including category proportions, item counts, and device quota share.
+ * including category proportions, in-progress partial downloads, item counts,
+ * and accurate device quota share.
  */
 export function buildOfflineStorageUsageBreakdown(
   summary: OfflineStorageSummaryInput
@@ -213,9 +284,10 @@ export function buildOfflineStorageUsageBreakdown(
   const episodeBytes = Math.max(0, summary.episodeBytes || 0);
   const mangaBytes = Math.max(0, summary.mangaBytes || 0);
   const novelBytes = Math.max(0, summary.novelBytes || 0);
+  const partialOfflineBytes = Math.max(0, summary.partialOfflineBytes || 0);
   const totalOfflineBytes = Math.max(
     summary.totalOfflineBytes || 0,
-    episodeBytes + mangaBytes + novelBytes
+    episodeBytes + mangaBytes + novelBytes + partialOfflineBytes
   );
 
   const episodeCount = Math.max(0, summary.episodeCount || 0);
@@ -225,7 +297,8 @@ export function buildOfflineStorageUsageBreakdown(
 
   const device = calculateDeviceStorageBreakdown(
     summary.browserQuotaBytes,
-    summary.browserUsageBytes
+    summary.browserUsageBytes,
+    totalOfflineBytes
   );
 
   const offlineShareOfQuotaPercent =
@@ -240,6 +313,7 @@ export function buildOfflineStorageUsageBreakdown(
 
   return {
     totalOfflineBytes,
+    partialOfflineBytes,
     episodeCount,
     mangaChapterCount,
     novelChapterCount,
@@ -247,7 +321,7 @@ export function buildOfflineStorageUsageBreakdown(
     hasCachedMedia: totalOfflineBytes > 0 || totalItemsCount > 0,
     availableDeviceBytes: device.availableBytes,
     deviceQuotaBytes: device.hasDeviceQuota ? summary.browserQuotaBytes : null,
-    deviceUsageBytes: device.hasDeviceQuota ? summary.browserUsageBytes : null,
+    deviceUsageBytes: device.effectiveUsageBytes,
     offlineShareOfQuotaPercent,
     segments: [
       {
@@ -274,3 +348,4 @@ export function buildOfflineStorageUsageBreakdown(
     ],
   };
 }
+

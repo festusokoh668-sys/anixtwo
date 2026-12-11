@@ -437,3 +437,72 @@ export async function removeBgFetchJob(bgFetchId: string): Promise<void> {
   tx.objectStore(STORE_BG_FETCH_JOBS).delete(bgFetchId);
   await txDone(tx);
 }
+
+async function listDistinctIndexKeys(
+  db: IDBDatabase,
+  storeName: string,
+  indexName: string
+): Promise<string[]> {
+  return new Promise((resolve) => {
+    try {
+      const keys: string[] = [];
+      const tx = db.transaction(storeName, 'readonly');
+      const index = tx.objectStore(storeName).index(indexName);
+      const req = index.openKeyCursor(null, 'nextunique');
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve(keys);
+          return;
+        }
+        if (typeof cursor.key === 'string' && cursor.key) {
+          keys.push(cursor.key);
+        }
+        cursor.continue();
+      };
+      req.onerror = () => resolve(keys);
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+/**
+ * Measures bytes of in-progress or paused partial segments & manga pages currently
+ * stored on disk in IndexedDB without double-counting completed records or loading
+ * completed ArrayBuffers into RAM.
+ */
+export async function measureInProgressOfflineBytes(
+  completedEpisodeIds: ReadonlySet<string>,
+  completedChapterIds: ReadonlySet<string>
+): Promise<{ partialEpisodeBytes: number; partialMangaBytes: number }> {
+  if (!isIndexedDBAvailable()) {
+    return { partialEpisodeBytes: 0, partialMangaBytes: 0 };
+  }
+  const db = await openOfflineDb();
+  const [segmentEpisodeKeys, pageChapterKeys] = await Promise.all([
+    listDistinctIndexKeys(db, STORE_VIDEO_SEGMENTS, 'by_episodeKey'),
+    listDistinctIndexKeys(db, STORE_MANGA_PAGES, 'by_chapterKey'),
+  ]);
+
+  let partialEpisodeBytes = 0;
+  for (const epKey of segmentEpisodeKeys) {
+    if (completedEpisodeIds.has(epKey)) continue;
+    const summary = await getExistingEpisodeSegmentSummary(epKey).catch(() => null);
+    if (summary && summary.totalBytes > 0) {
+      partialEpisodeBytes += summary.totalBytes;
+    }
+  }
+
+  let partialMangaBytes = 0;
+  for (const chKey of pageChapterKeys) {
+    if (completedChapterIds.has(chKey)) continue;
+    const summary = await getExistingMangaPageSummary(chKey).catch(() => null);
+    if (summary && summary.totalBytes > 0) {
+      partialMangaBytes += summary.totalBytes;
+    }
+  }
+
+  return { partialEpisodeBytes, partialMangaBytes };
+}
+

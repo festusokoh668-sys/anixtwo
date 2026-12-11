@@ -398,7 +398,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
 
     const toQueue = allSeasonEpisodes
       .filter(({ ep }) => selectedEpisodeIds.has(ep.id))
-      .sort((a, b) => a.ep.episodeNumber - b.ep.episodeNumber)
+      .sort((a, b) => a.seasonNum - b.seasonNum || a.ep.episodeNumber - b.ep.episodeNumber)
       .map(({ ep, seasonNum, title, alId }) => ({
         animeId: anime.id,
         animeSlug: anime.slug,
@@ -451,7 +451,8 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
 
   const deviceStorage = calculateDeviceStorageBreakdown(
     storageSummary.browserQuotaBytes,
-    storageSummary.browserUsageBytes
+    storageSummary.browserUsageBytes,
+    storageSummary.totalOfflineBytes
   );
   const exceedsRemainingSpace =
     deviceStorage.availableBytes !== null &&
@@ -828,7 +829,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
               <HardDrive className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               {deviceStorage.hasDeviceQuota && deviceStorage.availableBytes !== null ? (
                 <span>
-                  Device Storage Remaining:{' '}
+                  App Storage Remaining:{' '}
                   <strong className={exceedsRemainingSpace ? 'text-amber-300' : 'text-emerald-300'}>
                     {formatOfflineBytes(deviceStorage.availableBytes)} free
                   </strong>

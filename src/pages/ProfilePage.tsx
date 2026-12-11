@@ -697,7 +697,8 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                   {(() => {
                     const ds = calculateDeviceStorageBreakdown(
                       storageSummary.browserQuotaBytes,
-                      storageSummary.browserUsageBytes
+                      storageSummary.browserUsageBytes,
+                      storageSummary.totalOfflineBytes
                     );
                     if (ds.hasDeviceQuota && ds.availableBytes !== null) {
                       return (
@@ -705,7 +706,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                           <span className="text-emerald-300 font-semibold">
                             {formatOfflineBytes(ds.availableBytes)} available
                           </span>{' '}
-                          ({formatOfflineBytes(storageSummary.browserUsageBytes || 0)} used ·{' '}
+                          ({formatOfflineBytes(ds.effectiveUsageBytes ?? storageSummary.totalOfflineBytes)} used ·{' '}
                           {formatOfflineBytes(storageSummary.totalOfflineBytes)} in Sora Two)
                         </>
                       );

@@ -92,6 +92,9 @@ export function StorageUsageCard({
             {breakdown.totalOfflineBytes > 0
               ? `${formatMbSize(breakdown.totalOfflineBytes)} consumed`
               : '0 MB consumed'}
+            {breakdown.partialOfflineBytes > 0
+              ? ` (${formatOfflineBytes(breakdown.partialOfflineBytes)} in progress)`
+              : ''}
             {breakdown.offlineShareOfQuotaPercent !== null && breakdown.deviceQuotaBytes
               ? ` · ${breakdown.offlineShareOfQuotaPercent}% of ${formatOfflineBytes(breakdown.deviceQuotaBytes)}`
               : ''}
@@ -125,14 +128,14 @@ export function StorageUsageCard({
         {breakdown.availableDeviceBytes !== null && (
           <p className="text-[11px] font-mono text-slate-400 flex flex-wrap items-center justify-between gap-2">
             <span>
-              Device storage remaining:{' '}
+              Available app storage:{' '}
               <span className="text-emerald-300 font-semibold">
                 {formatOfflineBytes(breakdown.availableDeviceBytes)} free
               </span>
             </span>
             {breakdown.deviceUsageBytes !== null && breakdown.deviceQuotaBytes !== null && (
               <span>
-                {formatOfflineBytes(breakdown.deviceUsageBytes)} / {formatOfflineBytes(breakdown.deviceQuotaBytes)} browser quota
+                {formatOfflineBytes(breakdown.deviceUsageBytes)} / {formatOfflineBytes(breakdown.deviceQuotaBytes)} browser limit
               </span>
             )}
           </p>

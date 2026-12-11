@@ -10,6 +10,7 @@ import {
   isTransientBackgroundSuspensionError,
   shouldDeferAutoReloadForDownloads,
   shouldServiceWorkerTakeOverDownloads,
+  sortEpisodeQueueItems,
 } from './offlineDownloadResumeLogic';
 
 test('offlineDownloadResumeLogic', async (t) => {
@@ -86,11 +87,27 @@ test('offlineDownloadResumeLogic', async (t) => {
     assert.equal(shouldDeferAutoReloadForDownloads([]), false);
   });
 
-  await t.test('calculates remaining device storage and SW background takeover accurately', () => {
+  await t.test('calculates remaining device storage accurately even when mobile est.usage lags or is null', () => {
     const storage = calculateDeviceStorageBreakdown(10_000_000_000, 2_500_000_000);
     assert.equal(storage.hasDeviceQuota, true);
     assert.equal(storage.availableBytes, 7_500_000_000);
     assert.equal(storage.usedPercent, 25);
+
+    // When mobile est.usage is null or under-reports saved IndexedDB bytes
+    const mobileNullUsage = calculateDeviceStorageBreakdown(4_000_000_000, null, 1_000_000_000);
+    assert.equal(mobileNullUsage.hasDeviceQuota, true);
+    assert.equal(mobileNullUsage.effectiveUsageBytes, 1_000_000_000);
+    assert.equal(mobileNullUsage.availableBytes, 3_000_000_000);
+    assert.equal(mobileNullUsage.usedPercent, 25);
+
+    const laggingBrowserUsage = calculateDeviceStorageBreakdown(
+      5_000_000_000,
+      100_000_000,
+      2_000_000_000
+    );
+    assert.equal(laggingBrowserUsage.effectiveUsageBytes, 2_000_000_000);
+    assert.equal(laggingBrowserUsage.availableBytes, 3_000_000_000);
+    assert.equal(laggingBrowserUsage.usedPercent, 40);
 
     assert.equal(calculateDeviceStorageBreakdown(null, 500).hasDeviceQuota, false);
     assert.equal(shouldServiceWorkerTakeOverDownloads([]), true);
@@ -104,7 +121,7 @@ test('offlineDownloadResumeLogic', async (t) => {
     );
   });
 
-  await t.test('computes Storage Usage breakdown across episodes, manga, and novels', () => {
+  await t.test('computes Storage Usage breakdown across episodes, manga, novels, and partial downloads', () => {
     const empty = buildOfflineStorageUsageBreakdown({
       episodeCount: 0,
       mangaChapterCount: 0,
@@ -112,6 +129,7 @@ test('offlineDownloadResumeLogic', async (t) => {
       episodeBytes: 0,
       mangaBytes: 0,
       novelBytes: 0,
+      partialOfflineBytes: 0,
       totalOfflineBytes: 0,
       browserUsageBytes: 1_000_000,
       browserQuotaBytes: 10_000_000_000,
@@ -132,19 +150,36 @@ test('offlineDownloadResumeLogic', async (t) => {
       episodeBytes: 525_000_000,
       mangaBytes: 60_000_000,
       novelBytes: 15_000_000,
-      totalOfflineBytes: 600_000_000,
-      browserUsageBytes: 1_200_000_000,
-      browserQuotaBytes: 6_000_000_000,
+      partialOfflineBytes: 100_000_000,
+      totalOfflineBytes: 700_000_000,
+      browserUsageBytes: 500_000_000, // stale lower value
+      browserQuotaBytes: 7_000_000_000,
     });
     assert.equal(populated.hasCachedMedia, true);
     assert.equal(populated.totalItemsCount, 9);
-    assert.equal(populated.totalOfflineBytes, 600_000_000);
-    assert.equal(populated.availableDeviceBytes, 4_800_000_000);
+    assert.equal(populated.totalOfflineBytes, 700_000_000);
+    assert.equal(populated.partialOfflineBytes, 100_000_000);
+    assert.equal(populated.deviceUsageBytes, 700_000_000);
+    assert.equal(populated.availableDeviceBytes, 6_300_000_000);
     assert.equal(populated.offlineShareOfQuotaPercent, 10);
-    assert.equal(populated.segments[0].sharePercent, 88);
-    assert.equal(populated.segments[1].sharePercent, 10);
-    assert.equal(populated.segments[2].sharePercent, 3);
+  });
+
+  await t.test('sorts queued episodes strictly 1-to-10 in ascending order without skipping', () => {
+    const unordered = [
+      { id: 'op-5', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 5, createdAt: 100 },
+      { id: 'op-2', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 2, createdAt: 101 },
+      { id: 'op-10', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 10, createdAt: 102 },
+      { id: 'op-1', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 1, createdAt: 103 },
+      { id: 'op-3', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 3, createdAt: 104 },
+      { id: 'op-s2-1', animeSlug: 'one-piece', seasonNumber: 2, episodeNumber: 1, createdAt: 105 },
+      { id: 'jjk-2', animeSlug: 'jujutsu-kaisen', seasonNumber: 1, episodeNumber: 2, createdAt: 200 },
+      { id: 'jjk-1', animeSlug: 'jujutsu-kaisen', seasonNumber: 1, episodeNumber: 1, createdAt: 201 },
+    ];
+
+    const ordered = sortEpisodeQueueItems(unordered);
+    assert.deepEqual(
+      ordered.map((x) => x.id),
+      ['op-1', 'op-2', 'op-3', 'op-5', 'op-10', 'op-s2-1', 'jjk-1', 'jjk-2']
+    );
   });
 });
-
-

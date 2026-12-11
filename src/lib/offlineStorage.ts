@@ -27,6 +27,7 @@ import {
   isIndexedDBAvailable,
   listBgFetchJobs,
   listDownloadQueueJobs,
+  measureInProgressOfflineBytes,
   openOfflineDb,
   putMangaPagesBatch,
   putVideoSegmentsBatch,
@@ -94,9 +95,12 @@ export interface OfflineStorageSummary {
   episodeBytes: number;
   mangaBytes: number;
   novelBytes: number;
+  partialOfflineBytes: number;
   totalOfflineBytes: number;
   browserUsageBytes: number | null;
   browserQuotaBytes: number | null;
+  appCacheBytes: number | null;
+  isStoragePersisted: boolean | null;
 }
 
 async function requestPersistentStorage(): Promise<void> {
@@ -300,20 +304,49 @@ export async function getOfflineStorageSummary(): Promise<OfflineStorageSummary>
     listOfflineNovelChapters(),
   ]);
 
+  const completedEpIds = new Set(episodes.map((e) => e.id));
+  const completedChIds = new Set(chapters.map((c) => c.id));
+  const { partialEpisodeBytes, partialMangaBytes } = await measureInProgressOfflineBytes(
+    completedEpIds,
+    completedChIds
+  ).catch(() => ({ partialEpisodeBytes: 0, partialMangaBytes: 0 }));
+
   const episodeBytes = episodes.reduce((acc, e) => acc + (e.totalBytes || 0), 0);
   const mangaBytes = chapters.reduce((acc, c) => acc + (c.totalBytes || 0), 0);
   const novelBytes = novelChapters.reduce((acc, n) => acc + (n.totalBytes || 0), 0);
+  const partialOfflineBytes = partialEpisodeBytes + partialMangaBytes;
+  const totalOfflineBytes = episodeBytes + mangaBytes + novelBytes + partialOfflineBytes;
 
   let browserUsageBytes: number | null = null;
   let browserQuotaBytes: number | null = null;
+  let appCacheBytes: number | null = null;
+  let isStoragePersisted: boolean | null = null;
+
   try {
     if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
-      const est = await navigator.storage.estimate();
-      if (typeof est.usage === 'number') browserUsageBytes = est.usage;
-      if (typeof est.quota === 'number') browserQuotaBytes = est.quota;
+      const est = (await navigator.storage.estimate()) as StorageEstimate & {
+        usageDetails?: { indexedDB?: number; caches?: number };
+      };
+      if (typeof est.quota === 'number' && Number.isFinite(est.quota)) {
+        browserQuotaBytes = est.quota;
+      }
+      if (typeof est.usageDetails?.caches === 'number' && Number.isFinite(est.usageDetails.caches)) {
+        appCacheBytes = est.usageDetails.caches;
+      }
+      const rawUsage =
+        typeof est.usage === 'number' && Number.isFinite(est.usage) ? est.usage : null;
+      const measuredFloor = totalOfflineBytes + (appCacheBytes ?? 0);
+      if (rawUsage !== null || totalOfflineBytes > 0) {
+        browserUsageBytes = Math.max(rawUsage ?? 0, measuredFloor);
+      }
+    }
+    if (typeof navigator !== 'undefined' && navigator.storage?.persisted) {
+      isStoragePersisted = await navigator.storage.persisted().catch(() => null);
     }
   } catch {
-    // Non-fatal
+    if (totalOfflineBytes > 0) {
+      browserUsageBytes = totalOfflineBytes;
+    }
   }
 
   return {
@@ -323,9 +356,12 @@ export async function getOfflineStorageSummary(): Promise<OfflineStorageSummary>
     episodeBytes,
     mangaBytes,
     novelBytes,
-    totalOfflineBytes: episodeBytes + mangaBytes + novelBytes,
+    partialOfflineBytes,
+    totalOfflineBytes,
     browserUsageBytes,
     browserQuotaBytes,
+    appCacheBytes,
+    isStoragePersisted,
   };
 }
 
