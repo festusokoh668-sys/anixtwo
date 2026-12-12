@@ -1,5 +1,5 @@
 export const OG_SITE_NAME = 'Sora Two';
-export const OG_DEFAULT_TITLE = 'Sora Two — Anime & Manga Streaming';
+export const OG_DEFAULT_TITLE = 'Sora Two';
 export const OG_DEFAULT_DESCRIPTION =
   'Stream anime, read manga, and explore novels on Sora Two.';
 export const OG_IMAGE_PATH = '/og-image.png';

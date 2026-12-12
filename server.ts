@@ -1240,6 +1240,12 @@ async function startServer() {
   });
 
   if (process.env.NODE_ENV !== 'production') {
+    app.use((req, res, next) => {
+      if (/^\/(?:manifest\.webmanifest|manifest\.json|sw\.js|dev-sw\.js)$/i.test(req.path)) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      }
+      next();
+    });
     const { createServer: createViteServer } = await import('vite');
     const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
@@ -1264,7 +1270,7 @@ async function startServer() {
       }
       res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
       res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(manifestFile);
     });
 
@@ -1287,6 +1293,7 @@ async function startServer() {
           }
           if (filePath.endsWith('.webmanifest')) {
             res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           }
         },
       })

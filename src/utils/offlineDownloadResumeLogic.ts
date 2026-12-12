@@ -235,6 +235,27 @@ export function sortEpisodeQueueItems<T extends SortableEpisodeQueueItem>(
   });
 }
 
+/**
+ * Checks whether an earlier episode in the same anime series is still paused
+ * so queued later episodes wait in strict 1 -> 2 -> ... -> 10 order instead of skipping ahead.
+ */
+export function hasEarlierPausedEpisode<
+  TCand extends SortableEpisodeQueueItem & { phase: DownloadQueuePhase },
+  TOther extends SortableEpisodeQueueItem & { phase: DownloadQueuePhase } = TCand
+>(candidate: TCand, allActiveItems: readonly TOther[]): boolean {
+  if (!candidate.animeSlug) return false;
+  const candSeason = candidate.seasonNumber ?? 1;
+  const candEp = candidate.episodeNumber ?? 0;
+  return allActiveItems.some((other) => {
+    if (other.id === candidate.id) return false;
+    if (other.animeSlug !== candidate.animeSlug) return false;
+    if (other.phase !== 'paused') return false;
+    const otherSeason = other.seasonNumber ?? 1;
+    const otherEp = other.episodeNumber ?? 0;
+    return otherSeason < candSeason || (otherSeason === candSeason && otherEp < candEp);
+  });
+}
+
 export interface OfflineStorageCategorySegment {
   key: 'episodes' | 'manga' | 'novels';
   label: string;

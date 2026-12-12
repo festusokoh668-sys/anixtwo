@@ -335,8 +335,15 @@ export async function getOfflineStorageSummary(): Promise<OfflineStorageSummary>
       }
       const rawUsage =
         typeof est.usage === 'number' && Number.isFinite(est.usage) ? est.usage : null;
-      const measuredFloor = totalOfflineBytes + (appCacheBytes ?? 0);
-      if (rawUsage !== null || totalOfflineBytes > 0) {
+      const idbDetail =
+        typeof est.usageDetails?.indexedDB === 'number' && Number.isFinite(est.usageDetails.indexedDB)
+          ? est.usageDetails.indexedDB
+          : 0;
+      const measuredFloor = Math.max(
+        totalOfflineBytes + (appCacheBytes ?? 0),
+        idbDetail + (appCacheBytes ?? 0)
+      );
+      if (rawUsage !== null || measuredFloor > 0) {
         browserUsageBytes = Math.max(rawUsage ?? 0, measuredFloor);
       }
     }
@@ -389,6 +396,7 @@ export interface SaveOfflineEpisodeParams {
   posterImage: string;
   episodeId: string;
   seasonNumber: number;
+  streamSeasonNumber?: number;
   episodeNumber: number;
   episodeTitle: string;
   durationSeconds?: number;
@@ -417,7 +425,15 @@ interface ResolvedEpisodeStreamPlan {
 async function resolveEpisodeStreamPlan(
   params: Pick<
     SaveOfflineEpisodeParams,
-    'animeTitle' | 'animeSlug' | 'anilistId' | 'seasonNumber' | 'episodeNumber' | 'audioTrack' | 'quality' | 'signal'
+    | 'animeTitle'
+    | 'animeSlug'
+    | 'anilistId'
+    | 'seasonNumber'
+    | 'streamSeasonNumber'
+    | 'episodeNumber'
+    | 'audioTrack'
+    | 'quality'
+    | 'signal'
   >
 ): Promise<ResolvedEpisodeStreamPlan> {
   const {
@@ -425,15 +441,17 @@ async function resolveEpisodeStreamPlan(
     animeSlug,
     anilistId,
     seasonNumber,
+    streamSeasonNumber,
     episodeNumber,
     audioTrack = 'sub',
     quality = '720p',
     signal,
   } = params;
+  const apiSeason = streamSeasonNumber ?? seasonNumber;
 
   const search = new URLSearchParams({
     title: animeTitle,
-    season: String(seasonNumber),
+    season: String(apiSeason),
     episode: String(episodeNumber),
     audio: audioTrack,
   });
@@ -455,7 +473,7 @@ async function resolveEpisodeStreamPlan(
   if (!streamOk || !streamData?.sources?.length) {
     const resolveSearch = new URLSearchParams({
       slug: animeSlug,
-      season: String(seasonNumber),
+      season: String(apiSeason),
       episode: String(episodeNumber),
       audio: audioTrack,
     });
@@ -759,6 +777,7 @@ export async function downloadEpisodeForOffline(
     posterImage,
     episodeId,
     seasonNumber,
+    streamSeasonNumber,
     episodeNumber,
     episodeTitle,
     audioTrack = 'sub',
@@ -777,6 +796,7 @@ export async function downloadEpisodeForOffline(
     animeSlug,
     anilistId,
     seasonNumber,
+    streamSeasonNumber,
     episodeNumber,
     audioTrack,
     quality,

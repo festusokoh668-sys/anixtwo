@@ -65,6 +65,29 @@ export function buildEpisodeRanges(
 }
 
 /**
+ * Filters out non-episode videos (trailers, promos, commercials, teasers, PV extras)
+ * so episode grids only display real watchable episodes.
+ */
+export function filterRealEpisodes<T extends Pick<Episode, 'title' | 'description' | 'episodeNumber'>>(
+  episodes: readonly T[]
+): T[] {
+  if (!Array.isArray(episodes) || episodes.length === 0) return [];
+  return episodes.filter((ep) => {
+    const title = (ep.title || '').trim().toLowerCase();
+    const desc = (ep.description || '').trim().toLowerCase();
+    if (
+      /\b(trailer|promo|teaser|commercial|cm\s*\d*|pv\s*\d*|preview\s*video)\b/i.test(title) ||
+      title.includes('promotional video') ||
+      desc.includes('promotional video') ||
+      desc.includes('official trailer')
+    ) {
+      return false;
+    }
+    return ep.episodeNumber > 0;
+  });
+}
+
+/**
  * Resolves the downloadable episode list for a given season.
  * If an anime reports more episodes than are currently hydrated (e.g., before live seasons finish),
  * fills missing episode numbers sequentially so batch ranges 1-50, 51-100 remain complete.
@@ -84,7 +107,9 @@ export function resolveDownloadableSeasonEpisodes(
     return { season: undefined, episodes: generated };
   }
 
-  const sorted = [...season.episodes].sort((a, b) => a.episodeNumber - b.episodeNumber);
+  const sorted = filterRealEpisodes(season.episodes).sort(
+    (a, b) => a.episodeNumber - b.episodeNumber
+  );
   if (anime.seasons.length === 1 && anime.episodeCount > sorted.length && sorted.length > 0) {
     const byNum = new Map<number, Episode>();
     for (const ep of sorted) {

@@ -22,24 +22,17 @@ import { useLibrary } from '../context/LibraryContext';
 import { useManga } from '../context/MangaContext';
 import { useNovel } from '../context/NovelContext';
 import { useOffline } from '../context/OfflineContext';
-import { estimateEpisodeDownloadBytes } from '../utils/batchDownloadLogic';
-import {
-  buildSizeProbeCacheKey,
-  getCachedProbedEpisodeSize,
-  probeRealEpisodeSize,
-} from '../lib/streamSizeProbe';
+import { buildEpisodeRanges, filterRealEpisodes } from '../utils/batchDownloadLogic';
 import {
   deleteAnimeReview,
   subscribeAnimeReviews,
   upsertAnimeReview,
 } from '../lib/firestoreService';
-import type { Anime, AnimeReview, Episode, WatchlistStatus } from '../types/anime';
+import type { Anime, AnimeReview, WatchlistStatus } from '../types/anime';
 import {
   computeCommunityRatingStats,
-  formatDuration,
   validateReviewInput,
 } from '../utils/catalogLogic';
-import { buildOfflineEpisodeKey } from '../utils/offlineManifestLogic';
 import { HorizontalRail } from '../components/HorizontalRail';
 import { AnimeCastSection } from '../components/AnimeCastSection';
 
@@ -76,9 +69,6 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
   const {
     activeDownloads,
     getSavedEpisode,
-    getActiveDownload,
-    saveEpisodeOffline,
-    cancelOfflineDownload,
     openBatchDownloader,
   } = useOffline();
 
@@ -226,7 +216,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
   );
 
   const filteredSeasonEpisodes = useMemo(() => {
-    const base = currentSeasonObj?.episodes ? [...currentSeasonObj.episodes] : [];
+    const base = currentSeasonObj?.episodes ? filterRealEpisodes(currentSeasonObj.episodes) : [];
     const query = episodeSearch.trim().toLowerCase();
     const matched = query
       ? base.filter((ep) => {
@@ -249,108 +239,21 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
     return matched;
   }, [currentSeasonObj, episodeSearch, episodeSortOrder]);
 
-  const EPISODE_PAGE_SIZE = 100;
   const episodeRanges = useMemo(() => {
-    if (episodeSearch.trim() || filteredSeasonEpisodes.length <= EPISODE_PAGE_SIZE) {
+    if (episodeSearch.trim() || filteredSeasonEpisodes.length <= 50) {
       return [];
     }
-    const ranges: Array<{ label: string; startIdx: number; endIdx: number }> = [];
-    for (let i = 0; i < filteredSeasonEpisodes.length; i += EPISODE_PAGE_SIZE) {
-      const slice = filteredSeasonEpisodes.slice(i, i + EPISODE_PAGE_SIZE);
-      const firstNum = slice[0].episodeNumber;
-      const lastNum = slice[slice.length - 1].episodeNumber;
-      ranges.push({
-        label: `${firstNum}–${lastNum}`,
-        startIdx: i,
-        endIdx: i + slice.length,
-      });
-    }
-    return ranges;
+    return buildEpisodeRanges(filteredSeasonEpisodes, 50);
   }, [filteredSeasonEpisodes, episodeSearch]);
 
   const visibleSeasonEpisodes = useMemo(() => {
     if (episodeRanges.length === 0) return filteredSeasonEpisodes;
     const safeIdx = Math.min(episodeRangeIndex, episodeRanges.length - 1);
     const range = episodeRanges[safeIdx];
-    return filteredSeasonEpisodes.slice(range.startIdx, range.endIdx);
-  }, [filteredSeasonEpisodes, episodeRanges, episodeRangeIndex]);
-
-  const [probedBytesByKey, setProbedBytesByKey] = useState<Record<string, number>>({});
-
-  useEffect(() => {
-    if (!anime) return;
-    const candidates: Episode[] = [];
-    const seenIds = new Set<string>();
-    const allEps = anime.seasons.flatMap((s) => s.episodes);
-    if (allEps[0]) {
-      seenIds.add(allEps[0].id);
-      candidates.push(allEps[0]);
-    }
-    for (const ep of visibleSeasonEpisodes.slice(0, 6)) {
-      if (!seenIds.has(ep.id)) {
-        seenIds.add(ep.id);
-        candidates.push(ep);
-      }
-    }
-
-    const toFetch: Episode[] = [];
-    const cachedUpdates: Record<string, number> = {};
-    for (const ep of candidates) {
-      const key = buildSizeProbeCacheKey(ep.id, '720p', 'sub');
-      const cached = getCachedProbedEpisodeSize(ep.id, '720p', 'sub');
-      if (cached) {
-        cachedUpdates[key] = cached.bytes;
-      } else {
-        toFetch.push(ep);
-      }
-    }
-    if (Object.keys(cachedUpdates).length > 0) {
-      setProbedBytesByKey((prev) => ({ ...prev, ...cachedUpdates }));
-    }
-    if (toFetch.length === 0) return;
-
-    const controller = new AbortController();
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(2, toFetch.length) }, async () => {
-      while (!controller.signal.aborted && cursor < toFetch.length) {
-        const ep = toFetch[cursor++];
-        const epSeason = anime.seasons.find((s) => s.seasonNumber === ep.seasonNumber);
-        const result = await probeRealEpisodeSize(
-          {
-            episodeId: ep.id,
-            animeId: anime.id,
-            slug: anime.slug,
-            title: epSeason?.streamTitle || anime.title,
-            anilistId: epSeason?.anilistId || anime.anilistId,
-            seasonNumber: epSeason?.anilistId ? 1 : ep.seasonNumber,
-            episodeNumber: ep.episodeNumber,
-            audioTrack: 'sub',
-            quality: '720p',
-          },
-          controller.signal
-        );
-        if (result && !controller.signal.aborted) {
-          const key = buildSizeProbeCacheKey(ep.id, '720p', 'sub');
-          setProbedBytesByKey((prev) =>
-            prev[key] === result.bytes ? prev : { ...prev, [key]: result.bytes }
-          );
-        }
-      }
-    });
-    void Promise.all(workers);
-
-    return () => controller.abort();
-  }, [anime, visibleSeasonEpisodes]);
-
-  const resolveEpisodeBytes = (ep: Episode | undefined, q = '720p') => {
-    if (!ep) return estimateEpisodeDownloadBytes(undefined, q);
-    const key = buildSizeProbeCacheKey(ep.id, q, 'sub');
-    return (
-      probedBytesByKey[key] ??
-      getCachedProbedEpisodeSize(ep.id, q, 'sub')?.bytes ??
-      estimateEpisodeDownloadBytes(ep, q)
-    );
-  };
+    const slice = [...range.episodes];
+    if (episodeSortOrder === 'desc') slice.reverse();
+    return slice;
+  }, [filteredSeasonEpisodes, episodeRanges, episodeRangeIndex, episodeSortOrder]);
 
   if (!anime && loadingExternal) {
     return (
@@ -419,38 +322,6 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
           .slice(0, 8);
 
   const loadingLiveSeasons = isLoadingLiveSeasons(anime.id);
-
-  const handleDownloadEpisode = async (ep: Episode) => {
-    const epKey = buildOfflineEpisodeKey(anime.slug, ep.id, 'sub');
-    const active = getActiveDownload(epKey);
-    if (active) {
-      cancelOfflineDownload(epKey);
-      notify('info', 'Offline download cancelled.');
-      return;
-    }
-    if (getSavedEpisode(anime.slug, ep.id, 'sub')) {
-      onNavigate('/downloads');
-      return;
-    }
-
-    const epSeason = anime.seasons.find((s) => s.seasonNumber === ep.seasonNumber);
-    const estBytes = resolveEpisodeBytes(ep, '720p');
-    await saveEpisodeOffline({
-      animeId: anime.id,
-      animeSlug: anime.slug,
-      animeTitle: epSeason?.streamTitle || anime.title,
-      anilistId: epSeason?.anilistId || anime.anilistId,
-      posterImage: anime.posterImage || anime.coverImage,
-      episodeId: ep.id,
-      seasonNumber: epSeason?.anilistId ? 1 : ep.seasonNumber,
-      episodeNumber: ep.episodeNumber,
-      episodeTitle: ep.title,
-      durationSeconds: ep.durationSeconds,
-      estimatedTotalBytes: estBytes,
-      audioTrack: 'sub',
-      quality: '720p',
-    });
-  };
 
   const handleShare = async () => {
     const shareUrl = `${window.location.origin}/anime/${anime.slug}`;
@@ -844,7 +715,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
               <div className="flex items-center gap-3">
                 <h2 className="font-display text-2xl font-semibold text-white">Episodes</h2>
                 <span className="text-xs font-mono text-slate-400">
-                  {currentSeasonObj?.episodes.length ?? 0} in {currentSeasonObj?.title || 'Season 1'}
+                  {filteredSeasonEpisodes.length} in {currentSeasonObj?.title || 'Season 1'}
                 </span>
                 {loadingLiveSeasons && (
                   <Loader2 className="w-4 h-4 text-madder-400 animate-spin" aria-label="Loading seasons" />
@@ -916,25 +787,27 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                     }`}
                   >
                     {s.title}{' '}
-                    <span className="font-mono text-[11px] opacity-75">({s.episodes.length})</span>
+                    <span className="font-mono text-[11px] opacity-75">
+                      ({filterRealEpisodes(s.episodes).length})
+                    </span>
                   </button>
                 ))}
               </div>
             )}
 
-            {/* Range Jumper for long-running seasons (>100 episodes) */}
+            {/* 50-Episode Pack Tabs */}
             {episodeRanges.length > 0 && (
               <div className="flex items-center gap-2 overflow-x-auto pt-1 pb-0.5 no-scrollbar">
-                <span className="text-[11px] font-mono text-slate-500 shrink-0 mr-1">Range:</span>
+                <span className="text-[11px] font-mono text-slate-500 shrink-0 mr-1">Packs:</span>
                 {episodeRanges.map((r, idx) => (
                   <button
                     key={r.label}
                     type="button"
                     onClick={() => setEpisodeRangeIndex(idx)}
-                    className={`shrink-0 px-2.5 py-1 rounded-md text-[11px] font-mono transition-colors cursor-pointer border ${
+                    className={`shrink-0 px-3 py-1 rounded-lg text-xs font-mono font-semibold transition-colors cursor-pointer border ${
                       idx === episodeRangeIndex
-                        ? 'bg-madder-600/20 border-madder-500 text-madder-300'
-                        : 'bg-[#121B16] border-emerald-400/20 text-slate-400 hover:text-white'
+                        ? 'bg-madder-600 border-madder-400 text-white'
+                        : 'bg-[#121B16] border-emerald-400/20 text-slate-300 hover:border-madder-500/50 hover:text-white'
                     }`}
                   >
                     {r.label}
@@ -958,138 +831,42 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
               </button>
             </div>
           ) : (
-            <div className="max-h-[760px] overflow-y-auto pr-1">
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {visibleSeasonEpisodes.map((ep) => {
-                  const prog = getEpisodeProgress(anime.id, ep.id);
-                  const pct =
-                    prog && ep.durationSeconds > 0
-                      ? Math.min(100, Math.round((prog.positionSeconds / ep.durationSeconds) * 100))
-                      : 0;
-                  const epOfflineKey = buildOfflineEpisodeKey(anime.slug, ep.id, 'sub');
-                  const activeOffline = getActiveDownload(epOfflineKey);
-                  const isSavedOffline = Boolean(getSavedEpisode(anime.slug, ep.id, 'sub'));
+            <div className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-2.5">
+              {visibleSeasonEpisodes.map((ep) => {
+                const prog = getEpisodeProgress(anime.id, ep.id);
+                const pct =
+                  prog && ep.durationSeconds > 0
+                    ? Math.min(100, Math.round((prog.positionSeconds / ep.durationSeconds) * 100))
+                    : 0;
+                const isSavedOffline = Boolean(getSavedEpisode(anime.slug, ep.id, 'sub'));
 
-                  return (
-                    <article
-                      key={ep.id}
-                      className="flex flex-col justify-between space-y-2.5"
-                    >
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => onNavigate(`/watch/${anime.slug}/${ep.id}`)}
-                          className="group/ep relative block w-full aspect-video rounded-lg bg-[#121B16] overflow-hidden border border-transparent hover:border-madder-500/60 transition-colors cursor-pointer text-left"
-                        >
-                          <img
-                            src={ep.thumbnail}
-                            alt={`Episode ${ep.episodeNumber}: ${ep.title}`}
-                            loading="lazy"
-                            referrerPolicy="no-referrer"
-                            onError={(e) => {
-                              const img = e.currentTarget;
-                              const fallback = anime.fallbackCoverImage || anime.posterImage;
-                              if (fallback && img.src !== fallback) {
-                                img.src = fallback;
-                              }
-                            }}
-                            className="w-full h-full object-cover transition-transform duration-300 group-hover/ep:scale-[1.03]"
-                          />
-                          <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
-                          <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-xs font-mono tabular-nums text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-                            <span>Episode {ep.episodeNumber}</span>
-                            <span>{formatDuration(ep.durationSeconds)}</span>
-                          </div>
-                          {pct > 0 && (
-                            <div className="absolute inset-x-0 bottom-0 h-1 bg-white/15">
-                              <div className="h-full bg-madder-500" style={{ width: `${pct}%` }} />
-                            </div>
-                          )}
-                        </button>
-
-                        <div className="pt-2.5 space-y-1">
-                          <div className="flex items-start justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => onNavigate(`/watch/${anime.slug}/${ep.id}`)}
-                              className="p-0 bg-transparent border-0 text-left font-display text-base font-semibold text-white hover:text-madder-300 transition-colors leading-snug cursor-pointer"
-                            >
-                              {ep.title}
-                            </button>
-                            {prog?.completed && (
-                              <span className="inline-flex items-center gap-1 text-xs font-medium text-madder-400 shrink-0">
-                                <Check className="w-3.5 h-3.5" />
-                                <span>Watched</span>
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed">
-                            {ep.description}
-                          </p>
-                        </div>
+                return (
+                  <button
+                    key={ep.id}
+                    type="button"
+                    onClick={() => onNavigate(`/watch/${anime.slug}/${ep.id}`)}
+                    title={`Episode ${ep.episodeNumber}: ${ep.title}`}
+                    className={`relative h-12 rounded-xl border font-mono text-sm font-semibold transition-all flex items-center justify-center overflow-hidden cursor-pointer ${
+                      prog?.completed
+                        ? 'bg-emerald-950/60 border-emerald-500/45 text-emerald-300 hover:border-madder-400'
+                        : 'bg-[#121B16]/85 border-emerald-400/20 text-slate-100 hover:bg-madder-600/20 hover:border-madder-400 hover:text-white'
+                    }`}
+                  >
+                    <span>{ep.episodeNumber}</span>
+                    {isSavedOffline && (
+                      <Check
+                        className="w-3 h-3 text-emerald-400 absolute top-1 right-1"
+                        aria-label="Saved offline"
+                      />
+                    )}
+                    {pct > 0 && !prog?.completed && (
+                      <div className="absolute inset-x-0 bottom-0 h-1 bg-white/15">
+                        <div className="h-full bg-madder-500" style={{ width: `${pct}%` }} />
                       </div>
-
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-mono text-slate-500">{ep.airedDate}</span>
-                        <div className="flex items-center gap-4">
-                          <button
-                            type="button"
-                            onClick={() => void handleDownloadEpisode(ep)}
-                            title={
-                              activeOffline
-                                ? 'Cancel offline download'
-                                : isSavedOffline
-                                  ? 'Saved offline — open Downloads'
-                                  : 'Save episode offline to device'
-                            }
-                            className={`inline-flex items-center gap-1 p-0 bg-transparent border-0 text-xs font-medium transition-colors cursor-pointer ${
-                              isSavedOffline
-                                ? 'text-emerald-400 hover:text-emerald-300'
-                                : 'text-slate-300 hover:text-white'
-                            }`}
-                          >
-                            {activeOffline ? (
-                              <>
-                                <Loader2 className="w-3.5 h-3.5 animate-spin text-madder-400" />
-                                <span>
-                                  {activeOffline.phase === 'preparing'
-                                    ? 'Preparing...'
-                                    : activeOffline.phase === 'paused'
-                                    ? `Paused · ${activeOffline.progress}%`
-                                    : `Downloading · ${activeOffline.progress}%`}
-                                </span>
-                              </>
-                            ) : isSavedOffline ? (
-                              <>
-                                <Check className="w-3.5 h-3.5" />
-                                <span>Saved</span>
-                              </>
-                            ) : (
-                              <>
-                                <Download className="w-3.5 h-3.5" />
-                                <span>Download</span>
-                              </>
-                            )}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => onNavigate(`/watch/${anime.slug}/${ep.id}`)}
-                            className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-semibold text-madder-400 hover:text-madder-300 transition-colors cursor-pointer"
-                          >
-                            <Play className="w-3.5 h-3.5 fill-current" />
-                            <span>
-                              {prog && !prog.completed && prog.positionSeconds > 0
-                                ? 'Resume Watching'
-                                : 'Watch Episode'}
-                            </span>
-                          </button>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           )}
         </section>

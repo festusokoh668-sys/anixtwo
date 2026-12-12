@@ -30,10 +30,17 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useLibrary } from '../context/LibraryContext';
 import { useOffline } from '../context/OfflineContext';
-import { estimateEpisodeDownloadBytes, formatMbSize } from '../utils/batchDownloadLogic';
+import {
+  buildEpisodeRanges,
+  estimateEpisodeDownloadBytes,
+  filterRealEpisodes,
+  formatMbSize,
+} from '../utils/batchDownloadLogic';
 import { getCachedProbedEpisodeSize, probeRealEpisodeSize } from '../lib/streamSizeProbe';
 import { VideoPlayer, type QualityLevelOption } from '../components/VideoPlayer';
 import { WatchPartyPanel, type PartyConnectionStatus } from '../components/WatchPartyPanel';
+import { HorizontalRail } from '../components/HorizontalRail';
+import { AnimeCastSection } from '../components/AnimeCastSection';
 import { downloadEpisodeVideo } from '../utils/episodeDownloader';
 import { resolveNetworkAdaptiveQuality } from '../utils/adaptiveNetworkDownloader';
 import {
@@ -147,6 +154,7 @@ interface WatchPageProps {
 export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: WatchPageProps) {
   const { firebaseUser, profile, isAdmin, canAccessAdminConsole, isVerifiedStudent, openSignInGate } = useAuth();
   const {
+    catalog,
     getAnimeBySlug,
     fetchOrGetAnimeBySlug,
     loadLiveSeasons,
@@ -255,6 +263,31 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       hasDub: list.some((r) => r.audioTrack === 'dub'),
     };
   }, [catalogAnime, offlineEpisodes, savedOfflineForRoute, slug]);
+
+  const similarAnime = useMemo(() => {
+    if (!anime) return [];
+    const primary =
+      anime.similarIds.length > 0
+        ? anime.similarIds
+            .map((id) => catalog.find((a) => a.id === id))
+            .filter((a): a is Anime => Boolean(a))
+        : catalog.filter(
+            (a) =>
+              a.id !== anime.id &&
+              a.genres.some((g) => anime.genres.includes(g))
+          );
+
+    if (primary.length >= 8) {
+      return primary.slice(0, 12);
+    }
+
+    const seen = new Set<string>([anime.id, ...primary.map((a) => a.id)]);
+    const extras = catalog
+      .filter((a) => !seen.has(a.id))
+      .sort((a, b) => (b.popularityScore || 0) - (a.popularityScore || 0) || b.communityRating - a.communityRating);
+
+    return [...primary, ...extras].slice(0, 12);
+  }, [anime, catalog]);
 
   // Enforce PWA install gate when opening offline playback without installed app
   useEffect(() => {
@@ -2632,7 +2665,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
   );
 
   const filteredSidebarEpisodes = useMemo(() => {
-    const base = sidebarSeasonObj?.episodes ? [...sidebarSeasonObj.episodes] : [];
+    const base = sidebarSeasonObj?.episodes ? filterRealEpisodes(sidebarSeasonObj.episodes) : [];
     const query = episodeSearch.trim().toLowerCase();
     const matched = query
       ? base.filter((ep) => {
@@ -2655,29 +2688,30 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     return matched;
   }, [sidebarSeasonObj, episodeSearch, episodeSortOrder]);
 
-  const SIDEBAR_PAGE_SIZE = 100;
   const sidebarEpisodeRanges = useMemo(() => {
-    if (episodeSearch.trim() || filteredSidebarEpisodes.length <= SIDEBAR_PAGE_SIZE) {
+    if (episodeSearch.trim() || filteredSidebarEpisodes.length <= 50) {
       return [];
     }
-    const ranges: Array<{ label: string; startIdx: number; endIdx: number }> = [];
-    for (let i = 0; i < filteredSidebarEpisodes.length; i += SIDEBAR_PAGE_SIZE) {
-      const slice = filteredSidebarEpisodes.slice(i, i + SIDEBAR_PAGE_SIZE);
-      ranges.push({
-        label: `${slice[0].episodeNumber}–${slice[slice.length - 1].episodeNumber}`,
-        startIdx: i,
-        endIdx: i + slice.length,
-      });
-    }
-    return ranges;
+    return buildEpisodeRanges(filteredSidebarEpisodes, 50);
   }, [filteredSidebarEpisodes, episodeSearch]);
+
+  useEffect(() => {
+    if (!episode?.id || sidebarEpisodeRanges.length === 0) return;
+    const matchIdx = sidebarEpisodeRanges.findIndex((r) =>
+      r.episodes.some((ep) => ep.id === episode.id)
+    );
+    if (matchIdx >= 0) {
+      setSidebarRangeIndex(matchIdx);
+    }
+  }, [episode?.id, sidebarEpisodeRanges]);
 
   const visibleSidebarEpisodes = useMemo(() => {
     if (sidebarEpisodeRanges.length === 0) return filteredSidebarEpisodes;
     const safeIdx = Math.min(sidebarRangeIndex, sidebarEpisodeRanges.length - 1);
-    const r = sidebarEpisodeRanges[safeIdx];
-    return filteredSidebarEpisodes.slice(r.startIdx, r.endIdx);
-  }, [filteredSidebarEpisodes, sidebarEpisodeRanges, sidebarRangeIndex]);
+    const slice = [...sidebarEpisodeRanges[safeIdx].episodes];
+    if (episodeSortOrder === 'desc') slice.reverse();
+    return slice;
+  }, [filteredSidebarEpisodes, sidebarEpisodeRanges, sidebarRangeIndex, episodeSortOrder]);
 
   const loadingLiveSeasons = anime ? isLoadingLiveSeasons(anime.id) : false;
 
@@ -2887,10 +2921,10 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
           </div>
         </div>
 
-        {/* Main Theater Split: Player + Sidebar (Watch Party / Episode Queue) */}
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        {/* Main Theater Split: Player + Side Numbered Episodes Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-5 lg:gap-6 items-start">
           {/* Custom Video Player Surface */}
-          <div className="xl:col-span-8 space-y-4">
+          <div className="md:col-span-8 space-y-4">
             <div
               ref={playerContainerRef}
               onPointerDown={(e) => {
@@ -4477,8 +4511,8 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
             </div>
           </div>
 
-          {/* Right Sidebar: Watch Party & Episode Queue */}
-          <aside className="xl:col-span-4 space-y-4">
+          {/* Side Panel: Numbered Episodes Grid & Watch Party */}
+          <aside className="md:col-span-4 space-y-4 rounded-2xl border border-emerald-400/15 bg-[#0A0F0D]/75 p-3.5 sm:p-4">
             <div role="tablist" aria-label="Theater sidebar views" className="flex items-center gap-6 border-b border-emerald-400/15">
               <button
                 type="button"
@@ -4520,227 +4554,238 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                 }`}
               >
                 <span>Episodes</span>
-                <span className="font-mono text-[10px] text-slate-400">
-                  ({anime.seasons.reduce((acc, s) => acc + s.episodes.length, 0)})
-                </span>
-              </button>
-            </div>
-
-            {sidebarTab === 'party' ? (
-              <WatchPartyPanel
-                animeSlug={anime.slug}
-                episodeId={episode.id}
-                partyState={partyState}
-                clientId={partyActorId}
-                connectionStatus={partyStatus}
-                displayName={partyDisplayName}
-                onDisplayNameChange={handlePartyDisplayNameChange}
-                onCreateParty={handleCreateParty}
-                onJoinParty={handleJoinParty}
-                onLeaveParty={handleLeaveParty}
-                onToggleHostOnly={handleToggleHostOnly}
-                onSyncNow={handleSyncNow}
-                onSendChat={handleSendChat}
-                partyError={partyError}
-              />
-            ) : (
-              <div className="space-y-3">
-                {/* Season Switcher Tabs */}
-                <div className="space-y-2.5 border-b border-emerald-400/15 pb-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <h2 className="font-display text-sm font-semibold text-white">
-                        Seasons &amp; Episodes
-                      </h2>
-                      {loadingLiveSeasons && (
-                        <Loader2
-                          className="w-3.5 h-3.5 text-madder-400 animate-spin"
-                          aria-label="Loading seasons"
-                        />
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEpisodeSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))
-                      }
-                      title={
-                        episodeSortOrder === 'asc'
-                          ? 'Sorted Lowest to Highest — click to reverse'
-                          : 'Sorted Highest to Lowest — click to reverse'
-                      }
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#121B16] border border-emerald-400/20 hover:border-madder-500/60 text-[11px] font-medium text-slate-300 hover:text-white transition-colors cursor-pointer"
-                    >
-                      {episodeSortOrder === 'asc' ? (
-                        <>
-                          <ArrowUpNarrowWide className="w-3 h-3 text-madder-400" />
-                          <span>1 → {sidebarSeasonObj?.episodes.length ?? ''}</span>
-                        </>
-                      ) : (
-                        <>
-                          <ArrowDownWideNarrow className="w-3 h-3 text-madder-400" />
-                          <span>{sidebarSeasonObj?.episodes.length ?? ''} → 1</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  {/* Season Tabs Bar */}
-                  <div
-                    role="tablist"
-                    aria-label="Select season"
-                    className="flex items-center gap-3 overflow-x-auto pb-1 no-scrollbar"
-                  >
-                    {anime.seasons.map((s) => {
-                      const isSelected = s.seasonNumber === sidebarSeasonObj?.seasonNumber;
-                      const isPlayingSeason = s.seasonNumber === episode.seasonNumber;
-                      return (
-                        <button
-                          key={s.seasonNumber}
-                          type="button"
-                          role="tab"
-                          aria-selected={isSelected}
-                          onClick={() => setSelectedSidebarSeason(s.seasonNumber)}
-                          className={`shrink-0 px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-                            isSelected
-                              ? 'bg-madder-600/20 border-madder-500 text-madder-300'
-                              : isPlayingSeason
-                              ? 'bg-[#121B16] border-madder-500/35 text-slate-200 hover:text-white'
-                              : 'bg-[#121B16] border-emerald-400/20 text-slate-400 hover:text-white'
-                          }`}
-                        >
-                          {s.title}{' '}
-                          <span className="font-mono text-[10px] opacity-75">
-                            ({s.episodes.length})
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Episode Search Input */}
-                  <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={episodeSearch}
-                      onChange={(e) => setEpisodeSearch(e.target.value)}
-                      placeholder="Search episode # or title..."
-                      aria-label="Search episodes in season"
-                      className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-[#121B16] border border-emerald-400/20 focus:border-madder-500/70 focus:outline-none text-xs text-white placeholder:text-slate-500"
-                    />
-                    {episodeSearch && (
-                      <button
-                        type="button"
-                        aria-label="Clear episode search"
-                        onClick={() => setEpisodeSearch('')}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 p-0 bg-transparent border-0 text-slate-400 hover:text-white cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Range Jumper for long seasons (>100 eps) */}
-                  {sidebarEpisodeRanges.length > 0 && (
-                    <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-                      {sidebarEpisodeRanges.map((r, idx) => (
-                        <button
-                          key={r.label}
-                          type="button"
-                          onClick={() => setSidebarRangeIndex(idx)}
-                          className={`shrink-0 px-2 py-0.5 rounded text-[10px] font-mono border transition-colors cursor-pointer ${
-                            idx === sidebarRangeIndex
-                              ? 'bg-madder-600/20 border-madder-500 text-madder-300'
-                              : 'bg-[#121B16] border-emerald-400/20 text-slate-400 hover:text-white'
-                          }`}
-                        >
-                          {r.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                    <span className="font-mono text-[10px] text-slate-400">
+                      ({anime.seasons.reduce((acc, s) => acc + filterRealEpisodes(s.episodes).length, 0)})
+                    </span>
+                  </button>
                 </div>
 
-                {/* Scrollable Episode List for Selected Season */}
-                {visibleSidebarEpisodes.length === 0 ? (
-                  <div className="py-8 text-center space-y-2">
-                    <p className="text-xs text-slate-400">
-                      No episodes matched &ldquo;{episodeSearch}&rdquo;.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setEpisodeSearch('')}
-                      className="p-0 bg-transparent border-0 text-xs font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
-                    >
-                      Clear search
-                    </button>
-                  </div>
+                {sidebarTab === 'party' ? (
+                  <WatchPartyPanel
+                    animeSlug={anime.slug}
+                    episodeId={episode.id}
+                    partyState={partyState}
+                    clientId={partyActorId}
+                    connectionStatus={partyStatus}
+                    displayName={partyDisplayName}
+                    onDisplayNameChange={handlePartyDisplayNameChange}
+                    onCreateParty={handleCreateParty}
+                    onJoinParty={handleJoinParty}
+                    onLeaveParty={handleLeaveParty}
+                    onToggleHostOnly={handleToggleHostOnly}
+                    onSyncNow={handleSyncNow}
+                    onSendChat={handleSendChat}
+                    partyError={partyError}
+                  />
                 ) : (
-                  <div className="divide-y divide-white/[0.06] max-h-[540px] overflow-y-auto pr-1">
-                    {visibleSidebarEpisodes.map((ep) => {
-                      const active = ep.id === episode.id;
-                      const prog = getEpisodeProgress(anime.id, ep.id);
-                      return (
+                  <div className="space-y-3">
+                    {/* Season Switcher Tabs */}
+                    <div className="space-y-2.5 border-b border-emerald-400/15 pb-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <h2 className="font-display text-sm font-semibold text-white">
+                            Episodes
+                          </h2>
+                          {loadingLiveSeasons && (
+                            <Loader2
+                              className="w-3.5 h-3.5 text-madder-400 animate-spin"
+                              aria-label="Loading seasons"
+                            />
+                          )}
+                        </div>
                         <button
-                          key={ep.id}
                           type="button"
-                          onClick={() => {
-                            if (partyState && canControlPartyPlayback) {
-                              emitPartyPlayback('episode', {
-                                animeSlug: anime.slug,
-                                episodeId: ep.id,
-                                episodeTitle: ep.title,
-                                positionSeconds: 0,
-                                isPlaying: false,
-                              });
-                            }
-                            navigateWithParty(anime.slug, ep.id);
-                          }}
-                          className={`w-full flex items-center gap-3 py-2.5 px-1.5 rounded-lg bg-transparent border-0 text-left transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-madder-600/15 text-madder-400'
-                              : 'hover:bg-[#121B16]/75 hover:text-madder-300'
-                          }`}
+                          onClick={() =>
+                            setEpisodeSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))
+                          }
+                          title={
+                            episodeSortOrder === 'asc'
+                              ? 'Sorted Lowest to Highest — click to reverse'
+                              : 'Sorted Highest to Lowest — click to reverse'
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#121B16] border border-emerald-400/20 hover:border-madder-500/60 text-[11px] font-medium text-slate-300 hover:text-white transition-colors cursor-pointer"
                         >
-                          <img
-                            src={ep.thumbnail}
-                            alt={ep.title}
-                            loading="lazy"
-                            referrerPolicy="no-referrer"
-                            className="w-20 h-12 rounded-md object-cover shrink-0 bg-[#121B16]"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-1">
-                              <span
-                                className={`text-[11px] font-mono ${
-                                  active ? 'text-madder-400 font-semibold' : 'text-slate-400'
+                          {episodeSortOrder === 'asc' ? (
+                            <>
+                              <ArrowUpNarrowWide className="w-3 h-3 text-madder-400" />
+                              <span>1 → {filteredSidebarEpisodes.length}</span>
+                            </>
+                          ) : (
+                            <>
+                              <ArrowDownWideNarrow className="w-3 h-3 text-madder-400" />
+                              <span>{filteredSidebarEpisodes.length} → 1</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      {/* Season Tabs Bar */}
+                      {anime.seasons.length > 1 && (
+                        <div
+                          role="tablist"
+                          aria-label="Select season"
+                          className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar"
+                        >
+                          {anime.seasons.map((s) => {
+                            const isSelected = s.seasonNumber === sidebarSeasonObj?.seasonNumber;
+                            const isPlayingSeason = s.seasonNumber === episode.seasonNumber;
+                            return (
+                              <button
+                                key={s.seasonNumber}
+                                type="button"
+                                role="tab"
+                                aria-selected={isSelected}
+                                onClick={() => setSelectedSidebarSeason(s.seasonNumber)}
+                                className={`shrink-0 px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                                  isSelected
+                                    ? 'bg-madder-600/25 border-madder-500 text-madder-300'
+                                    : isPlayingSeason
+                                    ? 'bg-[#121B16] border-madder-500/35 text-slate-200 hover:text-white'
+                                    : 'bg-[#121B16] border-emerald-400/20 text-slate-400 hover:text-white'
                                 }`}
                               >
-                                S{ep.seasonNumber} E{ep.episodeNumber}
-                                {active ? ' · Playing' : ''}
-                              </span>
-                              {prog?.completed && <Check className="w-3.5 h-3.5 text-madder-400" />}
-                            </div>
-                            <p
-                              className={`text-xs font-semibold truncate ${
-                                active ? 'text-madder-300' : 'text-white'
+                                {s.title}{' '}
+                                <span className="font-mono text-[10px] opacity-75">
+                                  ({filterRealEpisodes(s.episodes).length})
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Episode Search Input */}
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={episodeSearch}
+                          onChange={(e) => setEpisodeSearch(e.target.value)}
+                          placeholder="Search episode #..."
+                          aria-label="Search episodes in season"
+                          className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-[#121B16] border border-emerald-400/20 focus:border-madder-500/70 focus:outline-none text-xs text-white placeholder:text-slate-500"
+                        />
+                        {episodeSearch && (
+                          <button
+                            type="button"
+                            aria-label="Clear episode search"
+                            onClick={() => setEpisodeSearch('')}
+                            className="absolute right-2 top-1/2 -translate-y-1/2 p-0 bg-transparent border-0 text-slate-400 hover:text-white cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      {/* 50-Episode Pack Tabs (like BatchDownloadModal) */}
+                      {sidebarEpisodeRanges.length > 0 && (
+                        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                          {sidebarEpisodeRanges.map((r, idx) => (
+                            <button
+                              key={r.label}
+                              type="button"
+                              onClick={() => setSidebarRangeIndex(idx)}
+                              className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border transition-colors cursor-pointer ${
+                                idx === sidebarRangeIndex
+                                  ? 'bg-madder-600 border-madder-400 text-white'
+                                  : 'bg-[#121B16] border-emerald-400/20 text-slate-300 hover:text-white'
                               }`}
                             >
-                              {ep.title}
-                            </p>
-                            <p className="text-[11px] font-mono text-slate-500">
-                              {formatDuration(ep.durationSeconds)}
-                            </p>
-                          </div>
+                              {r.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Numbered Episode Tiles (Tap directly to open & watch) */}
+                    {visibleSidebarEpisodes.length === 0 ? (
+                      <div className="py-8 text-center space-y-2">
+                        <p className="text-xs text-slate-400">
+                          No episodes matched &ldquo;{episodeSearch}&rdquo;.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setEpisodeSearch('')}
+                          className="p-0 bg-transparent border-0 text-xs font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
+                        >
+                          Clear search
                         </button>
-                      );
-                    })}
+                      </div>
+                    ) : (
+                      <div className="max-h-[420px] overflow-y-auto pr-1">
+                        <div className="grid grid-cols-5 sm:grid-cols-6 md:grid-cols-4 xl:grid-cols-5 gap-2">
+                          {visibleSidebarEpisodes.map((ep) => {
+                            const active = ep.id === episode.id;
+                            const prog = getEpisodeProgress(anime.id, ep.id);
+                            return (
+                              <button
+                                key={ep.id}
+                                type="button"
+                                onClick={() => {
+                                  if (partyState && canControlPartyPlayback) {
+                                    emitPartyPlayback('episode', {
+                                      animeSlug: anime.slug,
+                                      episodeId: ep.id,
+                                      episodeTitle: ep.title,
+                                      positionSeconds: 0,
+                                      isPlaying: false,
+                                    });
+                                  }
+                                  navigateWithParty(anime.slug, ep.id);
+                                }}
+                                title={`Episode ${ep.episodeNumber}: ${ep.title}`}
+                                className={`relative h-11 rounded-xl border font-mono text-xs font-semibold transition-all flex items-center justify-center cursor-pointer ${
+                                  active
+                                    ? 'bg-madder-600 border-madder-400 text-white shadow-[0_0_14px_rgba(16,185,129,0.4)]'
+                                    : prog?.completed
+                                    ? 'bg-emerald-950/60 border-emerald-500/45 text-emerald-300 hover:border-madder-400'
+                                    : 'bg-[#121B16]/80 border-emerald-400/20 text-slate-200 hover:bg-madder-600/20 hover:border-madder-400 hover:text-white'
+                                }`}
+                              >
+                                <span className="text-sm">{ep.episodeNumber}</span>
+                                {prog?.completed && !active && (
+                                  <Check
+                                    className="w-2.5 h-2.5 text-emerald-400 absolute top-1 right-1"
+                                    aria-label="Watched"
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
-              </div>
-            )}
-          </aside>
+              </aside>
+        </div>
+
+        {/* Related Anime & Voice Cast */}
+        <div className="mt-12 space-y-12">
+          {similarAnime.length > 0 && (
+            <HorizontalRail
+              title="Related Anime"
+              subtitle={`More series and films like ${anime.title}`}
+              items={similarAnime}
+              onOpenDetails={(a) => onNavigate(`/anime/${a.slug}`)}
+              onQuickPlay={(a) => {
+                const ep = a.seasons[0]?.episodes[0];
+                onNavigate(ep ? `/watch/${a.slug}/${ep.id}` : `/anime/${a.slug}`);
+              }}
+            />
+          )}
+
+          <AnimeCastSection
+            animeTitle={anime.title}
+            anilistId={
+              anime.anilistId ||
+              (() => {
+                const m = anime.slug.match(/anilist-(\d+)/i);
+                return m ? Number(m[1]) : undefined;
+              })()
+            }
+          />
         </div>
       </div>
 

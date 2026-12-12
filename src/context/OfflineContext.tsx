@@ -56,6 +56,7 @@ import {
   buildOfflineNovelChapterKey,
 } from '../utils/offlineManifestLogic';
 import {
+  hasEarlierPausedEpisode,
   isTransientBackgroundSuspensionError,
   shouldDeferAutoReloadForDownloads,
   sortEpisodeQueueItems,
@@ -362,7 +363,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     if (!anyRunning) return;
     const timer = window.setInterval(() => {
       void refreshOfflineIndex();
-    }, 3000);
+    }, 1500);
     return () => window.clearInterval(timer);
   }, [activeDownloads, refreshOfflineIndex]);
 
@@ -800,57 +801,93 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       try {
         // Run resumable in-app adaptive downloader directly so queue concurrency advances
         // deterministically without stalling extra episodes in browser BackgroundFetch limits.
-        await downloadEpisodeForOffline({
-          ...params,
-          audioTrack,
-          signal: controller.signal,
-          onProgress: (percent, phase, details) => {
-            if (details?.speedBytesPerSec && details.speedBytesPerSec > 0) {
-              latestThroughputRef.current = details.speedBytesPerSec;
-            }
-            setActiveDownloads((prev) => {
-              const existing = prev[id];
-              if (!existing) return prev;
-              const elapsedSec = Math.max(0.4, (Date.now() - startedAt) / 1000);
-              const receivedBytes = details?.receivedBytes ?? existing.receivedBytes;
-              const estTotal = details?.estimatedTotalBytes ?? existing.estimatedTotalBytes;
-              const speedBytesPerSec =
-                details?.speedBytesPerSec && details.speedBytesPerSec > 0
-                  ? details.speedBytesPerSec
-                  : receivedBytes && receivedBytes > 0
-                    ? receivedBytes / elapsedSec
-                    : existing.speedBytesPerSec;
-              const remainingBytes =
-                estTotal && receivedBytes && estTotal > receivedBytes
-                  ? estTotal - receivedBytes
-                  : undefined;
-              const etaSeconds =
-                details?.etaSeconds ?? computeEtaSeconds(remainingBytes, speedBytesPerSec);
-              const networkLabel =
-                details?.networkLabel ||
-                computeNetworkFlowProfile({ observedBytesPerSec: speedBytesPerSec }).label;
+        const maxTransientInlineRetries = 2;
+        for (let attempt = 0; attempt <= maxTransientInlineRetries; attempt += 1) {
+          try {
+            await downloadEpisodeForOffline({
+              ...params,
+              audioTrack,
+              signal: controller.signal,
+              onProgress: (percent, phase, details) => {
+                if (details?.speedBytesPerSec && details.speedBytesPerSec > 0) {
+                  latestThroughputRef.current = details.speedBytesPerSec;
+                }
+                setActiveDownloads((prev) => {
+                  const existing = prev[id];
+                  if (!existing) return prev;
+                  const elapsedSec = Math.max(0.4, (Date.now() - startedAt) / 1000);
+                  const receivedBytes = details?.receivedBytes ?? existing.receivedBytes;
+                  const estTotal = details?.estimatedTotalBytes ?? existing.estimatedTotalBytes;
+                  const speedBytesPerSec =
+                    details?.speedBytesPerSec && details.speedBytesPerSec > 0
+                      ? details.speedBytesPerSec
+                      : receivedBytes && receivedBytes > 0
+                        ? receivedBytes / elapsedSec
+                        : existing.speedBytesPerSec;
+                  const remainingBytes =
+                    estTotal && receivedBytes && estTotal > receivedBytes
+                      ? estTotal - receivedBytes
+                      : undefined;
+                  const etaSeconds =
+                    details?.etaSeconds ?? computeEtaSeconds(remainingBytes, speedBytesPerSec);
+                  const networkLabel =
+                    details?.networkLabel ||
+                    computeNetworkFlowProfile({ observedBytesPerSec: speedBytesPerSec }).label;
 
-              const updated: ActiveOfflineDownload = {
-                ...existing,
-                progress: percent,
-                phase,
-                receivedBytes,
-                estimatedTotalBytes: estTotal,
-                completedSegments: details?.completedSegments ?? existing.completedSegments,
-                totalSegments: details?.totalSegments ?? existing.totalSegments,
-                speedBytesPerSec,
-                etaSeconds,
-                networkLabel,
-              };
-              const lastPct = lastSavedPctRef.current.get(id) ?? -10;
-              if (percent - lastPct >= 10 || phase === 'saving') {
-                lastSavedPctRef.current.set(id, percent);
-                persistJobSnapshot(updated, params);
-              }
-              return { ...prev, [id]: updated };
+                  const updated: ActiveOfflineDownload = {
+                    ...existing,
+                    progress: percent,
+                    phase,
+                    receivedBytes,
+                    estimatedTotalBytes: estTotal,
+                    completedSegments: details?.completedSegments ?? existing.completedSegments,
+                    totalSegments: details?.totalSegments ?? existing.totalSegments,
+                    speedBytesPerSec,
+                    etaSeconds,
+                    networkLabel,
+                  };
+                  const lastPct = lastSavedPctRef.current.get(id) ?? -10;
+                  if (percent - lastPct >= 10 || phase === 'saving') {
+                    lastSavedPctRef.current.set(id, percent);
+                    persistJobSnapshot(updated, params);
+                  }
+                  return { ...prev, [id]: updated };
+                });
+              },
             });
-          },
-        });
+            break;
+          } catch (attemptErr) {
+            if (userCancelledIdsRef.current.has(id) || controller.signal.aborted) {
+              throw attemptErr;
+            }
+            const isHidden =
+              typeof document !== 'undefined' && document.visibilityState === 'hidden';
+            const canRetry =
+              attempt < maxTransientInlineRetries &&
+              !isHidden &&
+              isOnlineRef.current &&
+              isTransientBackgroundSuspensionError(attemptErr, {
+                isHidden: false,
+                isOnline: true,
+                abortedByUser: false,
+              });
+            if (!canRetry) {
+              throw attemptErr;
+            }
+            await new Promise<void>((resolve, reject) => {
+              const delayMs = 1500 * (attempt + 1);
+              const timer = window.setTimeout(() => {
+                controller.signal.removeEventListener('abort', onAbort);
+                resolve();
+              }, delayMs);
+              const onAbort = () => {
+                window.clearTimeout(timer);
+                reject(new Error('Download cancelled.'));
+              };
+              controller.signal.addEventListener('abort', onAbort, { once: true });
+            });
+          }
+        }
 
         await refreshOfflineIndex();
         episodeParamsByIdRef.current.delete(id);
@@ -960,13 +997,45 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       // Always execute 1 episode at a time strictly sequentially (1 -> 2 -> ... -> 10)
       // while adaptive HLS segment concurrency inside that episode uses full network speed.
       const maxConcurrent = 1;
+      const activeEpisodeList = Object.values(activeDownloadsRef.current).filter(
+        (d) => d.kind === 'episode'
+      );
+      if (
+        activeEpisodeList.some(
+          (d) =>
+            d.phase === 'preparing' ||
+            d.phase === 'downloading' ||
+            d.phase === 'saving' ||
+            d.phase === 'background'
+        )
+      ) {
+        return;
+      }
+
       while (
         runningEpisodesCountRef.current < maxConcurrent &&
         episodeQueueRef.current.length > 0
       ) {
-        const nextId = episodeQueueRef.current.shift();
+        const nextId = episodeQueueRef.current[0];
         if (!nextId) break;
-        if (!episodeParamsByIdRef.current.has(nextId)) continue;
+        const candidateDl = activeDownloadsRef.current[nextId];
+        const candidateParams = episodeParamsByIdRef.current.get(nextId);
+        if (!candidateParams) {
+          episodeQueueRef.current.shift();
+          continue;
+        }
+        const candidateMeta = {
+          id: nextId,
+          animeSlug: candidateParams.animeSlug,
+          seasonNumber: candidateParams.seasonNumber,
+          episodeNumber: candidateParams.episodeNumber,
+          phase: (candidateDl?.phase || 'queued') as DownloadQueuePhase,
+        };
+        if (hasEarlierPausedEpisode(candidateMeta, activeEpisodeList)) {
+          // Never skip ahead to Ep 5 while Ep 1..4 is still paused — wait for head episode to resume
+          break;
+        }
+        episodeQueueRef.current.shift();
         runningEpisodesCountRef.current += 1;
         void executeQueuedEpisode(nextId, suppressIndividualToast).finally(() => {
           runningEpisodesCountRef.current = Math.max(0, runningEpisodesCountRef.current - 1);

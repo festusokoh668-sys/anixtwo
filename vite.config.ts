@@ -42,7 +42,7 @@ export default defineConfig(() => {
           id: '/',
           name: 'Sora Two',
           short_name: 'Sora Two',
-          description: 'Stream anime and read manga offline on Sora Two.',
+          description: 'Sora Two streaming & reader.',
           theme_color: '#050706',
           background_color: '#050706',
           display: 'standalone',
@@ -52,25 +52,25 @@ export default defineConfig(() => {
           scope: '/',
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: '/pwa-192x192.png?v=5',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: '/pwa-512x512.png?v=5',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-192x192.png',
+              src: '/pwa-maskable-192x192.png?v=5',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'maskable',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: '/pwa-maskable-512x512.png?v=5',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',

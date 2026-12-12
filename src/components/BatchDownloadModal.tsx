@@ -106,27 +106,42 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
   }, [anime, selectedSeason]);
 
   const allSeasonEpisodes = useMemo(() => {
-    if (!anime) return [] as Array<{ ep: Episode; seasonNum: number; title: string; alId?: number }>;
-    const collected: Array<{ ep: Episode; seasonNum: number; title: string; alId?: number }> = [];
+    if (!anime) {
+      return [] as Array<{
+        ep: Episode;
+        seasonNum: number;
+        streamSeasonNum: number;
+        title: string;
+        alId?: number;
+      }>;
+    }
+    const collected: Array<{
+      ep: Episode;
+      seasonNum: number;
+      streamSeasonNum: number;
+      title: string;
+      alId?: number;
+    }> = [];
     for (const s of anime.seasons) {
       const resolved = resolveDownloadableSeasonEpisodes(anime, s.seasonNumber);
       for (const ep of resolved.episodes) {
         collected.push({
           ep,
-          seasonNum: s.anilistId ? 1 : s.seasonNumber,
+          seasonNum: s.seasonNumber,
+          streamSeasonNum: s.anilistId ? 1 : s.seasonNumber,
           title: s.streamTitle || anime.title,
           alId: s.anilistId || anime.anilistId,
         });
       }
     }
     if (collected.length === 0) {
-      const fallbackSeasonNum = currentSeason?.anilistId
-        ? 1
-        : currentSeason?.seasonNumber || selectedSeason;
+      const fallbackSeasonNum = currentSeason?.seasonNumber || selectedSeason;
+      const fallbackStreamSeasonNum = currentSeason?.anilistId ? 1 : fallbackSeasonNum;
       for (const ep of seasonEpisodes) {
         collected.push({
           ep,
           seasonNum: fallbackSeasonNum,
+          streamSeasonNum: fallbackStreamSeasonNum,
           title: anime.title,
           alId: anime.anilistId,
         });
@@ -180,7 +195,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
             slug: anime.slug,
             title: meta?.title || anime.title,
             anilistId: meta?.alId || anime.anilistId,
-            seasonNumber: meta?.seasonNum || ep.seasonNumber || 1,
+            seasonNumber: meta?.streamSeasonNum || meta?.seasonNum || ep.seasonNumber || 1,
             episodeNumber: ep.episodeNumber,
             audioTrack,
             quality: effectiveQuality,
@@ -233,7 +248,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
             slug: anime.slug,
             title: meta?.title || anime.title,
             anilistId: meta?.alId || anime.anilistId,
-            seasonNumber: meta?.seasonNum || ep.seasonNumber || 1,
+            seasonNumber: meta?.streamSeasonNum || meta?.seasonNum || ep.seasonNumber || 1,
             episodeNumber: ep.episodeNumber,
             audioTrack,
             quality: effectiveQuality,
@@ -399,7 +414,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     const toQueue = allSeasonEpisodes
       .filter(({ ep }) => selectedEpisodeIds.has(ep.id))
       .sort((a, b) => a.seasonNum - b.seasonNum || a.ep.episodeNumber - b.ep.episodeNumber)
-      .map(({ ep, seasonNum, title, alId }) => ({
+      .map(({ ep, seasonNum, streamSeasonNum, title, alId }) => ({
         animeId: anime.id,
         animeSlug: anime.slug,
         animeTitle: title,
@@ -407,6 +422,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
         posterImage: anime.posterImage || anime.coverImage,
         episodeId: ep.id,
         seasonNumber: seasonNum,
+        streamSeasonNumber: streamSeasonNum,
         episodeNumber: ep.episodeNumber,
         episodeTitle: ep.title,
         durationSeconds: ep.durationSeconds,
@@ -449,10 +465,18 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
         )
       : 0;
 
+  const activeReceivedBytes = Object.values(activeDownloads).reduce(
+    (sum, dl) => sum + (dl.receivedBytes || 0),
+    0
+  );
+  const measuredOfflineFloor = Math.max(
+    storageSummary.totalOfflineBytes,
+    storageSummary.totalOfflineBytes - storageSummary.partialOfflineBytes + activeReceivedBytes
+  );
   const deviceStorage = calculateDeviceStorageBreakdown(
     storageSummary.browserQuotaBytes,
     storageSummary.browserUsageBytes,
-    storageSummary.totalOfflineBytes
+    measuredOfflineFloor
   );
   const exceedsRemainingSpace =
     deviceStorage.availableBytes !== null &&

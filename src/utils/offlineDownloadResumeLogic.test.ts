@@ -6,6 +6,7 @@ import {
   calculateDeviceStorageBreakdown,
   computeResumedProgress,
   filterMissingIndices,
+  hasEarlierPausedEpisode,
   isSoraBgFetchId,
   isTransientBackgroundSuspensionError,
   shouldDeferAutoReloadForDownloads,
@@ -164,7 +165,7 @@ test('offlineDownloadResumeLogic', async (t) => {
     assert.equal(populated.offlineShareOfQuotaPercent, 10);
   });
 
-  await t.test('sorts queued episodes strictly 1-to-10 in ascending order without skipping', () => {
+  await t.test('sorts queued episodes strictly 1-to-10 in ascending order and blocks skipping past paused head', () => {
     const unordered = [
       { id: 'op-5', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 5, createdAt: 100 },
       { id: 'op-2', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 2, createdAt: 101 },
@@ -181,5 +182,13 @@ test('offlineDownloadResumeLogic', async (t) => {
       ordered.map((x) => x.id),
       ['op-1', 'op-2', 'op-3', 'op-5', 'op-10', 'op-s2-1', 'jjk-1', 'jjk-2']
     );
+
+    const activeSnapshot = [
+      { id: 'op-3', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 3, phase: 'paused' as const },
+      { id: 'op-5', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 5, phase: 'queued' as const },
+      { id: 'jjk-1', animeSlug: 'jujutsu-kaisen', seasonNumber: 1, episodeNumber: 1, phase: 'queued' as const },
+    ];
+    assert.equal(hasEarlierPausedEpisode(activeSnapshot[1], activeSnapshot), true);
+    assert.equal(hasEarlierPausedEpisode(activeSnapshot[2], activeSnapshot), false);
   });
 });

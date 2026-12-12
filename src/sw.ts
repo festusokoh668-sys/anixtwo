@@ -231,6 +231,7 @@ interface SwEpisodePayload {
   posterImage: string;
   episodeId: string;
   seasonNumber: number;
+  streamSeasonNumber?: number;
   episodeNumber: number;
   episodeTitle: string;
   durationSeconds?: number;
@@ -272,10 +273,11 @@ async function resolveEpisodeStreamPlanInSw(
 ): Promise<SwResolvedEpisodeStreamPlan> {
   const audioTrack = payload.audioTrack || 'sub';
   const quality = payload.quality || '720p';
+  const apiSeason = payload.streamSeasonNumber ?? payload.seasonNumber;
 
   const search = new URLSearchParams({
     title: payload.animeTitle,
-    season: String(payload.seasonNumber),
+    season: String(apiSeason),
     episode: String(payload.episodeNumber),
     audio: audioTrack,
   });
@@ -303,7 +305,7 @@ async function resolveEpisodeStreamPlanInSw(
   if (!streamOk || !streamData?.sources?.length) {
     const resolveSearch = new URLSearchParams({
       slug: payload.animeSlug,
-      season: String(payload.seasonNumber),
+      season: String(apiSeason),
       episode: String(payload.episodeNumber),
       audio: audioTrack,
     });
@@ -663,8 +665,11 @@ async function downloadEpisodeDirectInSw(
       };
     },
     onFlushBatch: async (batchRecords) => {
-      const stillQueued = await getDownloadQueueJob(job.id);
-      if (!stillQueued) {
+      const [stillQueued, windowClients] = await Promise.all([
+        getDownloadQueueJob(job.id),
+        self.clients.matchAll({ type: 'window', includeUncontrolled: true }),
+      ]);
+      if (!stillQueued || !shouldServiceWorkerTakeOverDownloads(windowClients)) {
         controller.abort();
         return;
       }
@@ -893,8 +898,22 @@ async function pumpDownloadQueueInSw(): Promise<void> {
         break;
       }
 
+      // If any job already owns an active OS BackgroundFetch, wait for its completion event
+      // instead of launching extra parallel episodes out of order.
+      if (jobs.some((j) => j.phase === 'background')) {
+        break;
+      }
+
       for (const job of jobs) {
         if (job.phase === 'failed') continue;
+
+        const liveClients = await self.clients.matchAll({
+          type: 'window',
+          includeUncontrolled: true,
+        });
+        if (!shouldServiceWorkerTakeOverDownloads(liveClients)) {
+          break;
+        }
 
         if (job.kind === 'episode' && job.payload) {
           const payload = job.payload as SwEpisodePayload;
@@ -926,6 +945,8 @@ async function pumpDownloadQueueInSw(): Promise<void> {
               errorMessage: msg,
             });
             await self.registration?.sync?.register('sora-resume-downloads').catch(() => {});
+            // Strict 1->10 sequential ordering: stop here rather than skipping to Episode N+1
+            break;
           }
         } else if (job.kind === 'manga' && job.payload && canTakeOver) {
           const payload = job.payload as SwMangaPayload;
@@ -950,6 +971,7 @@ async function pumpDownloadQueueInSw(): Promise<void> {
               errorMessage: msg,
             });
             await self.registration?.sync?.register('sora-resume-downloads').catch(() => {});
+            break;
           }
         }
       }

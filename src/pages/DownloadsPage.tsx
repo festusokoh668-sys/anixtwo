@@ -95,12 +95,12 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
   const activeList = useMemo(() => {
     const orderRank: Record<string, number> = {
       background: 0,
-      downloading: 1,
-      saving: 2,
-      preparing: 3,
-      paused: 4,
-      failed: 5,
-      queued: 6,
+      downloading: 0,
+      saving: 0,
+      preparing: 0,
+      paused: 1,
+      queued: 1,
+      failed: 2,
     };
     const sequenced = sortEpisodeQueueItems(
       Object.values(activeDownloads).map((item) => ({
@@ -109,7 +109,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
       }))
     );
     return sequenced.sort((a, b) => {
-      const rankDiff = (orderRank[a.phase] ?? 7) - (orderRank[b.phase] ?? 7);
+      const rankDiff = (orderRank[a.phase] ?? 3) - (orderRank[b.phase] ?? 3);
       if (rankDiff !== 0) return rankDiff;
       return 0;
     });
@@ -275,10 +275,20 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
 
         {/* App & Device Storage Remaining Card */}
         {(() => {
+          const activeReceivedBytes = Object.values(activeDownloads).reduce(
+            (sum, dl) => sum + (dl.receivedBytes || 0),
+            0
+          );
+          const liveOfflineBytes = Math.max(
+            storageSummary.totalOfflineBytes,
+            storageSummary.totalOfflineBytes -
+              storageSummary.partialOfflineBytes +
+              activeReceivedBytes
+          );
           const ds = calculateDeviceStorageBreakdown(
             storageSummary.browserQuotaBytes,
             storageSummary.browserUsageBytes,
-            storageSummary.totalOfflineBytes
+            liveOfflineBytes
           );
           return (
             <div className="rounded-xl border border-emerald-500/25 bg-[#0A0F0D]/80 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -294,10 +304,10 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                         <span className="text-emerald-300 font-semibold">
                           {formatOfflineBytes(ds.availableBytes)} available
                         </span>{' '}
-                        ({formatOfflineBytes(ds.effectiveUsageBytes ?? storageSummary.totalOfflineBytes)} used of{' '}
+                        ({formatOfflineBytes(ds.effectiveUsageBytes ?? liveOfflineBytes)} used of{' '}
                         {formatOfflineBytes(storageSummary.browserQuotaBytes || 0)} app quota
-                        {storageSummary.partialOfflineBytes > 0
-                          ? ` · ${formatOfflineBytes(storageSummary.partialOfflineBytes)} downloading`
+                        {liveOfflineBytes > 0
+                          ? ` · ${formatOfflineBytes(liveOfflineBytes)} Sora offline`
                           : ''}
                         )
                       </>
@@ -305,7 +315,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                       <>
                         Sora Two local library usage:{' '}
                         <span className="text-emerald-300 font-semibold">
-                          {formatOfflineBytes(storageSummary.totalOfflineBytes)}
+                          {formatOfflineBytes(liveOfflineBytes)}
                         </span>
                       </>
                     )}
