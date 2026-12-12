@@ -164,10 +164,10 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
       <main className="min-h-screen bg-[#050706] pt-28 pb-20 px-4">
         <div className="max-w-lg mx-auto py-8 text-center space-y-4">
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-            Your Personal Library
+            Your Library
           </h1>
-          <p className="text-sm text-slate-400 leading-relaxed">
-            Sign in to save anime and manga, mark favourites, track reading and watching progress, and organize your collection across devices.
+          <p className="text-sm text-slate-400">
+            Sign in to view your saved anime, manga, and novels.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-5 pt-2">
             <button
@@ -255,11 +255,8 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
               <div className="py-12 text-center space-y-4">
                 <BookText className="w-12 h-12 text-slate-500 mx-auto" />
                 <h2 className="font-display text-xl font-semibold text-white">
-                  No novels in your library yet
+                  No saved novels
                 </h2>
-                <p className="text-sm text-slate-400 max-w-md mx-auto">
-                  Explore the Sora Two Novels library or discover related novels from your favorite anime pages and bookmark them here.
-                </p>
                 <button
                   type="button"
                   onClick={() => onNavigate('/novels')}

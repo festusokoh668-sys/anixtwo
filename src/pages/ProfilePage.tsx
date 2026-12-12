@@ -752,10 +752,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
             <div className="flex items-center gap-3.5 min-w-0">
               <BrandLogo size={38} />
               <div className="min-w-0">
-                <h2 className="font-display text-base font-bold text-white">Share Sora Two with Friends</h2>
-                <p className="text-xs text-slate-400">
-                  Send the official Sora Two link via WhatsApp, Telegram, X, Facebook, Messages, or copy it directly.
-                </p>
+                <h2 className="font-display text-base font-bold text-white">Share Sora Two</h2>
               </div>
             </div>
             <button

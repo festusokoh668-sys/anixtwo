@@ -148,8 +148,8 @@ export function computeNetworkFlowProfile(input?: {
 
   let effectiveMbps: number;
   if (observedMbps !== undefined && hintedMbps !== undefined) {
-    // Give 70% weight to measured real throughput once segments start arriving
-    effectiveMbps = observedMbps * 0.7 + hintedMbps * 0.3;
+    // Never let a stale or conservative browser downlink hint pull down real measured throughput
+    effectiveMbps = Math.max(observedMbps, observedMbps * 0.8 + hintedMbps * 0.2);
   } else if (observedMbps !== undefined) {
     effectiveMbps = observedMbps;
   } else if (hintedMbps !== undefined) {
@@ -161,7 +161,8 @@ export function computeNetworkFlowProfile(input?: {
   } else if (conn.effectiveType === '3g') {
     effectiveMbps = 1.8;
   } else {
-    effectiveMbps = 6;
+    // Unknown connection hints default to 8 Mbps (1 MB/s) so capable devices saturate immediately
+    effectiveMbps = 8;
   }
 
   // Respect explicit OS Data Saver or 2G network constraints immediately
@@ -178,11 +179,12 @@ export function computeNetworkFlowProfile(input?: {
     };
   }
 
-  // Moderate / 3G / High-RTT links: 2 steady parallel streams avoid congestion collapse
+  // Only treat link as moderate 3G when real measured speed is actually slow or unmeasured
+  const noObservedOrModerate = observedMbps === undefined || observedMbps < 2.8;
   if (
-    conn.effectiveType === '3g' ||
     effectiveMbps < 2.8 ||
-    (conn.rttMs !== undefined && conn.rttMs >= 320 && effectiveMbps < 6)
+    (conn.effectiveType === '3g' && noObservedOrModerate) ||
+    (conn.rttMs !== undefined && conn.rttMs >= 320 && effectiveMbps < 6 && noObservedOrModerate)
   ) {
     return {
       tier: 'moderate',
@@ -196,16 +198,17 @@ export function computeNetworkFlowProfile(input?: {
     };
   }
 
-  // Fast 4G / normal broadband: 4 continuous workers, 2 episodes
+  // Fast 4G / normal broadband: keep 4 streams around 3–7.5 Mbps, scale to 6 streams at >= 7.5 Mbps (~1 MB/s)
   if (effectiveMbps < 12) {
+    const canSaturateFullWindow = effectiveMbps >= 7.5;
     return {
       tier: 'fast',
       effectiveMbps,
-      segmentConcurrency: 4,
+      segmentConcurrency: canSaturateFullWindow ? 6 : 4,
       episodeConcurrency: 2,
-      recommendedQuality: effectiveMbps >= 7.5 ? '1080p' : '720p',
-      flushBatchSize: 3,
-      retryBaseDelayMs: 450,
+      recommendedQuality: canSaturateFullWindow ? '1080p' : '720p',
+      flushBatchSize: canSaturateFullWindow ? 4 : 3,
+      retryBaseDelayMs: 420,
       label: '4G / Wi-Fi',
     };
   }
@@ -382,6 +385,8 @@ export async function runAdaptiveSegmentPool<T>(
   let speedBytesPerSec = initialSpeedBytesPerSec || 0;
   let activeWorkers = 0;
   let fatalError: unknown = null;
+  const poolStartedAt = Date.now();
+  const rollingSamples: Array<{ at: number; bytes: number }> = [];
   let currentProfile = computeNetworkFlowProfile({
     observedBytesPerSec: speedBytesPerSec,
     connection: getConnection(),
@@ -456,14 +461,29 @@ export async function runAdaptiveSegmentPool<T>(
           let lastErr: unknown;
           for (let attempt = 0; attempt < 4; attempt += 1) {
             if (signal?.aborted) throw new Error('Download cancelled.');
-            const startedAt = Date.now();
             try {
               const { item, byteLength } = await fetchItem(segIndex, signal);
-              const elapsedMs = Date.now() - startedAt;
 
               if (byteLength > 0) {
-                speedBytesPerSec = updateSpeedEwma(speedBytesPerSec, byteLength, elapsedMs);
+                const now = Date.now();
                 totalBytesAdded += byteLength;
+                rollingSamples.push({ at: now, bytes: byteLength });
+                const cutoff = now - 3000;
+                while (rollingSamples.length > 0 && rollingSamples[0].at < cutoff) {
+                  rollingSamples.shift();
+                }
+                const effectiveStart =
+                  now - poolStartedAt < 3000 ? poolStartedAt : rollingSamples[0].at;
+                const spanSec = Math.max(0.05, (now - effectiveStart) / 1000);
+                const windowBytes =
+                  now - poolStartedAt < 3000
+                    ? totalBytesAdded
+                    : rollingSamples.reduce((sum, s) => sum + s.bytes, 0);
+                const aggregateRate = windowBytes / spanSec;
+                speedBytesPerSec =
+                  speedBytesPerSec > 0
+                    ? speedBytesPerSec * 0.45 + aggregateRate * 0.55
+                    : aggregateRate;
               }
               completedMissing += 1;
               pendingFlush.push(item);

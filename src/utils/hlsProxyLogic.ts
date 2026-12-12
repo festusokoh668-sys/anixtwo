@@ -55,6 +55,10 @@ export function isPrivateOrReservedIp(ip: string): boolean {
   return true;
 }
 
+const SAFE_DNS_CACHE_TTL_MS = 60_000;
+const MAX_DNS_CACHE_ENTRIES = 256;
+const safeDnsCache = new Map<string, { addresses: string[]; expiresAt: number }>();
+
 export async function assertSafeRemoteUrl(rawUrl: string): Promise<URL> {
   let parsed: URL;
   try {
@@ -89,16 +93,39 @@ export async function assertSafeRemoteUrl(rawUrl: string): Promise<URL> {
     return parsed;
   }
 
+  const now = Date.now();
+  const cached = safeDnsCache.get(hostname);
+  if (cached && cached.expiresAt > now) {
+    for (const address of cached.addresses) {
+      if (isPrivateOrReservedIp(address)) {
+        safeDnsCache.delete(hostname);
+        throw new Error('Blocked private or internal DNS resolution target.');
+      }
+    }
+    return parsed;
+  }
+
   // Resolve DNS records to guard against domains pointing at private/metadata IPs
   const records = await dns.lookup(hostname, { all: true });
   if (!records || records.length === 0) {
     throw new Error('Unable to resolve target host.');
   }
+  const addresses: string[] = [];
   for (const record of records) {
     if (isPrivateOrReservedIp(record.address)) {
       throw new Error('Blocked private or internal DNS resolution target.');
     }
+    addresses.push(record.address);
   }
+
+  if (safeDnsCache.size >= MAX_DNS_CACHE_ENTRIES) {
+    const oldestKey = safeDnsCache.keys().next().value;
+    if (oldestKey) safeDnsCache.delete(oldestKey);
+  }
+  safeDnsCache.set(hostname, {
+    addresses,
+    expiresAt: now + SAFE_DNS_CACHE_TTL_MS,
+  });
 
   return parsed;
 }

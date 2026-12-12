@@ -625,13 +625,13 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                   <div className="space-y-1">
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-madder-400">
                       <BookOpen className="w-3.5 h-3.5" />
-                      Original Manga Available
+                      Manga
                     </span>
                     <h3 className="text-lg sm:text-xl font-display font-bold text-white">
-                      Read the {linkedManga.title} Manga on Sora Two
+                      {linkedManga.title}
                     </h3>
                     <p className="text-xs text-slate-300 font-mono">
-                      By {linkedManga.author} · {linkedManga.totalChapters} Chapters · {linkedManga.publicationStatus} · ★ {linkedManga.communityRating.toFixed(1)}
+                      {linkedManga.author} · {linkedManga.totalChapters} Ch. · {linkedManga.publicationStatus} · ★ {linkedManga.communityRating.toFixed(1)}
                     </p>
                   </div>
                 </div>
@@ -676,17 +676,14 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                   <div className="space-y-1">
                     <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-400">
                       <BookText className="w-3.5 h-3.5" />
-                      Related Novel
+                      Novel
                     </span>
                     <h3 className="text-lg sm:text-xl font-display font-bold text-white group-hover:text-madder-400 transition-colors">
-                      Read {novel.title} on Sora Two
+                      {novel.title}
                     </h3>
                     <p className="text-xs text-slate-300 font-mono">
-                      By {novel.author}
-                      {novel.volumesCount > 0
-                        ? ` · ${novel.volumesCount} ${novel.volumesCount === 1 ? 'Volume' : 'Volumes'}`
-                        : ''}{' '}
-                      · {novel.status} · ★ {novel.rating.toFixed(1)}
+                      {novel.author}
+                      {novel.volumesCount > 0 ? ` · ${novel.volumesCount} Vol.` : ''} · {novel.status} · ★ {novel.rating.toFixed(1)}
                     </p>
                   </div>
                 </div>
@@ -907,11 +904,8 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
               {!firebaseUser ? (
                 <div className="space-y-3">
                   <h3 className="font-display text-lg font-semibold text-white">
-                    Share Your Rating
+                    Rate &amp; Review
                   </h3>
-                  <p className="text-sm text-slate-400">
-                    Sign in to rate {anime.title} from 1 to 10 and publish your review to the community.
-                  </p>
                   <button
                     type="button"
                     onClick={() => onNavigate('/login')}
@@ -1044,9 +1038,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
             <div className="lg:col-span-7 divide-y divide-white/[0.06]">
               {sortedReviews.length === 0 ? (
                 <div className="py-8 text-center">
-                  <p className="text-sm text-slate-400">
-                    No written community reviews yet. Be the first member to review {anime.title}.
-                  </p>
+                  <p className="text-sm text-slate-400">No reviews yet.</p>
                 </div>
               ) : (
                 sortedReviews.map((rev) => (

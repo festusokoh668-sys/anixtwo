@@ -69,6 +69,7 @@ import {
   updateSpeedEwma,
   waitUntilOnline,
 } from '../utils/adaptiveNetworkDownloader';
+import { fetchWithTimeout, raceTimeout, settleAll } from './portableFetch';
 
 export {
   clearDownloadQueueJobs,
@@ -106,7 +107,7 @@ export interface OfflineStorageSummary {
 async function requestPersistentStorage(): Promise<void> {
   try {
     if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
-      await navigator.storage.persist();
+      await raceTimeout(navigator.storage.persist(), 800, 'persist timeout').catch(() => false);
     }
   } catch {
     // Non-fatal
@@ -403,6 +404,7 @@ export interface SaveOfflineEpisodeParams {
   estimatedTotalBytes?: number;
   audioTrack?: 'sub' | 'dub';
   quality?: string;
+  initialSpeedBytesPerSec?: number;
   signal?: AbortSignal;
   onProgress?: (
     percent: number,
@@ -460,7 +462,10 @@ async function resolveEpisodeStreamPlan(
   let streamData: StreamApiResponse | null = null;
   let streamOk = false;
   try {
-    const streamRes = await fetch(`/api/stream?${search.toString()}`, { signal });
+    const streamRes = await fetchWithTimeout(`/api/stream?${search.toString()}`, {
+      signal,
+      timeoutMs: 12_000,
+    });
     const parsed = (await streamRes.json()) as StreamApiResponse;
     if (streamRes.ok && parsed.sources?.length) {
       streamData = parsed;
@@ -478,7 +483,10 @@ async function resolveEpisodeStreamPlan(
       audio: audioTrack,
     });
     if (anilistId) resolveSearch.set('anilistId', String(anilistId));
-    const fallbackRes = await fetch(`/api/stream/resolve?${resolveSearch.toString()}`, { signal });
+    const fallbackRes = await fetchWithTimeout(`/api/stream/resolve?${resolveSearch.toString()}`, {
+      signal,
+      timeoutMs: 12_000,
+    });
     const fallbackParsed = (await fallbackRes.json()) as StreamApiResponse;
     if (!fallbackRes.ok || !fallbackParsed.sources?.length) {
       throw new Error('This episode is temporarily unavailable for offline download.');
@@ -509,7 +517,7 @@ async function resolveEpisodeStreamPlan(
     };
   }
 
-  const entryRes = await fetch(entryUrl, { signal });
+  const entryRes = await fetchWithTimeout(entryUrl, { signal, timeoutMs: 10_000 });
   if (!entryRes.ok) throw new Error('Unable to load episode playlist for offline caching.');
   let mediaManifestText = await entryRes.text();
   let resolvedQuality = source.quality || effectiveQuality;
@@ -523,7 +531,7 @@ async function resolveEpisodeStreamPlan(
     if (picked.height > 0) {
       resolvedQuality = `${picked.height}p`;
     }
-    const variantRes = await fetch(picked.url, { signal });
+    const variantRes = await fetchWithTimeout(picked.url, { signal, timeoutMs: 10_000 });
     if (!variantRes.ok) throw new Error('Unable to load episode stream variant.');
     mediaManifestText = await variantRes.text();
   }
@@ -789,7 +797,7 @@ export async function downloadEpisodeForOffline(
   await requestPersistentStorage();
   const episodeKey = buildOfflineEpisodeKey(animeSlug, episodeId, audioTrack);
 
-  onProgress?.(1, 'preparing');
+  onProgress?.(2, 'preparing');
 
   const plan = await resolveEpisodeStreamPlan({
     animeTitle,
@@ -803,30 +811,32 @@ export async function downloadEpisodeForOffline(
     signal,
   });
 
-  // Download available subtitle tracks (best-effort)
-  const subtitles: OfflineSubtitleTrack[] = [];
-  if (plan.subtitles.length > 0) {
-    const subResults = await Promise.allSettled(
-      plan.subtitles.map(async (sub) => {
-        const r = await fetch(sub.url, { signal });
-        if (!r.ok) return null;
-        const vttText = await r.text();
-        if (!vttText.trim()) return null;
-        return { lang: sub.lang, vttText };
-      })
-    );
-    for (const item of subResults) {
-      if (item.status === 'fulfilled' && item.value) {
-        subtitles.push(item.value);
-      }
-    }
-  }
+  // Start subtitle downloads in background (capped at 2.5s timeout each) so they never block video start
+  const subtitlesPromise: Promise<OfflineSubtitleTrack[]> =
+    plan.subtitles.length > 0
+      ? settleAll(
+          plan.subtitles.map(async (sub) => {
+            const r = await fetchWithTimeout(sub.url, { signal, timeoutMs: 2500 });
+            if (!r.ok) return null;
+            const vttText = await r.text();
+            if (!vttText.trim()) return null;
+            return { lang: sub.lang, vttText };
+          })
+        ).then((subResults) =>
+          subResults
+            .filter(
+              (item): item is { status: 'fulfilled'; value: OfflineSubtitleTrack } =>
+                item.status === 'fulfilled' && Boolean(item.value)
+            )
+            .map((item) => item.value)
+        )
+      : Promise.resolve([]);
 
   if (!plan.isHls) {
     await waitUntilOnline(signal);
     const initialProfile = computeNetworkFlowProfile();
-    onProgress?.(10, 'downloading', { networkLabel: initialProfile.label });
-    const mediaRes = await fetch(plan.entryUrl, { signal });
+    onProgress?.(5, 'downloading', { networkLabel: initialProfile.label });
+    const mediaRes = await fetchWithTimeout(plan.entryUrl, { signal, timeoutMs: 25_000 });
     if (!mediaRes.ok) throw new Error('Unable to download episode video.');
 
     const contentLength = Number(mediaRes.headers.get('content-length') || 0);
@@ -933,7 +943,7 @@ export async function downloadEpisodeForOffline(
       isHls: false,
       directMimeType: mimeType,
       segmentCount: 1,
-      subtitles,
+      subtitles: await subtitlesPromise.catch(() => []),
       totalBytes: fullBuffer.byteLength,
       downloadedAt: Date.now(),
       status: 'complete',
@@ -944,6 +954,15 @@ export async function downloadEpisodeForOffline(
     return record;
   }
 
+  // Emit 'downloading' immediately as soon as the playlist resolves so UI never sits on "Preparing"
+  const totalSegments = plan.segmentUrls.length;
+  onProgress?.(5, 'downloading', {
+    completedSegments: 0,
+    totalSegments,
+    estimatedTotalBytes: params.estimatedTotalBytes,
+    networkLabel: computeNetworkFlowProfile().label,
+  });
+
   // HLS stream: inspect existing cached segments so we resume seamlessly from where we stopped
   const existingSummary = await getExistingEpisodeSegmentSummary(episodeKey);
   let totalBytes = existingSummary.totalBytes;
@@ -953,7 +972,7 @@ export async function downloadEpisodeForOffline(
   if (missingKeyIndices.length > 0) {
     const keyRecords: StoredVideoSegment[] = [];
     for (const i of missingKeyIndices) {
-      const keyRes = await fetch(plan.keyUrls[i], { signal });
+      const keyRes = await fetchWithTimeout(plan.keyUrls[i], { signal, timeoutMs: 10_000 });
       if (!keyRes.ok) throw new Error('Unable to download stream decryption key.');
       const buf = await keyRes.arrayBuffer();
       totalBytes += buf.byteLength;
@@ -974,7 +993,7 @@ export async function downloadEpisodeForOffline(
   if (missingMapIndices.length > 0) {
     const mapRecords: StoredVideoSegment[] = [];
     for (const i of missingMapIndices) {
-      const mapRes = await fetch(plan.mapUrls[i], { signal });
+      const mapRes = await fetchWithTimeout(plan.mapUrls[i], { signal, timeoutMs: 10_000 });
       if (!mapRes.ok) throw new Error('Unable to download stream initialization segment.');
       const buf = await mapRes.arrayBuffer();
       totalBytes += buf.byteLength;
@@ -991,13 +1010,12 @@ export async function downloadEpisodeForOffline(
   }
 
   // 3) Download & store missing video segments via dynamic network-adaptive worker pool
-  const totalSegments = plan.segmentUrls.length;
   const missingSegIndices = filterMissingIndices(totalSegments, existingSummary.segIndices);
   let completedSegments = totalSegments - missingSegIndices.length;
 
   if (completedSegments > 0) {
     const resumed = computeResumedProgress(completedSegments, totalSegments, totalBytes);
-    onProgress?.(resumed.progress, 'downloading', {
+    onProgress?.(Math.max(5, resumed.progress), 'downloading', {
       receivedBytes: totalBytes,
       estimatedTotalBytes: resumed.estimatedTotalBytes,
       completedSegments,
@@ -1012,10 +1030,11 @@ export async function downloadEpisodeForOffline(
 
   const poolResult = await runAdaptiveSegmentPool<StoredVideoSegment>({
     indices: missingSegIndices,
+    initialSpeedBytesPerSec: params.initialSpeedBytesPerSec,
     signal,
     fetchItem: async (segIndex, segSignal) => {
       const segUrl = plan.segmentUrls[segIndex];
-      const segRes = await fetch(segUrl, { signal: segSignal });
+      const segRes = await fetchWithTimeout(segUrl, { signal: segSignal, timeoutMs: 15_000 });
       if (!segRes.ok) throw new Error(`Segment ${segIndex} returned ${segRes.status}`);
       const buf = await segRes.arrayBuffer();
       return {
@@ -1070,6 +1089,8 @@ export async function downloadEpisodeForOffline(
     completedSegments: totalSegments,
     totalSegments,
   });
+
+  const subtitles = await subtitlesPromise.catch(() => []);
 
   const record: OfflineEpisodeRecord = {
     id: episodeKey,

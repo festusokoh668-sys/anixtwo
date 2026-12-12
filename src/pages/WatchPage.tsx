@@ -348,7 +348,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
   const lastSavedSecRef = useRef<number>(-1);
   const restoredPositionRef = useRef<string | null>(null);
   const userHasSeekedRef = useRef<boolean>(false);
-  const autoPlayNextEpisodeRef = useRef<boolean>(false);
+  const autoPlayNextEpisodeRef = useRef<boolean>(true);
   const isPlayingSavedOfflineRef = useRef<boolean>(false);
 
   // Gesture & feedback refs
@@ -450,6 +450,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
   const downloadAbortRef = useRef<AbortController | null>(null);
   const [volume, setVolume] = useState(0.85);
   const [isMuted, setIsMuted] = useState(false);
+  const [autoplayMutedBanner, setAutoplayMutedBanner] = useState(false);
   const [brightness, setBrightness] = useState(DEFAULT_BRIGHTNESS);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [isHoldSpeedActive, setIsHoldSpeedActive] = useState(false);
@@ -1020,8 +1021,10 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     setVideoLoadFailed(false);
     setSeekFeedback(null);
     setPlayPauseBadge(null);
+    setAutoplayMutedBanner(false);
     setIsHoldSpeedActive(false);
     isHoldSpeedActiveRef.current = false;
+    autoPlayNextEpisodeRef.current = true;
     lastSavedSecRef.current = -1;
     restoredPositionRef.current = null;
     userHasSeekedRef.current = false;
@@ -1461,6 +1464,9 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     if (!v) return;
     v.muted = !v.muted;
     setIsMuted(v.muted);
+    if (!v.muted) {
+      setAutoplayMutedBanner(false);
+    }
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
@@ -2900,14 +2906,6 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                   : 'Watch Party'}
               </span>
             </button>
-            {effectiveSource.sourceType !== 'unavailable' && !videoLoadFailed && (
-              <span
-                className="inline-flex items-center p-0 bg-transparent border-0 text-[11px] font-medium text-slate-300 max-w-[240px] truncate"
-                title={effectiveSource.licenseNote}
-              >
-                {effectiveSource.licenseNote || 'Authorized Stream'}
-              </span>
-            )}
             {canAccessAdminConsole && (
               <button
                 type="button"
@@ -3004,14 +3002,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       You&rsquo;ve Reached Today&rsquo;s Viewing Limit
                     </h2>
                     <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                      Your daily episode allowance resets automatically at{' '}
-                      <strong className="text-madder-300">8:00 AM West Africa Time</strong> — in{' '}
-                      <strong className="font-mono text-white">
-                        {formatTimeUntilReset(Date.now(), nextResetTimestampMs)}
-                      </strong>.
-                    </p>
-                    <p className="text-xs text-slate-400 leading-relaxed">
-                      You can still reopen and finish any episodes you already started today, or enjoy unlimited Manga and Novel chapters while you wait. Verified Jaystarbliss Studios students receive unlimited daily episodes.
+                      Resets at 8:00 AM WAT ({formatTimeUntilReset(Date.now(), nextResetTimestampMs)}).
                     </p>
                     <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                       <button
@@ -3061,9 +3052,22 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       initialPositionSeconds={videoPlayerInitialPosition}
                       videoBrightness={brightness}
                       disableInternalClick
+                      autoPlay={
+                        !(partyState && partyState.episodeId === episode.id) &&
+                        !shouldRequireGuestWatchSignIn({
+                          isAuthenticated: Boolean(firebaseUser),
+                          isOnline,
+                          isPlayingSavedOffline: isPlayingSavedOfflineRef.current,
+                          currentTimeSeconds: videoPlayerInitialPosition,
+                        })
+                      }
                       isAdmin={canAccessAdminConsole}
                       onManageSource={() => setAdminModalOpen(true)}
                       onTogglePlay={togglePlayWithFeedback}
+                      onAutoplayMutedFallback={() => {
+                        setIsMuted(true);
+                        setAutoplayMutedBanner(true);
+                      }}
                       onQualityLevelsChange={setStreamQualityOptions}
                       onSubtitleCueChange={setStreamSubtitleText}
                       onLoadedMetadata={(e) => {
@@ -3074,7 +3078,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           setDuration(episode.durationSeconds);
                         }
                         v.volume = volume;
-                        v.muted = isMuted;
+                        v.muted = v.muted || isMuted;
                         v.playbackRate = playbackRate;
 
                         if (pendingQualitySwitchRef.current) {
@@ -3110,8 +3114,26 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           restoredPositionRef.current = episode.id;
                         }
                         if (autoPlayNextEpisodeRef.current) {
+                          if (enforceGuestWatchGate(v, resumeTargetRef.current > 1 ? resumeTargetRef.current : v.currentTime)) {
+                            autoPlayNextEpisodeRef.current = false;
+                            return;
+                          }
                           autoPlayNextEpisodeRef.current = false;
-                          void v.play().catch(() => {});
+                          if (v.paused) {
+                            void v.play().catch((err: unknown) => {
+                              const errName = err instanceof Error ? err.name : '';
+                              if (errName === 'AbortError') {
+                                autoPlayNextEpisodeRef.current = true;
+                                return;
+                              }
+                              if (errName === 'NotAllowedError' && !v.muted) {
+                                v.muted = true;
+                                setIsMuted(true);
+                                setAutoplayMutedBanner(true);
+                                void v.play().catch(() => {});
+                              }
+                            });
+                          }
                         }
                       }}
                       onDurationChange={(e) => {
@@ -3144,6 +3166,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       }}
                       onPlay={(e) => {
                         if (enforceGuestWatchGate(e.currentTarget, e.currentTarget.currentTime)) return;
+                        autoPlayNextEpisodeRef.current = false;
                         setIsPlaying(true);
                         setEpisodeEnded(false);
                         revealControls();
@@ -3200,7 +3223,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       src={activeVideoUrl}
                       poster={episode.thumbnail || anime.coverImage}
                       playsInline
-                      preload="metadata"
+                      preload="auto"
                       style={brightness !== 1 ? { filter: `brightness(${brightness})` } : undefined}
                       onLoadedMetadata={(e) => {
                         const v = e.currentTarget;
@@ -3260,8 +3283,47 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         }
 
                         if (autoPlayNextEpisodeRef.current) {
+                          if (enforceGuestWatchGate(v, resumeTargetRef.current > 1 ? resumeTargetRef.current : v.currentTime)) {
+                            autoPlayNextEpisodeRef.current = false;
+                            return;
+                          }
                           autoPlayNextEpisodeRef.current = false;
-                          void v.play().catch(() => {});
+                          if (v.paused) {
+                            void v.play().catch((err: unknown) => {
+                              const errName = err instanceof Error ? err.name : '';
+                              if (errName === 'AbortError') {
+                                autoPlayNextEpisodeRef.current = true;
+                                return;
+                              }
+                              if (errName === 'NotAllowedError' && !v.muted) {
+                                v.muted = true;
+                                setIsMuted(true);
+                                setAutoplayMutedBanner(true);
+                                void v.play().catch(() => {});
+                              }
+                            });
+                          }
+                        }
+                      }}
+                      onCanPlay={(e) => {
+                        const v = e.currentTarget;
+                        if (!autoPlayNextEpisodeRef.current) return;
+                        if (partyStateRef.current && partyStateRef.current.episodeId === episode.id) return;
+                        if (enforceGuestWatchGate(v, resumeTargetRef.current > 1 ? resumeTargetRef.current : v.currentTime)) {
+                          autoPlayNextEpisodeRef.current = false;
+                          return;
+                        }
+                        autoPlayNextEpisodeRef.current = false;
+                        if (v.paused) {
+                          void v.play().catch((err: unknown) => {
+                            const errName = err instanceof Error ? err.name : '';
+                            if (errName === 'NotAllowedError' && !v.muted) {
+                              v.muted = true;
+                              setIsMuted(true);
+                              setAutoplayMutedBanner(true);
+                              void v.play().catch(() => {});
+                            }
+                          });
                         }
                       }}
                       onDurationChange={(e) => {
@@ -3294,6 +3356,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       }}
                       onPlay={(e) => {
                         if (enforceGuestWatchGate(e.currentTarget, e.currentTarget.currentTime)) return;
+                        autoPlayNextEpisodeRef.current = false;
                         setIsPlaying(true);
                         setEpisodeEnded(false);
                         revealControls();
@@ -3340,6 +3403,34 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       onError={() => setVideoLoadFailed(true)}
                       className="w-full h-full object-contain bg-black cursor-pointer"
                     />
+                  )}
+
+                  {/* Tap for Sound Pill when browser muted autoplay */}
+                  {autoplayMutedBanner && isPlaying && (
+                    <button
+                      type="button"
+                      data-player-interactive="true"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const v = videoRef.current;
+                        if (v) {
+                          v.muted = false;
+                          if (v.volume === 0) {
+                            v.volume = 0.85;
+                            setVolume(0.85);
+                          }
+                        }
+                        setIsMuted(false);
+                        setAutoplayMutedBanner(false);
+                      }}
+                      className={`absolute left-3 sm:left-4 z-30 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#020303]/85 hover:bg-madder-600 border border-emerald-400/35 text-xs font-semibold text-white shadow-xl backdrop-blur-sm transition-colors cursor-pointer ${
+                        isFullscreen ? 'top-14 sm:top-16' : 'top-3 sm:top-4'
+                      }`}
+                    >
+                      <VolumeX className="w-3.5 h-3.5 text-madder-400" />
+                      <span>Tap for Sound</span>
+                    </button>
                   )}
 
                   {/* 2x Press-and-Hold Speed Indicator */}
@@ -3804,14 +3895,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           disabled={!adjacent.previous || !canControlPartyPlayback}
                           onClick={() => {
                             if (!adjacent.previous) return;
-                            emitPartyPlayback('episode', {
-                              animeSlug: anime.slug,
-                              episodeId: adjacent.previous.id,
-                              episodeTitle: adjacent.previous.title,
-                              positionSeconds: 0,
-                              isPlaying: false,
-                            });
-                            navigateWithParty(anime.slug, adjacent.previous.id);
+                            goToEpisode(adjacent.previous, true);
                           }}
                           className="hidden sm:inline-flex p-1 bg-transparent border-0 disabled:opacity-35 text-white hover:text-madder-300 items-center justify-center cursor-pointer shrink-0"
                         >
@@ -3824,14 +3908,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           disabled={!adjacent.next || !canControlPartyPlayback}
                           onClick={() => {
                             if (!adjacent.next) return;
-                            emitPartyPlayback('episode', {
-                              animeSlug: anime.slug,
-                              episodeId: adjacent.next.id,
-                              episodeTitle: adjacent.next.title,
-                              positionSeconds: 0,
-                              isPlaying: false,
-                            });
-                            navigateWithParty(anime.slug, adjacent.next.id);
+                            goToEpisode(adjacent.next, true);
                           }}
                           className="hidden sm:inline-flex p-1 bg-transparent border-0 disabled:opacity-35 text-white hover:text-madder-300 items-center justify-center cursor-pointer shrink-0"
                         >
@@ -3863,6 +3940,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                               const val = Number(e.target.value);
                               setVolume(val);
                               setIsMuted(val === 0);
+                              if (val > 0) setAutoplayMutedBanner(false);
                               if (videoRef.current) {
                                 videoRef.current.volume = val;
                                 videoRef.current.muted = val === 0;
@@ -4722,18 +4800,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                               <button
                                 key={ep.id}
                                 type="button"
-                                onClick={() => {
-                                  if (partyState && canControlPartyPlayback) {
-                                    emitPartyPlayback('episode', {
-                                      animeSlug: anime.slug,
-                                      episodeId: ep.id,
-                                      episodeTitle: ep.title,
-                                      positionSeconds: 0,
-                                      isPlaying: false,
-                                    });
-                                  }
-                                  navigateWithParty(anime.slug, ep.id);
-                                }}
+                                onClick={() => goToEpisode(ep, true)}
                                 title={`Episode ${ep.episodeNumber}: ${ep.title}`}
                                 className={`relative h-11 rounded-xl border font-mono text-xs font-semibold transition-all flex items-center justify-center cursor-pointer ${
                                   active

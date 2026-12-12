@@ -1,3 +1,5 @@
+import { fetchWithTimeout } from './portableFetch';
+
 export interface ProbedEpisodeSize {
   bytes: number;
   isExact: boolean;
@@ -68,8 +70,9 @@ export async function probeRealEpisodeSize(
 
     task = (async (): Promise<ProbedEpisodeSize | null> => {
       try {
-        const res = await fetch(`/api/stream/size?${sp.toString()}`, {
-          signal: AbortSignal.timeout(14_000),
+        const res = await fetchWithTimeout(`/api/stream/size?${sp.toString()}`, {
+          timeoutMs: 7000,
+          signal,
         });
         if (!res.ok) {
           failedProbeCache.set(key, Date.now());

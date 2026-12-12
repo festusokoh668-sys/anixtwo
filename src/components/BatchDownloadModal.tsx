@@ -159,12 +159,19 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     setRangeIndex(0);
   }, [selectedSeason]);
 
-  // Probe actual stream sizes (/api/stream/size) for visible range episodes cleanly
-  // without aborting sibling requests as individual episodes resolve.
+  const hasActiveDownloadForAnime = useMemo(
+    () =>
+      Boolean(anime) &&
+      Object.values(activeDownloads).some((dl) => dl.animeSlug === anime?.slug),
+    [activeDownloads, anime]
+  );
+
+  // Probe actual stream sizes (/api/stream/size) with low concurrency so older phones
+  // keep HTTP/1.1 connection slots free for episode downloads.
   useEffect(() => {
-    if (!anime || !activeRange) return;
+    if (!anime || !activeRange || hasActiveDownloadForAnime) return;
     const epMetaById = new Map(allSeasonEpisodes.map((item) => [item.ep.id, item]));
-    const candidates = activeRange.episodes.slice(0, 15);
+    const candidates = activeRange.episodes.slice(0, 12);
     const toFetch: Episode[] = [];
     const cachedUpdates: Record<string, ProbedEpisodeSize> = {};
 
@@ -184,7 +191,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
 
     const controller = new AbortController();
     let cursor = 0;
-    const workers = Array.from({ length: Math.min(4, toFetch.length) }, async () => {
+    const workers = Array.from({ length: Math.min(2, toFetch.length) }, async () => {
       while (!controller.signal.aborted && cursor < toFetch.length) {
         const ep = toFetch[cursor++];
         const meta = epMetaById.get(ep.id);
@@ -213,11 +220,11 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     void Promise.all(workers);
 
     return () => controller.abort();
-  }, [anime?.id, activeRange?.label, effectiveQuality, audioTrack, allSeasonEpisodes, activeRange]);
+  }, [anime?.id, activeRange?.label, effectiveQuality, audioTrack, allSeasonEpisodes, activeRange, hasActiveDownloadForAnime]);
 
   // Also immediately probe any newly selected episodes outside the initial visible slice
   useEffect(() => {
-    if (!anime || selectedEpisodeIds.size === 0) {
+    if (!anime || selectedEpisodeIds.size === 0 || hasActiveDownloadForAnime) {
       setIsProbingSelected(false);
       return;
     }
@@ -233,11 +240,11 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
       return;
     }
 
-    const probeQueue = missing.slice(0, 20);
+    const probeQueue = missing.slice(0, 16);
     const controller = new AbortController();
     setIsProbingSelected(true);
     let cursor = 0;
-    const workers = Array.from({ length: Math.min(4, probeQueue.length) }, async () => {
+    const workers = Array.from({ length: Math.min(2, probeQueue.length) }, async () => {
       while (!controller.signal.aborted && cursor < probeQueue.length) {
         const ep = probeQueue[cursor++];
         const meta = epMetaById.get(ep.id);
@@ -270,7 +277,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     });
 
     return () => controller.abort();
-  }, [anime?.id, anime?.slug, anime?.title, anime?.anilistId, allSeasonEpisodes, audioTrack, effectiveQuality, selectedEpisodeIds]);
+  }, [anime?.id, anime?.slug, anime?.title, anime?.anilistId, allSeasonEpisodes, audioTrack, effectiveQuality, selectedEpisodeIds, hasActiveDownloadForAnime]);
 
   const { resolvedBytesById, observedResolvedQuality } = useMemo(() => {
     const map = new Map<string, number>();
@@ -514,21 +521,18 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-madder-400 font-semibold">
-                  Offline Episode Downloader
-                </span>
+                <h2
+                  id="batch-download-title"
+                  className="font-display text-base sm:text-lg font-bold text-white truncate"
+                >
+                  {anime.title}
+                </h2>
                 {loadingSeasons && (
-                  <Loader2 className="w-3 h-3 text-madder-400 animate-spin" aria-label="Loading episodes" />
+                  <Loader2 className="w-3.5 h-3.5 text-madder-400 animate-spin shrink-0" aria-label="Loading episodes" />
                 )}
               </div>
-              <h2
-                id="batch-download-title"
-                className="font-display text-base sm:text-lg font-bold text-white truncate"
-              >
-                {anime.title}
-              </h2>
               <p className="text-xs text-slate-400 font-mono">
-                {seasonEpisodes.length} {seasonEpisodes.length === 1 ? 'Episode' : 'Episodes'} · Continues downloading in background
+                {seasonEpisodes.length} {seasonEpisodes.length === 1 ? 'Episode' : 'Episodes'}
               </p>
             </div>
           </div>
@@ -602,12 +606,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
               </div>
               {quality === 'auto' && (
                 <span className="text-[10px] font-mono text-emerald-300/90">
-                  {observedResolvedQuality || effectiveQuality} · {networkProfile.label}
-                </span>
-              )}
-              {quality !== 'auto' && observedResolvedQuality && (
-                <span className="text-[10px] font-mono text-emerald-300/80">
-                  (Source stream: {observedResolvedQuality})
+                  {observedResolvedQuality || effectiveQuality}
                 </span>
               )}
             </div>
@@ -879,10 +878,8 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
             <div className="min-w-0">
               {selectedEpisodeIds.size > 0 ? (
                 <p className="text-xs text-slate-200 font-medium">
-                  {selectedEpisodeIds.size} episode{selectedEpisodeIds.size === 1 ? '' : 's'} ·{' '}
-                  {quality === 'auto'
-                    ? `Auto (${effectiveQuality} · ${networkProfile.label})`
-                    : quality}{' '}
+                  {selectedEpisodeIds.size} ep{selectedEpisodeIds.size === 1 ? '' : 's'} ·{' '}
+                  {quality === 'auto' ? effectiveQuality : quality}{' '}
                   {audioTrack.toUpperCase()}
                 </p>
               ) : activeForThisAnime.length > 0 ? (
@@ -891,13 +888,9 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                 </p>
               ) : queuedNotice > 0 ? (
                 <p className="text-xs text-emerald-300 font-medium">
-                  Added {queuedNotice} episode{queuedNotice === 1 ? '' : 's'} to background queue
+                  Queued {queuedNotice} episode{queuedNotice === 1 ? '' : 's'}
                 </p>
-              ) : (
-                <p className="text-xs text-slate-400">
-                  Tap episodes to calculate download size
-                </p>
-              )}
+              ) : null}
             </div>
 
             <div className="flex items-center gap-2 ml-auto">

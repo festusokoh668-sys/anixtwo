@@ -84,10 +84,12 @@ export interface VideoPlayerProps {
   initialPositionSeconds?: number;
   videoBrightness?: number;
   disableInternalClick?: boolean;
+  autoPlay?: boolean;
   isAdmin?: boolean;
   onManageSource?: () => void;
   onTogglePlay?: () => void;
   onSurfaceTap?: (isTouch: boolean) => void;
+  onAutoplayMutedFallback?: () => void;
   onQualityLevelsChange?: (levels: QualityLevelOption[]) => void;
   onSubtitleCueChange?: (text: string) => void;
   onLoadedMetadata?: (e: React.SyntheticEvent<HTMLVideoElement>) => void;
@@ -196,10 +198,12 @@ export function VideoPlayer({
   initialPositionSeconds = 0,
   videoBrightness = 1,
   disableInternalClick = false,
+  autoPlay = true,
   isAdmin = false,
   onManageSource,
   onTogglePlay,
   onSurfaceTap,
+  onAutoplayMutedFallback,
   onQualityLevelsChange,
   onSubtitleCueChange,
   onLoadedMetadata,
@@ -221,6 +225,11 @@ export function VideoPlayer({
   const failedProvidersRef = useRef<string[]>([]);
   const initialPositionRef = useRef<number>(initialPositionSeconds);
   initialPositionRef.current = initialPositionSeconds;
+  const autoPlayRef = useRef<boolean>(autoPlay);
+  autoPlayRef.current = autoPlay;
+  const autoPlayAttemptedKeyRef = useRef<string | null>(null);
+  const onAutoplayMutedFallbackRef = useRef(onAutoplayMutedFallback);
+  onAutoplayMutedFallbackRef.current = onAutoplayMutedFallback;
   const onQualityLevelsChangeRef = useRef(onQualityLevelsChange);
   onQualityLevelsChangeRef.current = onQualityLevelsChange;
   const onSubtitleCueChangeRef = useRef(onSubtitleCueChange);
@@ -256,11 +265,43 @@ export function VideoPlayer({
   const [localScrubTime, setLocalScrubTime] = useState(0);
   const [localVolume, setLocalVolume] = useState(0.85);
   const [localMuted, setLocalMuted] = useState(false);
+  const [mutedByAutoplay, setMutedByAutoplay] = useState(false);
   const [localFullscreen, setLocalFullscreen] = useState(false);
   const [localPseudoFullscreen, setLocalPseudoFullscreen] = useState(false);
   const [localCssRotated, setLocalCssRotated] = useState(false);
   const [localControlsVisible, setLocalControlsVisible] = useState(true);
   const [localSubtitleIndex, setLocalSubtitleIndex] = useState<number>(0);
+
+  const attemptAutoPlay = useCallback((video: HTMLVideoElement, sourceKey: string) => {
+    if (!autoPlayRef.current) return;
+    if (autoPlayAttemptedKeyRef.current === sourceKey) return;
+    autoPlayAttemptedKeyRef.current = sourceKey;
+    if (!video.paused) return;
+
+    try {
+      const playPromise = video.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch((err: unknown) => {
+          const errName = err instanceof Error ? err.name : '';
+          if (errName === 'AbortError') {
+            if (autoPlayAttemptedKeyRef.current === sourceKey) {
+              autoPlayAttemptedKeyRef.current = null;
+            }
+            return;
+          }
+          if (errName === 'NotAllowedError' && !video.muted) {
+            video.muted = true;
+            setLocalMuted(true);
+            setMutedByAutoplay(true);
+            onAutoplayMutedFallbackRef.current?.();
+            void video.play().catch(() => {});
+          }
+        });
+      }
+    } catch {
+      // ignore synchronous play errors
+    }
+  }, []);
 
   // Reset provider state & tear down previous episode media when switching episodes or audio track
   useEffect(() => {
@@ -269,6 +310,8 @@ export function VideoPlayer({
     setSourceIndex(0);
     setStreamData(null);
     initialSeekDoneRef.current = null;
+    autoPlayAttemptedKeyRef.current = null;
+    setMutedByAutoplay(false);
     onSubtitleCueChangeRef.current?.('');
     if (hlsRef.current) {
       hlsRef.current.destroy();
@@ -475,6 +518,13 @@ export function VideoPlayer({
       });
       hlsRef.current = hls;
 
+      const offlinePlayKey = `offline:${offlineRecord.id}`;
+
+      const tryPlayOffline = () => {
+        applyInitialPosition();
+        attemptAutoPlay(video, offlinePlayKey);
+      };
+
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         setLoadingStream(false);
         const label = offlineRecord.quality || 'Offline';
@@ -482,15 +532,15 @@ export function VideoPlayer({
         const offlineOpts: QualityLevelOption[] = [{ label, levelIndex: 0, height }];
         setQualityOptions(offlineOpts);
         onQualityLevelsChangeRef.current?.(offlineOpts);
-        applyInitialPosition();
+        tryPlayOffline();
       });
 
       hls.on(Hls.Events.LEVEL_LOADED, () => {
         applyInitialPosition();
       });
 
-      video.addEventListener('loadedmetadata', applyInitialPosition);
-      video.addEventListener('canplay', applyInitialPosition);
+      video.addEventListener('loadedmetadata', tryPlayOffline);
+      video.addEventListener('canplay', tryPlayOffline);
 
       hls.on(Hls.Events.ERROR, (_evt, data) => {
         if (!data.fatal) return;
@@ -508,8 +558,8 @@ export function VideoPlayer({
       hls.attachMedia(video);
 
       return () => {
-        video.removeEventListener('loadedmetadata', applyInitialPosition);
-        video.removeEventListener('canplay', applyInitialPosition);
+        video.removeEventListener('loadedmetadata', tryPlayOffline);
+        video.removeEventListener('canplay', tryPlayOffline);
         hls.destroy();
         if (hlsRef.current === hls) hlsRef.current = null;
       };
@@ -517,6 +567,7 @@ export function VideoPlayer({
 
     let cancelled = false;
     let objectUrl: string | null = null;
+    const offlineDirectKey = `offline-direct:${offlineRecord.id}`;
 
     const loadDirectOffline = async () => {
       try {
@@ -544,6 +595,11 @@ export function VideoPlayer({
     const onReady = () => {
       setLoadingStream(false);
       applyInitialPosition();
+      attemptAutoPlay(video, offlineDirectKey);
+    };
+    const onCanPlayDirect = () => {
+      applyInitialPosition();
+      attemptAutoPlay(video, offlineDirectKey);
     };
     const onErr = () => {
       setLoadingStream(false);
@@ -551,18 +607,20 @@ export function VideoPlayer({
     };
 
     video.addEventListener('loadedmetadata', onReady);
+    video.addEventListener('canplay', onCanPlayDirect);
     video.addEventListener('error', onErr);
     void loadDirectOffline();
 
     return () => {
       cancelled = true;
       video.removeEventListener('loadedmetadata', onReady);
+      video.removeEventListener('canplay', onCanPlayDirect);
       video.removeEventListener('error', onErr);
       video.removeAttribute('src');
       video.load();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [offlineRecord, episodeId]);
+  }, [offlineRecord, episodeId, attemptAutoPlay]);
 
   // Attach online hls.js or native playback
   useEffect(() => {
@@ -610,6 +668,8 @@ export function VideoPlayer({
       }
     };
 
+    const onlinePlayKey = `online:${episodeId}::${audioTrack}::${proxiedStreamUrl}`;
+
     if (isHls && Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
@@ -622,6 +682,11 @@ export function VideoPlayer({
         nudgeMaxRetry: 5,
       });
       hlsRef.current = hls;
+
+      const tryPlayOnlineHls = () => {
+        applyInitialPosition();
+        attemptAutoPlay(video, onlinePlayKey);
+      };
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
         setLoadingStream(false);
@@ -653,7 +718,7 @@ export function VideoPlayer({
         setSelectedQualityIndex(startLevel);
         hls.currentLevel = startLevel;
         selectHlsAudioTrack(hls, audioTrack);
-        applyInitialPosition();
+        tryPlayOnlineHls();
       });
 
       hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
@@ -665,8 +730,8 @@ export function VideoPlayer({
         applyInitialPosition();
       });
 
-      video.addEventListener('loadedmetadata', applyInitialPosition);
-      video.addEventListener('canplay', applyInitialPosition);
+      video.addEventListener('loadedmetadata', tryPlayOnlineHls);
+      video.addEventListener('canplay', tryPlayOnlineHls);
 
       hls.on(Hls.Events.ERROR, (_evt, data) => {
         if (!data.fatal) return;
@@ -692,8 +757,8 @@ export function VideoPlayer({
       hls.attachMedia(video);
 
       return () => {
-        video.removeEventListener('loadedmetadata', applyInitialPosition);
-        video.removeEventListener('canplay', applyInitialPosition);
+        video.removeEventListener('loadedmetadata', tryPlayOnlineHls);
+        video.removeEventListener('canplay', tryPlayOnlineHls);
         hls.destroy();
         if (hlsRef.current === hls) {
           hlsRef.current = null;
@@ -718,25 +783,30 @@ export function VideoPlayer({
         onQualityLevelsChangeRef.current?.(mapped);
       }
       applyInitialPosition();
+      attemptAutoPlay(video, onlinePlayKey);
+    };
+    const onNativeCanPlay = () => {
+      applyInitialPosition();
+      attemptAutoPlay(video, onlinePlayKey);
     };
     const onNativeError = () => {
       triggerSilentFailover();
     };
 
     video.addEventListener('loadedmetadata', onReady);
-    video.addEventListener('canplay', applyInitialPosition);
+    video.addEventListener('canplay', onNativeCanPlay);
     video.addEventListener('error', onNativeError);
     video.src = proxiedStreamUrl;
     video.load();
 
     return () => {
       video.removeEventListener('loadedmetadata', onReady);
-      video.removeEventListener('canplay', applyInitialPosition);
+      video.removeEventListener('canplay', onNativeCanPlay);
       video.removeEventListener('error', onNativeError);
       video.removeAttribute('src');
       video.load();
     };
-  }, [offlineRecord, proxiedStreamUrl, activeSource, episodeId, triggerSilentFailover]);
+  }, [offlineRecord, proxiedStreamUrl, activeSource, episodeId, audioTrack, triggerSilentFailover, attemptAutoPlay]);
 
   // Apply late-hydrated Continue Watching timestamp (e.g. after Firestore watchHistory loads)
   useEffect(() => {
@@ -1153,6 +1223,26 @@ export function VideoPlayer({
           />
         ))}
       </video>
+
+      {/* Tap for Sound Pill when browser muted autoplay */}
+      {controlsMode === 'custom' && mutedByAutoplay && localPlaying && !playerError && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            const v = localVideoRef.current;
+            if (v) {
+              v.muted = false;
+              setLocalMuted(false);
+              setMutedByAutoplay(false);
+            }
+          }}
+          className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/75 hover:bg-madder-600 border border-emerald-400/35 text-xs font-semibold text-white shadow-lg backdrop-blur-sm transition-colors cursor-pointer"
+        >
+          <VolumeX className="w-3.5 h-3.5 text-madder-400" />
+          <span>Tap for Sound</span>
+        </button>
+      )}
 
       {/* Centered Play Button when paused and ready */}
       {!loadingStream && !playerError && !localPlaying && (

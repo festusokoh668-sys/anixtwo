@@ -121,4 +121,30 @@ describe('adaptiveNetworkDownloader', () => {
     assert.ok(peakWhileFast >= 2, `Expected fast phase concurrency >= 2, got ${peakWhileFast}`);
     assert.deepEqual([...flushed].sort((a, b) => a - b), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
+
+  it('aligns measured speed to aggregate device throughput and avoids 3G throttling on 1 MB/s links', async () => {
+    const oneMbProfile = computeNetworkFlowProfile({
+      observedBytesPerSec: 1_048_576, // 1 MB/s (~8.39 Mbps)
+      connection: { online: true, effectiveType: '3g', downlinkMbps: 1.5, rttMs: 400 },
+    });
+    assert.equal(oneMbProfile.tier, 'fast');
+    assert.equal(oneMbProfile.segmentConcurrency, 6);
+
+    const poolResult = await runAdaptiveSegmentPool<number>({
+      indices: [0, 1, 2, 3, 4, 5],
+      getConnection: () => ({ online: true, effectiveType: '4g', downlinkMbps: 10 }),
+      fetchItem: async (segIndex) => {
+        await new Promise((r) => setTimeout(r, 40));
+        return { item: segIndex, byteLength: 250_000 };
+      },
+      onFlushBatch: async () => {},
+    });
+
+    // 6 workers complete 1.5 MB concurrently in ~40ms (~37.5 MB/s aggregate, definitely >> 1 item / 40ms = 6.25 MB/s)
+    assert.equal(poolResult.totalBytesAdded, 1_500_000);
+    assert.ok(
+      poolResult.speedBytesPerSec > 10_000_000,
+      `Expected aggregate multi-worker throughput > 10 MB/s, got ${Math.round(poolResult.speedBytesPerSec)}`
+    );
+  });
 });

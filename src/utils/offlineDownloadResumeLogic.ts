@@ -256,6 +256,23 @@ export function hasEarlierPausedEpisode<
   });
 }
 
+/**
+ * Determines whether the episode queue can immediately launch the next queued episode.
+ * Ensures strict 1-at-a-time sequential execution while guaranteeing immediate handoff
+ * once the preceding episode is removed from active state upon completion or cancellation.
+ */
+export function hasBlockingActiveEpisode(
+  activeEpisodeItems: ReadonlyArray<{ phase: DownloadQueuePhase }>
+): boolean {
+  return activeEpisodeItems.some(
+    (d) =>
+      d.phase === 'preparing' ||
+      d.phase === 'downloading' ||
+      d.phase === 'saving' ||
+      d.phase === 'background'
+  );
+}
+
 export interface OfflineStorageCategorySegment {
   key: 'episodes' | 'manga' | 'novels';
   label: string;

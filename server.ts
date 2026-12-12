@@ -225,7 +225,7 @@ async function startServer() {
     } catch {
       // ignore
     }
-    return `srv-${Date.now()}`;
+    return (process.env.DEV_BUILD_ID || 'sora-dev-stable').trim();
   };
   const SERVER_BUILD_ID = resolveServerBuildId();
 

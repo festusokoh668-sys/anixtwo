@@ -71,13 +71,10 @@ export function StorageUsageCard({
                 Storage Usage
               </h3>
               <span className="text-[11px] font-mono text-slate-400">
-                {breakdown.totalItemsCount} cached item{breakdown.totalItemsCount === 1 ? '' : 's'}
+                {breakdown.totalItemsCount} saved
                 {activeDownloadsCount > 0 ? ` · ${activeDownloadsCount} active` : ''}
               </span>
             </div>
-            <p className="text-xs text-slate-400">
-              Total space consumed by offline anime episodes, manga chapters, and novels on this device.
-            </p>
           </div>
         </div>
 
@@ -90,10 +87,10 @@ export function StorageUsageCard({
           </p>
           <p className="text-[11px] font-mono text-emerald-300 tabular-nums mt-0.5">
             {breakdown.totalOfflineBytes > 0
-              ? `${formatMbSize(breakdown.totalOfflineBytes)} consumed`
-              : '0 MB consumed'}
+              ? formatMbSize(breakdown.totalOfflineBytes)
+              : '0 MB'}
             {breakdown.partialOfflineBytes > 0
-              ? ` (${formatOfflineBytes(breakdown.partialOfflineBytes)} in progress)`
+              ? ` (${formatOfflineBytes(breakdown.partialOfflineBytes)} active)`
               : ''}
             {breakdown.offlineShareOfQuotaPercent !== null && breakdown.deviceQuotaBytes
               ? ` · ${breakdown.offlineShareOfQuotaPercent}% of ${formatOfflineBytes(breakdown.deviceQuotaBytes)}`
@@ -128,14 +125,14 @@ export function StorageUsageCard({
         {breakdown.availableDeviceBytes !== null && (
           <p className="text-[11px] font-mono text-slate-400 flex flex-wrap items-center justify-between gap-2">
             <span>
-              Available app storage:{' '}
+              Available:{' '}
               <span className="text-emerald-300 font-semibold">
-                {formatOfflineBytes(breakdown.availableDeviceBytes)} free
+                {formatOfflineBytes(breakdown.availableDeviceBytes)}
               </span>
             </span>
             {breakdown.deviceUsageBytes !== null && breakdown.deviceQuotaBytes !== null && (
               <span>
-                {formatOfflineBytes(breakdown.deviceUsageBytes)} / {formatOfflineBytes(breakdown.deviceQuotaBytes)} browser limit
+                {formatOfflineBytes(breakdown.deviceUsageBytes)} / {formatOfflineBytes(breakdown.deviceQuotaBytes)}
               </span>
             )}
           </p>

@@ -6,6 +6,7 @@ import {
   calculateDeviceStorageBreakdown,
   computeResumedProgress,
   filterMissingIndices,
+  hasBlockingActiveEpisode,
   hasEarlierPausedEpisode,
   isSoraBgFetchId,
   isTransientBackgroundSuspensionError,
@@ -190,5 +191,20 @@ test('offlineDownloadResumeLogic', async (t) => {
     ];
     assert.equal(hasEarlierPausedEpisode(activeSnapshot[1], activeSnapshot), true);
     assert.equal(hasEarlierPausedEpisode(activeSnapshot[2], activeSnapshot), false);
+  });
+
+  await t.test('hands off immediately to late-queued episodes once active episode finishes', () => {
+    const midDownload = [
+      { id: 'op-1', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 1, phase: 'saving' as const },
+      { id: 'op-2', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 2, phase: 'queued' as const },
+    ];
+    assert.equal(hasBlockingActiveEpisode(midDownload), true);
+
+    // Once Ep 1 is synchronously cleared from active state, Ep 2 unblocks immediately
+    const afterCompletion = [
+      { id: 'op-2', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 2, phase: 'queued' as const },
+    ];
+    assert.equal(hasBlockingActiveEpisode(afterCompletion), false);
+    assert.equal(hasEarlierPausedEpisode(afterCompletion[0], afterCompletion), false);
   });
 });

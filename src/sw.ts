@@ -55,6 +55,7 @@ import {
   resolveNetworkAdaptiveQuality,
   runAdaptiveSegmentPool,
 } from './utils/adaptiveNetworkDownloader';
+import { fetchWithTimeout, settleAll } from './lib/portableFetch';
 
 interface PrecacheManifestItem {
   url: string;
@@ -149,15 +150,25 @@ const hasPrecachedIndex = wbManifest.some((entry) => {
 });
 
 if (hasPrecachedIndex) {
+  const boundIndexHandler = createHandlerBoundToURL('/index.html');
   registerRoute(
-    new NavigationRoute(createHandlerBoundToURL('/index.html'), {
-      denylist: [
-        /^\/api\//,
-        /^\/ws\//,
-        /^\/__\//,
-        /\.(?:png|jpg|jpeg|svg|ico|webp|webmanifest|json)$/i,
-      ],
-    })
+    new NavigationRoute(
+      async (context) => {
+        try {
+          return await boundIndexHandler(context);
+        } catch {
+          return fetch(context.request);
+        }
+      },
+      {
+        denylist: [
+          /^\/api\//,
+          /^\/ws\//,
+          /^\/__\//,
+          /\.(?:png|jpg|jpeg|svg|ico|webp|webmanifest|json)$/i,
+        ],
+      }
+    )
   );
 }
 
@@ -292,7 +303,7 @@ async function resolveEpisodeStreamPlanInSw(
   let streamData: SwStreamResponse | null = null;
   let streamOk = false;
   try {
-    const streamRes = await fetch(`/api/stream?${search.toString()}`);
+    const streamRes = await fetchWithTimeout(`/api/stream?${search.toString()}`, { timeoutMs: 12_000 });
     const parsed = (await streamRes.json()) as SwStreamResponse;
     if (streamRes.ok && parsed.sources?.length) {
       streamData = parsed;
@@ -310,7 +321,9 @@ async function resolveEpisodeStreamPlanInSw(
       audio: audioTrack,
     });
     if (payload.anilistId) resolveSearch.set('anilistId', String(payload.anilistId));
-    const fallbackRes = await fetch(`/api/stream/resolve?${resolveSearch.toString()}`);
+    const fallbackRes = await fetchWithTimeout(`/api/stream/resolve?${resolveSearch.toString()}`, {
+      timeoutMs: 12_000,
+    });
     const fallbackParsed = (await fallbackRes.json()) as SwStreamResponse;
     if (!fallbackRes.ok || !fallbackParsed.sources?.length) {
       throw new Error('This episode is temporarily unavailable for offline download.');
@@ -345,7 +358,7 @@ async function resolveEpisodeStreamPlanInSw(
     };
   }
 
-  const entryRes = await fetch(entryUrl);
+  const entryRes = await fetchWithTimeout(entryUrl, { timeoutMs: 10_000 });
   if (!entryRes.ok) throw new Error('Unable to load episode playlist for background download.');
   let mediaManifestText = await entryRes.text();
   let resolvedQuality = source.quality || effectiveQuality;
@@ -359,7 +372,7 @@ async function resolveEpisodeStreamPlanInSw(
     if (picked.height > 0) {
       resolvedQuality = `${picked.height}p`;
     }
-    const variantRes = await fetch(picked.url);
+    const variantRes = await fetchWithTimeout(picked.url, { timeoutMs: 10_000 });
     if (!variantRes.ok) throw new Error('Unable to load episode stream variant.');
     mediaManifestText = await variantRes.text();
   }
@@ -525,9 +538,9 @@ async function downloadEpisodeDirectInSw(
 
   const subtitles: OfflineSubtitleTrack[] = [];
   if (plan.subtitles.length > 0) {
-    const subResults = await Promise.allSettled(
+    const subResults = await settleAll(
       plan.subtitles.map(async (sub) => {
-        const r = await fetch(sub.url);
+        const r = await fetchWithTimeout(sub.url, { timeoutMs: 2500 });
         if (!r.ok) return null;
         const vttText = await r.text();
         if (!vttText.trim()) return null;
@@ -542,7 +555,7 @@ async function downloadEpisodeDirectInSw(
   }
 
   if (!plan.isHls) {
-    const mediaRes = await fetch(plan.entryUrl);
+    const mediaRes = await fetchWithTimeout(plan.entryUrl, { timeoutMs: 25_000 });
     if (!mediaRes.ok) throw new Error('Unable to download episode video in background.');
 
     const contentLength = Number(mediaRes.headers.get('content-length') || 0);
@@ -649,7 +662,7 @@ async function downloadEpisodeDirectInSw(
     signal: controller.signal,
     fetchItem: async (segIndex, segSignal) => {
       const segUrl = plan.segmentUrls[segIndex];
-      const segRes = await fetch(segUrl, { signal: segSignal });
+      const segRes = await fetchWithTimeout(segUrl, { signal: segSignal, timeoutMs: 15_000 });
       if (!segRes.ok) throw new Error(`Segment ${segIndex} returned ${segRes.status}`);
       const buf = await segRes.arrayBuffer();
       return {

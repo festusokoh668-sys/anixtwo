@@ -171,7 +171,24 @@ export function openOfflineDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
 
   dbPromise = new Promise((resolve, reject) => {
+    let settled = false;
     const req = indexedDB.open(OFFLINE_DB_NAME, OFFLINE_DB_VERSION);
+    const openTimer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      dbPromise = null;
+      reject(new Error('Timed out opening offline storage database.'));
+    }, 6000);
+
+    const clearTimer = () => clearTimeout(openTimer);
+
+    req.onblocked = () => {
+      if (settled) return;
+      settled = true;
+      clearTimer();
+      dbPromise = null;
+      reject(new Error('Offline database is busy in another tab.'));
+    };
 
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -208,6 +225,16 @@ export function openOfflineDb(): Promise<IDBDatabase> {
     };
 
     req.onsuccess = () => {
+      if (settled) {
+        try {
+          req.result.close();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      settled = true;
+      clearTimer();
       const db = req.result;
       db.onversionchange = () => {
         db.close();
@@ -216,6 +243,9 @@ export function openOfflineDb(): Promise<IDBDatabase> {
       resolve(db);
     };
     req.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimer();
       dbPromise = null;
       reject(req.error || new Error('Failed to open Sora offline database.'));
     };

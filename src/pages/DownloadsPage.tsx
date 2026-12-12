@@ -30,11 +30,7 @@ import {
   sortEpisodeQueueItems,
 } from '../utils/offlineDownloadResumeLogic';
 import { formatOfflineBytes } from '../utils/offlineManifestLogic';
-import {
-  computeNetworkFlowProfile,
-  formatEtaDuration,
-  subscribeToNetworkFlowChanges,
-} from '../utils/adaptiveNetworkDownloader';
+import { formatEtaDuration } from '../utils/adaptiveNetworkDownloader';
 
 interface DownloadsPageProps {
   onNavigate: (path: string) => void;
@@ -80,17 +76,6 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [expandedNovelSlugs, setExpandedNovelSlugs] = useState<Record<string, boolean>>({});
   const [showAllQueue, setShowAllQueue] = useState(false);
-  const [networkTick, setNetworkTick] = useState(0);
-
-  useEffect(() => {
-    void refreshOfflineIndex();
-  }, [refreshOfflineIndex]);
-
-  useEffect(() => {
-    return subscribeToNetworkFlowChanges(() => setNetworkTick((n) => n + 1));
-  }, []);
-
-  const networkFlow = useMemo(() => computeNetworkFlowProfile(), [networkTick]);
 
   const activeList = useMemo(() => {
     const orderRank: Record<string, number> = {
@@ -215,25 +200,22 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
       <div className="max-w-5xl mx-auto space-y-6">
         {/* Header & Storage Summary */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-emerald-400/15 pb-5">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-mono text-madder-400">
-              <HardDrive className="w-3.5 h-3.5" />
-              <span>LOCAL DEVICE LIBRARY</span>
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <h1 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
+                Downloads
+              </h1>
               {!isOnline && (
-                <span className="inline-flex items-center gap-1 text-amber-300 ml-2">
-                  <WifiOff className="w-3 h-3" />
+                <span className="inline-flex items-center gap-1 text-xs font-mono text-amber-300">
+                  <WifiOff className="w-3.5 h-3.5" />
                   <span>Offline</span>
                 </span>
               )}
             </div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
-              Offline Downloads
-            </h1>
             <p className="text-xs sm:text-sm text-slate-400">
-              Stored locally on your device ({formatOfflineBytes(storageSummary.totalOfflineBytes)} used ·{' '}
-              {storageSummary.episodeCount} episode{storageSummary.episodeCount === 1 ? '' : 's'} ·{' '}
-              {storageSummary.mangaChapterCount} manga ch. ·{' '}
-              {storageSummary.novelChapterCount} novel ch.)
+              {formatOfflineBytes(storageSummary.totalOfflineBytes)} · {storageSummary.episodeCount}{' '}
+              ep · {storageSummary.mangaChapterCount} manga · {storageSummary.novelChapterCount}{' '}
+              novel
             </p>
           </div>
 
@@ -349,12 +331,10 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
               <span className="w-9 h-9 rounded-lg bg-madder-600/20 border border-madder-500/35 flex items-center justify-center shrink-0 mt-0.5">
                 <Smartphone className="w-4 h-4 text-madder-400" />
               </span>
-              <div className="space-y-1">
-                <h2 className="text-sm font-semibold text-white">
-                  Install the Sora App to Watch &amp; Read Offline
-                </h2>
-                <p className="text-xs text-slate-300 leading-relaxed max-w-xl">
-                  Offline anime episodes, manga chapters, and novels require the installed Sora Two app so your device keeps cached segments and chapters ready without internet access.
+              <div className="space-y-0.5">
+                <h2 className="text-sm font-semibold text-white">Install Sora App</h2>
+                <p className="text-xs text-slate-300">
+                  Required for offline episodes, manga, and novels.
                 </p>
               </div>
             </div>
@@ -416,10 +396,6 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                 )}
               </div>
             </div>
-
-            <p className="text-[11px] text-slate-400">
-              {`Sequential adaptive queue · Downloads 1-by-1 in episode order (${networkFlow.label}, ${networkFlow.segmentConcurrency || 1} streams)`}
-            </p>
 
             <div className="space-y-2.5">
               {visibleQueueList.map((dl) => {
@@ -526,15 +502,12 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                           <span className="inline-flex items-center gap-1 text-slate-400">
                             <Clock className="w-3 h-3" />
                             <span>
-                              Waiting in background queue
+                              Queued
                               {dl.estimatedTotalBytes ? ` · ${formatMbSize(dl.estimatedTotalBytes)}` : ''}
                             </span>
                           </span>
                         ) : (
                           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                            {dl.phase === 'background' && (
-                              <span className="text-emerald-300">Active in background</span>
-                            )}
                             {receivedLabel ? (
                               <span>
                                 {receivedLabel}
@@ -548,12 +521,6 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                             {segmentLabel && <span>{segmentLabel}</span>}
                             {speedLabel && <span className="text-emerald-300">{speedLabel}</span>}
                             {etaLabel && <span>{etaLabel}</span>}
-                            {dl.networkLabel && (
-                              <span className="text-slate-500">· {dl.networkLabel}</span>
-                            )}
-                            {!receivedLabel && !segmentLabel && dl.phase !== 'background' && (
-                              <span>Connecting to media stream...</span>
-                            )}
                           </div>
                         )}
                       </div>
@@ -646,12 +613,9 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
         {/* Saved Episodes Grid */}
         {tab === 'episodes' ? (
           offlineEpisodes.length === 0 ? (
-            <div className="py-16 text-center space-y-3">
+            <div className="py-14 text-center space-y-3">
               <Film className="w-10 h-10 text-slate-600 mx-auto" />
-              <p className="text-sm font-semibold text-white">No offline episodes saved yet</p>
-              <p className="text-xs text-slate-400 max-w-md mx-auto">
-                Open any anime episode and tap <strong className="text-slate-200">Save Offline</strong> to cache video segments locally on your device.
-              </p>
+              <p className="text-sm font-semibold text-white">No saved episodes</p>
               {isOnline && (
                 <button
                   type="button"
@@ -725,12 +689,9 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
           )
         ) : tab === 'manga' ? (
           offlineChapters.length === 0 ? (
-            <div className="py-16 text-center space-y-3">
+            <div className="py-14 text-center space-y-3">
               <BookOpen className="w-10 h-10 text-slate-600 mx-auto" />
-              <p className="text-sm font-semibold text-white">No offline manga chapters saved yet</p>
-              <p className="text-xs text-slate-400 max-w-md mx-auto">
-                Open any manga series or reader and tap <strong className="text-slate-200">Save Offline</strong> on a chapter to read it anywhere without internet.
-              </p>
+              <p className="text-sm font-semibold text-white">No saved manga</p>
               {isOnline && (
                 <button
                   type="button"
@@ -804,12 +765,9 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
             </div>
           )
         ) : groupedNovels.length === 0 ? (
-          <div className="py-16 text-center space-y-3">
+          <div className="py-14 text-center space-y-3">
             <BookText className="w-10 h-10 text-slate-600 mx-auto" />
-            <p className="text-sm font-semibold text-white">No offline novels saved yet</p>
-            <p className="text-xs text-slate-400 max-w-md mx-auto">
-              Open any novel and download chapters in 100-chapter packs or individually to read completely offline.
-            </p>
+            <p className="text-sm font-semibold text-white">No saved novels</p>
             {isOnline && (
               <button
                 type="button"
@@ -958,14 +916,9 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
         {isOnline && otherAnimeToDownload.length > 0 && (
           <section className="pt-4 border-t border-emerald-400/15 space-y-4" aria-label="Other anime you can download">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display text-lg sm:text-xl font-bold text-white">
-                  Other Anime to Download
-                </h2>
-                <p className="text-xs text-slate-400">
-                  Pick any title below to download episodes in 50-episode packs (1–50, 51–100)
-                </p>
-              </div>
+              <h2 className="font-display text-lg sm:text-xl font-bold text-white">
+                More Anime to Download
+              </h2>
               <button
                 type="button"
                 onClick={() => onNavigate('/anime')}

@@ -56,6 +56,7 @@ import {
   buildOfflineNovelChapterKey,
 } from '../utils/offlineManifestLogic';
 import {
+  hasBlockingActiveEpisode,
   hasEarlierPausedEpisode,
   isTransientBackgroundSuspensionError,
   shouldDeferAutoReloadForDownloads,
@@ -285,10 +286,21 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   const lastSavedPctRef = useRef<Map<string, number>>(new Map());
   const hydratedQueueRef = useRef<boolean>(false);
   const activeDownloadsRef = useRef<Record<string, ActiveOfflineDownload>>({});
-  activeDownloadsRef.current = activeDownloads;
   const isOnlineRef = useRef<boolean>(isOnline);
   isOnlineRef.current = isOnline;
   const latestThroughputRef = useRef<number>(0);
+
+  const updateActiveDownloadsSync = useCallback(
+    (
+      updater: (prev: Record<string, ActiveOfflineDownload>) => Record<string, ActiveOfflineDownload>
+    ) => {
+      const next = updater(activeDownloadsRef.current);
+      if (next === activeDownloadsRef.current) return;
+      activeDownloadsRef.current = next;
+      setActiveDownloads(next);
+    },
+    []
+  );
 
   const refreshOfflineIndex = useCallback(async () => {
     if (!isIndexedDBAvailable()) {
@@ -354,19 +366,6 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     void acquireWakeLock();
   }, [activeDownloads]);
 
-  // Periodically refresh storage metrics while downloads are active so phone storage remaining stays accurate live
-  useEffect(() => {
-    const phases = Object.values(activeDownloads).map((d) => d.phase);
-    const anyRunning = phases.some(
-      (p) => p === 'downloading' || p === 'background' || p === 'saving' || p === 'preparing'
-    );
-    if (!anyRunning) return;
-    const timer = window.setInterval(() => {
-      void refreshOfflineIndex();
-    }, 1500);
-    return () => window.clearInterval(timer);
-  }, [activeDownloads, refreshOfflineIndex]);
-
   // Warn gently if closing tab mid-download (browser native behavior) and cleanup controllers on unmount
   useEffect(() => {
     return () => {
@@ -397,14 +396,14 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       const syncRegProgress = () => {
         if (reg.result === 'success') {
           bgListenersAttachedRef.current.delete(bgFetchId);
-          void refreshOfflineIndex();
           void removeDownloadQueueJob(jobId).catch(() => {});
-          setActiveDownloads((prev) => {
+          updateActiveDownloadsSync((prev) => {
             if (!prev[jobId]) return prev;
             const next = { ...prev };
             delete next[jobId];
             return next;
           });
+          void refreshOfflineIndex();
           return;
         }
         if (reg.result === 'failure') {
@@ -414,7 +413,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         const downloaded = reg.downloaded || 0;
         const total = reg.downloadTotal || 0;
         const pct = total > 0 ? Math.min(98, Math.max(4, Math.round((downloaded / total) * 98))) : 15;
-        setActiveDownloads((prev) => {
+        updateActiveDownloadsSync((prev) => {
           const existing = prev[jobId];
           if (!existing) return prev;
           return {
@@ -435,7 +434,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       reg.addEventListener('progress', syncRegProgress);
       syncRegProgress();
     },
-    [refreshOfflineIndex]
+    [refreshOfflineIndex, updateActiveDownloadsSync]
   );
 
   // Listen to Service Worker & BroadcastChannel completion messages from OS Background Fetch
@@ -448,17 +447,18 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       const queueJobId = String(data.queueJobId || '');
       if ((type === 'bg_fetch_complete' || type === 'sw_download_complete') && queueJobId) {
         episodeParamsByIdRef.current.delete(queueJobId);
+        episodeQueuedAtRef.current.delete(queueJobId);
         mangaParamsByIdRef.current.delete(queueJobId);
         lastSavedPctRef.current.delete(queueJobId);
-        void refreshOfflineIndex();
-        setActiveDownloads((prev) => {
+        updateActiveDownloadsSync((prev) => {
           if (!prev[queueJobId]) return prev;
           const next = { ...prev };
           delete next[queueJobId];
           return next;
         });
+        void refreshOfflineIndex();
       } else if (type === 'sw_download_progress' && queueJobId) {
-        setActiveDownloads((prev) => {
+        updateActiveDownloadsSync((prev) => {
           const existing = prev[queueJobId];
           if (!existing) return prev;
           const nextPhase = (data.phase as DownloadQueuePhase) || existing.phase;
@@ -505,7 +505,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           };
         });
       } else if ((type === 'bg_fetch_paused' || type === 'sw_download_paused') && queueJobId) {
-        setActiveDownloads((prev) => {
+        updateActiveDownloadsSync((prev) => {
           const existing = prev[queueJobId];
           if (!existing) return prev;
           return {
@@ -523,9 +523,10 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         });
       } else if (type === 'bg_fetch_aborted' && queueJobId) {
         episodeParamsByIdRef.current.delete(queueJobId);
+        episodeQueuedAtRef.current.delete(queueJobId);
         mangaParamsByIdRef.current.delete(queueJobId);
         lastSavedPctRef.current.delete(queueJobId);
-        setActiveDownloads((prev) => {
+        updateActiveDownloadsSync((prev) => {
           if (!prev[queueJobId]) return prev;
           const next = { ...prev };
           delete next[queueJobId];
@@ -551,7 +552,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         navigator.serviceWorker.removeEventListener('message', onSwMessage);
       }
     };
-  }, [refreshOfflineIndex]);
+  }, [refreshOfflineIndex, updateActiveDownloadsSync]);
 
   const openPWAGate = useCallback((reason?: string, onInstalled?: () => void) => {
     pendingActionRef.current = onInstalled || null;
@@ -675,6 +676,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     userCancelledIdsRef.current.add(id);
     episodeQueueRef.current = episodeQueueRef.current.filter((queuedId) => queuedId !== id);
     episodeParamsByIdRef.current.delete(id);
+    episodeQueuedAtRef.current.delete(id);
     mangaParamsByIdRef.current.delete(id);
     novelParamsByIdRef.current.delete(id);
     novelBatchParamsByIdRef.current.delete(id);
@@ -686,7 +688,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       abortControllersRef.current.delete(id);
     }
 
-    setActiveDownloads((prev) => {
+    updateActiveDownloadsSync((prev) => {
       const existing = prev[id];
       if (existing?.bgFetchId) {
         void cancelBackgroundFetchById(existing.bgFetchId);
@@ -702,14 +704,14 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       return next;
     });
     void removeDownloadQueueJob(id).catch(() => {});
-  }, [refreshOfflineIndex]);
+  }, [refreshOfflineIndex, updateActiveDownloadsSync]);
 
   const cancelAllActiveDownloads = useCallback(() => {
-    for (const id of Object.keys(activeDownloads)) {
+    for (const id of Object.keys(activeDownloadsRef.current)) {
       userCancelledIdsRef.current.add(id);
     }
     const cleanups: Promise<void>[] = [];
-    for (const dl of Object.values(activeDownloads)) {
+    for (const dl of Object.values(activeDownloadsRef.current)) {
       if (dl.bgFetchId) void cancelBackgroundFetchById(dl.bgFetchId);
       if (dl.kind === 'episode') cleanups.push(cleanupPartialEpisodeSegments(dl.id));
       else if (dl.kind === 'manga') cleanups.push(cleanupPartialMangaPages(dl.id));
@@ -720,6 +722,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
 
     episodeQueueRef.current = [];
     episodeParamsByIdRef.current.clear();
+    episodeQueuedAtRef.current.clear();
     mangaParamsByIdRef.current.clear();
     novelParamsByIdRef.current.clear();
     novelBatchParamsByIdRef.current.clear();
@@ -729,10 +732,10 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     }
     abortControllersRef.current.clear();
     runningEpisodesCountRef.current = 0;
-    setActiveDownloads({});
+    updateActiveDownloadsSync(() => ({}));
     void clearDownloadQueueJobs().catch(() => {});
     notify('info', 'Cancelled all active and queued downloads.');
-  }, [activeDownloads, notify, refreshOfflineIndex]);
+  }, [notify, refreshOfflineIndex, updateActiveDownloadsSync]);
 
   const executeQueuedEpisode = useCallback(
     async (id: string, suppressIndividualToast = false) => {
@@ -741,7 +744,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       userCancelledIdsRef.current.delete(id);
 
       if (!isOnlineRef.current) {
-        setActiveDownloads((prev) => {
+        updateActiveDownloadsSync((prev) => {
           const existing = prev[id];
           if (!existing) return prev;
           const paused: ActiveOfflineDownload = {
@@ -783,7 +786,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         startedAt,
         errorMessage: undefined,
       };
-      setActiveDownloads((prev) => ({
+      updateActiveDownloadsSync((prev) => ({
         ...prev,
         [id]: {
           ...(prev[id] || preparingSnapshot),
@@ -807,23 +810,22 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             await downloadEpisodeForOffline({
               ...params,
               audioTrack,
+              initialSpeedBytesPerSec:
+                latestThroughputRef.current > 0 ? latestThroughputRef.current : undefined,
               signal: controller.signal,
               onProgress: (percent, phase, details) => {
                 if (details?.speedBytesPerSec && details.speedBytesPerSec > 0) {
                   latestThroughputRef.current = details.speedBytesPerSec;
                 }
-                setActiveDownloads((prev) => {
+                updateActiveDownloadsSync((prev) => {
                   const existing = prev[id];
                   if (!existing) return prev;
-                  const elapsedSec = Math.max(0.4, (Date.now() - startedAt) / 1000);
                   const receivedBytes = details?.receivedBytes ?? existing.receivedBytes;
                   const estTotal = details?.estimatedTotalBytes ?? existing.estimatedTotalBytes;
                   const speedBytesPerSec =
                     details?.speedBytesPerSec && details.speedBytesPerSec > 0
                       ? details.speedBytesPerSec
-                      : receivedBytes && receivedBytes > 0
-                        ? receivedBytes / elapsedSec
-                        : existing.speedBytesPerSec;
+                      : existing.speedBytesPerSec;
                   const remainingBytes =
                     estTotal && receivedBytes && estTotal > receivedBytes
                       ? estTotal - receivedBytes
@@ -889,16 +891,19 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        await refreshOfflineIndex();
+        // Remove completed episode synchronously BEFORE refreshing index or returning
+        // so the .finally() queue pump starts the next episode instantaneously.
         episodeParamsByIdRef.current.delete(id);
+        episodeQueuedAtRef.current.delete(id);
         lastSavedPctRef.current.delete(id);
-        void removeDownloadQueueJob(id).catch(() => {});
-        setActiveDownloads((prev) => {
+        updateActiveDownloadsSync((prev) => {
           if (!prev[id]) return prev;
           const next = { ...prev };
           delete next[id];
           return next;
         });
+        void removeDownloadQueueJob(id).catch(() => {});
+        void refreshOfflineIndex();
 
         if (!suppressIndividualToast) {
           notify(
@@ -911,9 +916,10 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         if (userAborted) {
           userCancelledIdsRef.current.delete(id);
           episodeParamsByIdRef.current.delete(id);
+          episodeQueuedAtRef.current.delete(id);
           lastSavedPctRef.current.delete(id);
           void removeDownloadQueueJob(id).catch(() => {});
-          setActiveDownloads((prev) => {
+          updateActiveDownloadsSync((prev) => {
             if (!prev[id]) return prev;
             const next = { ...prev };
             delete next[id];
@@ -930,7 +936,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         });
 
         if (transient) {
-          setActiveDownloads((prev) => {
+          updateActiveDownloadsSync((prev) => {
             const existing = prev[id];
             if (!existing) return prev;
             const paused: ActiveOfflineDownload = {
@@ -946,7 +952,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             err instanceof Error
               ? err.message
               : 'Unable to save this episode offline right now.';
-          setActiveDownloads((prev) => {
+          updateActiveDownloadsSync((prev) => {
             const existing = prev[id];
             if (!existing) return prev;
             const failed: ActiveOfflineDownload = {
@@ -965,7 +971,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         abortControllersRef.current.delete(id);
       }
     },
-    [notify, persistJobSnapshot, refreshOfflineIndex]
+    [notify, persistJobSnapshot, refreshOfflineIndex, updateActiveDownloadsSync]
   );
 
   const sortPendingEpisodeQueue = useCallback(() => {
@@ -1000,15 +1006,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       const activeEpisodeList = Object.values(activeDownloadsRef.current).filter(
         (d) => d.kind === 'episode'
       );
-      if (
-        activeEpisodeList.some(
-          (d) =>
-            d.phase === 'preparing' ||
-            d.phase === 'downloading' ||
-            d.phase === 'saving' ||
-            d.phase === 'background'
-        )
-      ) {
+      if (hasBlockingActiveEpisode(activeEpisodeList)) {
         return;
       }
 
@@ -1037,14 +1035,26 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         }
         episodeQueueRef.current.shift();
         runningEpisodesCountRef.current += 1;
-        void executeQueuedEpisode(nextId, suppressIndividualToast).finally(() => {
+        const suppressNextToast = suppressIndividualToast || episodeQueueRef.current.length > 0;
+        void executeQueuedEpisode(nextId, suppressNextToast).finally(() => {
           runningEpisodesCountRef.current = Math.max(0, runningEpisodesCountRef.current - 1);
-          pumpEpisodeQueue(suppressIndividualToast);
+          pumpEpisodeQueue(suppressIndividualToast || episodeQueueRef.current.length > 0);
         });
       }
     },
     [executeQueuedEpisode, sortPendingEpisodeQueue]
   );
+
+  // Safety watcher: if a running episode completes via any path and queued episodes remain, start immediately
+  useEffect(() => {
+    if (
+      isOnlineRef.current &&
+      runningEpisodesCountRef.current === 0 &&
+      episodeQueueRef.current.length > 0
+    ) {
+      pumpEpisodeQueue(episodeQueueRef.current.length > 1);
+    }
+  }, [activeDownloads, pumpEpisodeQueue]);
 
   // React to live network bandwidth / online transitions and widen or resume queue immediately
   useEffect(() => {
@@ -1072,7 +1082,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           phase: 'paused',
           errorMessage: 'Waiting for internet connection — will resume automatically.',
         };
-        setActiveDownloads((prev) => ({ ...prev, [id]: paused }));
+        updateActiveDownloadsSync((prev) => ({ ...prev, [id]: paused }));
         persistJobSnapshot(paused, params);
         return;
       }
@@ -1091,7 +1101,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         phase: 'preparing',
         startedAt: Date.now(),
       };
-      setActiveDownloads((prev) => ({ ...prev, [id]: preparing }));
+      updateActiveDownloadsSync((prev) => ({ ...prev, [id]: preparing }));
       persistJobSnapshot(preparing, params);
 
       try {
@@ -1110,7 +1120,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
               totalSegments: bgStarted.totalPages,
               progress: 5,
             };
-            setActiveDownloads((prev) => ({ ...prev, [id]: bgDl }));
+            updateActiveDownloadsSync((prev) => ({ ...prev, [id]: bgDl }));
             persistJobSnapshot(bgDl, params);
             void attachBgFetchProgressTracker(id, bgStarted.bgFetchId, bgStarted.totalPages);
             return;
@@ -1121,7 +1131,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           ...params,
           signal: controller.signal,
           onProgress: (percent, phase) => {
-            setActiveDownloads((prev) => {
+            updateActiveDownloadsSync((prev) => {
               const existing = prev[id];
               if (!existing) return prev;
               const updated = { ...existing, progress: percent, phase };
@@ -1138,7 +1148,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         mangaParamsByIdRef.current.delete(id);
         lastSavedPctRef.current.delete(id);
         void removeDownloadQueueJob(id).catch(() => {});
-        setActiveDownloads((prev) => {
+        updateActiveDownloadsSync((prev) => {
           if (!prev[id]) return prev;
           const next = { ...prev };
           delete next[id];
@@ -1155,7 +1165,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           mangaParamsByIdRef.current.delete(id);
           lastSavedPctRef.current.delete(id);
           void removeDownloadQueueJob(id).catch(() => {});
-          setActiveDownloads((prev) => {
+          updateActiveDownloadsSync((prev) => {
             if (!prev[id]) return prev;
             const next = { ...prev };
             delete next[id];
@@ -1172,7 +1182,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             abortedByUser: false,
           })
         ) {
-          setActiveDownloads((prev) => {
+          updateActiveDownloadsSync((prev) => {
             const existing = prev[id];
             if (!existing) return prev;
             const paused: ActiveOfflineDownload = {
@@ -1188,7 +1198,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             err instanceof Error
               ? err.message
               : 'Unable to save this chapter offline right now.';
-          setActiveDownloads((prev) => {
+          updateActiveDownloadsSync((prev) => {
             const existing = prev[id];
             if (!existing) return prev;
             const failed: ActiveOfflineDownload = {
@@ -1211,6 +1221,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       notify,
       persistJobSnapshot,
       refreshOfflineIndex,
+      updateActiveDownloadsSync,
     ]
   );
 
@@ -1231,7 +1242,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           phase: 'paused',
           errorMessage: 'Waiting for internet connection — will resume automatically.',
         };
-        setActiveDownloads((prev) => ({ ...prev, [id]: paused }));
+        updateActiveDownloadsSync((prev) => ({ ...prev, [id]: paused }));
         persistJobSnapshot(paused, params);
         return;
       }
@@ -1250,7 +1261,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         phase: 'downloading',
         startedAt: Date.now(),
       };
-      setActiveDownloads((prev) => ({ ...prev, [id]: initial }));
+      updateActiveDownloadsSync((prev) => ({ ...prev, [id]: initial }));
       persistJobSnapshot(initial, params);
 
       try {
@@ -1261,7 +1272,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         await refreshOfflineIndex();
         novelParamsByIdRef.current.delete(id);
         void removeDownloadQueueJob(id).catch(() => {});
-        setActiveDownloads((prev) => {
+        updateActiveDownloadsSync((prev) => {
           if (!prev[id]) return prev;
           const next = { ...prev };
           delete next[id];
@@ -1277,7 +1288,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           userCancelledIdsRef.current.delete(id);
           novelParamsByIdRef.current.delete(id);
           void removeDownloadQueueJob(id).catch(() => {});
-          setActiveDownloads((prev) => {
+          updateActiveDownloadsSync((prev) => {
             if (!prev[id]) return prev;
             const next = { ...prev };
             delete next[id];
@@ -1294,7 +1305,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             abortedByUser: false,
           })
         ) {
-          setActiveDownloads((prev) => {
+          updateActiveDownloadsSync((prev) => {
             const existing = prev[id];
             if (!existing) return prev;
             const paused: ActiveOfflineDownload = {
@@ -1314,7 +1325,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           );
           novelParamsByIdRef.current.delete(id);
           void removeDownloadQueueJob(id).catch(() => {});
-          setActiveDownloads((prev) => {
+          updateActiveDownloadsSync((prev) => {
             if (!prev[id]) return prev;
             const next = { ...prev };
             delete next[id];
@@ -1325,7 +1336,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         abortControllersRef.current.delete(id);
       }
     },
-    [notify, persistJobSnapshot, refreshOfflineIndex]
+    [notify, persistJobSnapshot, refreshOfflineIndex, updateActiveDownloadsSync]
   );
 
   const runNovelBatchDownload = useCallback(
@@ -1346,7 +1357,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           phase: 'paused',
           errorMessage: 'Waiting for internet connection — will resume automatically.',
         };
-        setActiveDownloads((prev) => ({ ...prev, [batchKey]: paused }));
+        updateActiveDownloadsSync((prev) => ({ ...prev, [batchKey]: paused }));
         persistJobSnapshot(paused, params);
         return;
       }
@@ -1366,7 +1377,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         phase: 'preparing',
         startedAt: Date.now(),
       };
-      setActiveDownloads((prev) => ({ ...prev, [batchKey]: initial }));
+      updateActiveDownloadsSync((prev) => ({ ...prev, [batchKey]: initial }));
       persistJobSnapshot(initial, params);
 
       let completed = 0;
@@ -1377,7 +1388,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
 
       const updateBatchProgress = () => {
         const pct = Math.min(99, Math.max(2, Math.round((completed / total) * 100)));
-        setActiveDownloads((prev) => {
+        updateActiveDownloadsSync((prev) => {
           const existing = prev[batchKey];
           if (!existing) return prev;
           const updated: ActiveOfflineDownload = {
@@ -1445,7 +1456,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           userCancelledIdsRef.current.delete(batchKey);
           novelBatchParamsByIdRef.current.delete(batchKey);
           void removeDownloadQueueJob(batchKey).catch(() => {});
-          setActiveDownloads((prev) => {
+          updateActiveDownloadsSync((prev) => {
             if (!prev[batchKey]) return prev;
             const next = { ...prev };
             delete next[batchKey];
@@ -1455,7 +1466,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (transientInterrupted) {
-          setActiveDownloads((prev) => {
+          updateActiveDownloadsSync((prev) => {
             const existing = prev[batchKey];
             if (!existing) return prev;
             const paused: ActiveOfflineDownload = {
@@ -1471,7 +1482,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
 
         novelBatchParamsByIdRef.current.delete(batchKey);
         void removeDownloadQueueJob(batchKey).catch(() => {});
-        setActiveDownloads((prev) => {
+        updateActiveDownloadsSync((prev) => {
           if (!prev[batchKey]) return prev;
           const next = { ...prev };
           delete next[batchKey];
@@ -1495,7 +1506,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         abortControllersRef.current.delete(batchKey);
       }
     },
-    [notify, persistJobSnapshot, refreshOfflineIndex]
+    [notify, persistJobSnapshot, refreshOfflineIndex, updateActiveDownloadsSync]
   );
 
   const retryOfflineDownload = useCallback(
@@ -1503,7 +1514,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       if (episodeParamsByIdRef.current.has(id)) {
         if (episodeQueueRef.current.includes(id) || abortControllersRef.current.has(id)) return;
         episodeQueueRef.current.push(id);
-        setActiveDownloads((prev) => {
+        updateActiveDownloadsSync((prev) => {
           const existing = prev[id];
           if (!existing) return prev;
           const queued: ActiveOfflineDownload = {
@@ -1541,6 +1552,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       runChapterDownload,
       runNovelBatchDownload,
       runNovelChapterDownload,
+      updateActiveDownloadsSync,
     ]
   );
 
@@ -1559,7 +1571,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         ) {
           episodeQueueRef.current.push(item.id);
           resumedAnyEpisode = true;
-          setActiveDownloads((prev) => {
+          updateActiveDownloadsSync((prev) => {
             const existing = prev[item.id];
             if (!existing) return prev;
             return {
@@ -1600,6 +1612,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     runNovelBatchDownload,
     runNovelChapterDownload,
     sortPendingEpisodeQueue,
+    updateActiveDownloadsSync,
   ]);
 
   // Hydrate persisted download queue from IndexedDB on initial app mount so leaving/restarting never loses downloads
@@ -1702,7 +1715,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         }
 
         if (Object.keys(restoredMap).length > 0) {
-          setActiveDownloads((prev) => ({ ...restoredMap, ...prev }));
+          updateActiveDownloadsSync((prev) => ({ ...restoredMap, ...prev }));
         }
         if (episodesToPump.length > 0) {
           sortPendingEpisodeQueue();
@@ -1721,6 +1734,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     runNovelBatchDownload,
     runNovelChapterDownload,
     sortPendingEpisodeQueue,
+    updateActiveDownloadsSync,
   ]);
 
   // Automatically resume paused downloads & reconcile completed Background Fetch jobs when returning to Sora
@@ -1741,7 +1755,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           if (savedEpisodeKeys.has(dl.id) || bgReg?.result === 'success') {
             await refreshOfflineIndex();
             await removeDownloadQueueJob(dl.id).catch(() => {});
-            setActiveDownloads((prev) => {
+            updateActiveDownloadsSync((prev) => {
               if (!prev[dl.id]) return prev;
               const next = { ...prev };
               delete next[dl.id];
@@ -1749,7 +1763,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             });
           } else {
             if (dl.bgFetchId) void cancelBackgroundFetchById(dl.bgFetchId);
-            setActiveDownloads((prev) => {
+            updateActiveDownloadsSync((prev) => {
               const existing = prev[dl.id];
               if (!existing) return prev;
               return {
@@ -1818,7 +1832,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('online', onOnline);
     };
-  }, [persistJobSnapshot, refreshOfflineIndex, resumeAllPausedDownloads]);
+  }, [persistJobSnapshot, refreshOfflineIndex, resumeAllPausedDownloads, updateActiveDownloadsSync]);
 
   const queueEpisodeBatchOffline = useCallback(
     (episodes: Array<Omit<SaveOfflineEpisodeParams, 'signal' | 'onProgress'>>) => {
@@ -1848,7 +1862,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         if (
           abortControllersRef.current.has(id) ||
           episodeQueueRef.current.includes(id) ||
-          activeDownloads[id]?.phase === 'background'
+          activeDownloadsRef.current[id]?.phase === 'background'
         ) {
           return;
         }
@@ -1890,24 +1904,24 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      setActiveDownloads((prev) => ({ ...prev, ...initialActive }));
+      updateActiveDownloadsSync((prev) => ({ ...prev, ...initialActive }));
       sortPendingEpisodeQueue();
       notify(
         'success',
         addedIds.length === 1
           ? `Added Episode ${sortedEpisodes[0].episodeNumber} to Downloads.`
-          : `Queued ${addedIds.length} episodes to download in order.`
+          : `Queued ${addedIds.length} episodes.`
       );
       pumpEpisodeQueue(addedIds.length > 1);
     },
     [
-      activeDownloads,
       isOnline,
       notify,
       offlineEpisodes,
       persistJobSnapshot,
       pumpEpisodeQueue,
       sortPendingEpisodeQueue,
+      updateActiveDownloadsSync,
     ]
   );
 
@@ -1922,7 +1936,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       if (
         abortControllersRef.current.has(id) ||
         episodeQueueRef.current.includes(id) ||
-        activeDownloads[id]?.phase === 'background'
+        activeDownloadsRef.current[id]?.phase === 'background'
       ) {
         return;
       }
@@ -1954,18 +1968,18 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         estimatedTotalBytes: estBytes,
         startedAt,
       };
-      setActiveDownloads((prev) => ({ ...prev, [id]: dl }));
+      updateActiveDownloadsSync((prev) => ({ ...prev, [id]: dl }));
       persistJobSnapshot(dl, fullParams);
       sortPendingEpisodeQueue();
       pumpEpisodeQueue(false);
     },
     [
-      activeDownloads,
       isOnline,
       notify,
       persistJobSnapshot,
       pumpEpisodeQueue,
       sortPendingEpisodeQueue,
+      updateActiveDownloadsSync,
     ]
   );
 
@@ -2069,24 +2083,30 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   );
 
   const clearAllOfflineDownloads = useCallback(async () => {
-    for (const dl of Object.values(activeDownloads)) {
+    for (const id of Object.keys(activeDownloadsRef.current)) {
+      userCancelledIdsRef.current.add(id);
+    }
+    for (const dl of Object.values(activeDownloadsRef.current)) {
       if (dl.bgFetchId) void cancelBackgroundFetchById(dl.bgFetchId);
     }
     for (const ctrl of abortControllersRef.current.values()) {
       ctrl.abort();
     }
     abortControllersRef.current.clear();
+    runningEpisodesCountRef.current = 0;
     episodeQueueRef.current = [];
     episodeParamsByIdRef.current.clear();
+    episodeQueuedAtRef.current.clear();
     mangaParamsByIdRef.current.clear();
     novelParamsByIdRef.current.clear();
     novelBatchParamsByIdRef.current.clear();
-    setActiveDownloads({});
+    lastSavedPctRef.current.clear();
+    updateActiveDownloadsSync(() => ({}));
     await clearDownloadQueueJobs().catch(() => {});
     await clearAllOfflineMedia();
     await refreshOfflineIndex();
     notify('info', 'Cleared all offline downloads from this device.');
-  }, [activeDownloads, notify, refreshOfflineIndex]);
+  }, [notify, refreshOfflineIndex, updateActiveDownloadsSync]);
 
   const value = useMemo<OfflineContextValue>(
     () => ({

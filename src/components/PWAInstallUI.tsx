@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  CheckCircle2,
   Download,
   ExternalLink,
   HardDriveDownload,
@@ -110,23 +109,6 @@ export function PWAInstallGateModal() {
 
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] p-4 sm:p-5 space-y-4">
           <p className="text-sm text-slate-300 leading-relaxed">{pwaGate.reason}</p>
-
-          {!installAcceptedPending && (
-            <ul className="space-y-2 text-xs text-slate-300">
-              <li className="flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 text-madder-400 shrink-0 mt-0.5" />
-                <span>Cache anime episode video segments locally on your device for offline watching.</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 text-madder-400 shrink-0 mt-0.5" />
-                <span>Save full manga chapters locally to read anywhere with zero internet connection.</span>
-              </li>
-              <li className="flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 text-madder-400 shrink-0 mt-0.5" />
-                <span>Launches full-screen from your Home Screen or desktop like a native app.</span>
-              </li>
-            </ul>
-          )}
 
           {isInAppBrowser ? (
             <div className="rounded-lg bg-[#121B16]/75 border border-emerald-400/20 p-3.5 space-y-2 text-xs text-slate-200">
@@ -248,7 +230,7 @@ export function OfflineIndicator({ onNavigate }: { onNavigate: (path: string) =>
       <div className="flex items-center gap-2 min-w-0">
         <WifiOff className="w-3.5 h-3.5 text-madder-400 shrink-0" />
         <span className="truncate font-medium">
-          Offline Mode — {savedTotal > 0 ? `${savedTotal} saved item${savedTotal === 1 ? '' : 's'} ready` : 'Cached shell active'}
+          {savedTotal > 0 ? `Offline · ${savedTotal} saved` : 'Offline'}
         </span>
       </div>
       <button
