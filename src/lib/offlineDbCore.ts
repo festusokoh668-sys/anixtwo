@@ -183,11 +183,8 @@ export function openOfflineDb(): Promise<IDBDatabase> {
     const clearTimer = () => clearTimeout(openTimer);
 
     req.onblocked = () => {
-      if (settled) return;
-      settled = true;
-      clearTimer();
-      dbPromise = null;
-      reject(new Error('Offline database is busy in another tab.'));
+      // Allow transient Page/ServiceWorker locks to settle within the 6000ms openTimer
+      // instead of failing immediately mid-handoff on older Android browsers.
     };
 
     req.onupgradeneeded = () => {
@@ -272,12 +269,16 @@ export function txDone(tx: IDBTransaction): Promise<void> {
 export async function putVideoSegmentsBatch(segments: StoredVideoSegment[]): Promise<void> {
   if (segments.length === 0) return;
   const db = await openOfflineDb();
-  const tx = db.transaction(STORE_VIDEO_SEGMENTS, 'readwrite');
-  const store = tx.objectStore(STORE_VIDEO_SEGMENTS);
-  for (const seg of segments) {
-    store.put(seg);
+  const maxChunk = 6;
+  for (let start = 0; start < segments.length; start += maxChunk) {
+    const chunk = segments.slice(start, start + maxChunk);
+    const tx = db.transaction(STORE_VIDEO_SEGMENTS, 'readwrite');
+    const store = tx.objectStore(STORE_VIDEO_SEGMENTS);
+    for (const seg of chunk) {
+      store.put(seg);
+    }
+    await txDone(tx);
   }
-  await txDone(tx);
 }
 
 export async function getExistingEpisodeSegmentSummary(episodeKey: string): Promise<{
@@ -296,22 +297,28 @@ export async function getExistingEpisodeSegmentSummary(episodeKey: string): Prom
   }
 
   const db = await openOfflineDb();
-  const tx = db.transaction(STORE_VIDEO_SEGMENTS, 'readonly');
-  const index = tx.objectStore(STORE_VIDEO_SEGMENTS).index('by_episodeKey');
-  const existing = (await reqToPromise(
-    index.getAll(IDBKeyRange.only(episodeKey))
-  )) as StoredVideoSegment[];
-
-  for (const item of existing) {
-    const len = item.data?.byteLength || 0;
-    if (len <= 0) continue;
-    totalBytes += len;
-    if (item.kind === 'seg') segIndices.add(item.index);
-    else if (item.kind === 'key') keyIndices.add(item.index);
-    else if (item.kind === 'map') mapIndices.add(item.index);
-  }
-
-  return { segIndices, keyIndices, mapIndices, totalBytes };
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_VIDEO_SEGMENTS, 'readonly');
+    const index = tx.objectStore(STORE_VIDEO_SEGMENTS).index('by_episodeKey');
+    const req = index.openCursor(IDBKeyRange.only(episodeKey));
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) {
+        resolve({ segIndices, keyIndices, mapIndices, totalBytes });
+        return;
+      }
+      const item = cursor.value as StoredVideoSegment | undefined;
+      const len = item?.data?.byteLength || 0;
+      if (item && len > 0) {
+        totalBytes += len;
+        if (item.kind === 'seg') segIndices.add(item.index);
+        else if (item.kind === 'key') keyIndices.add(item.index);
+        else if (item.kind === 'map') mapIndices.add(item.index);
+      }
+      cursor.continue();
+    };
+    req.onerror = () => reject(req.error || new Error('Failed to scan offline video segments.'));
+  });
 }
 
 export async function deleteSegmentsByEpisodeKey(episodeKey: string): Promise<void> {
@@ -350,20 +357,25 @@ export async function getExistingMangaPageSummary(chapterKey: string): Promise<{
   }
 
   const db = await openOfflineDb();
-  const tx = db.transaction(STORE_MANGA_PAGES, 'readonly');
-  const index = tx.objectStore(STORE_MANGA_PAGES).index('by_chapterKey');
-  const existing = (await reqToPromise(
-    index.getAll(IDBKeyRange.only(chapterKey))
-  )) as StoredMangaPage[];
-
-  for (const page of existing) {
-    if (page.blob && page.blob.size > 0) {
-      pageNumbers.add(page.pageNumber);
-      totalBytes += page.blob.size;
-    }
-  }
-
-  return { pageNumbers, totalBytes };
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_MANGA_PAGES, 'readonly');
+    const index = tx.objectStore(STORE_MANGA_PAGES).index('by_chapterKey');
+    const req = index.openCursor(IDBKeyRange.only(chapterKey));
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) {
+        resolve({ pageNumbers, totalBytes });
+        return;
+      }
+      const page = cursor.value as StoredMangaPage | undefined;
+      if (page?.blob && page.blob.size > 0) {
+        pageNumbers.add(page.pageNumber);
+        totalBytes += page.blob.size;
+      }
+      cursor.continue();
+    };
+    req.onerror = () => reject(req.error || new Error('Failed to scan offline manga pages.'));
+  });
 }
 
 export async function deletePagesByChapterKey(chapterKey: string): Promise<void> {

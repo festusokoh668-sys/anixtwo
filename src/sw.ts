@@ -45,6 +45,8 @@ import {
   buildBgFetchId,
   computeResumedProgress,
   filterMissingIndices,
+  hasBlockingSwTakeoverEpisode,
+  hasEarlierPausedEpisode,
   isSoraBgFetchId,
   shouldServiceWorkerTakeOverDownloads,
   sortEpisodeQueueItems,
@@ -286,112 +288,157 @@ async function resolveEpisodeStreamPlanInSw(
   const quality = payload.quality || '720p';
   const apiSeason = payload.streamSeasonNumber ?? payload.seasonNumber;
 
-  const search = new URLSearchParams({
-    title: payload.animeTitle,
-    season: String(apiSeason),
-    episode: String(payload.episodeNumber),
-    audio: audioTrack,
-  });
-  if (payload.anilistId) search.set('anilistId', String(payload.anilistId));
-
   interface SwStreamResponse {
     headers?: { Referer?: string };
     sources?: Array<{ url: string; quality?: string; isM3U8?: boolean }>;
     subtitles?: Array<{ lang: string; url: string }>;
+    providerUsed?: string;
   }
 
-  let streamData: SwStreamResponse | null = null;
-  let streamOk = false;
-  try {
-    const streamRes = await fetchWithTimeout(`/api/stream?${search.toString()}`, { timeoutMs: 12_000 });
-    const parsed = (await streamRes.json()) as SwStreamResponse;
-    if (streamRes.ok && parsed.sources?.length) {
-      streamData = parsed;
-      streamOk = true;
-    }
-  } catch {
-    // Fallback below
-  }
-
-  if (!streamOk || !streamData?.sources?.length) {
-    const resolveSearch = new URLSearchParams({
-      slug: payload.animeSlug,
+  const fetchStreamFromApi = async (excludeProviders: string[]): Promise<SwStreamResponse | null> => {
+    const search = new URLSearchParams({
+      title: payload.animeTitle,
       season: String(apiSeason),
       episode: String(payload.episodeNumber),
       audio: audioTrack,
     });
-    if (payload.anilistId) resolveSearch.set('anilistId', String(payload.anilistId));
-    const fallbackRes = await fetchWithTimeout(`/api/stream/resolve?${resolveSearch.toString()}`, {
-      timeoutMs: 12_000,
-    });
-    const fallbackParsed = (await fallbackRes.json()) as SwStreamResponse;
-    if (!fallbackRes.ok || !fallbackParsed.sources?.length) {
-      throw new Error('This episode is temporarily unavailable for offline download.');
+    if (payload.anilistId) search.set('anilistId', String(payload.anilistId));
+    if (excludeProviders.length > 0) search.set('exclude', excludeProviders.join(','));
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const streamRes = await fetchWithTimeout(`/api/stream?${search.toString()}`, {
+          timeoutMs: 32_000,
+        });
+        const parsed = (await streamRes.json()) as SwStreamResponse;
+        if (streamRes.ok && parsed.sources?.length) {
+          return parsed;
+        }
+        if (streamRes.status === 400) {
+          break;
+        }
+      } catch {
+        // Retry once cleanly
+      }
     }
-    streamData = fallbackParsed;
-  }
-
-  if (!streamData?.sources?.length) {
-    throw new Error('This episode is temporarily unavailable for offline download.');
-  }
-
-  const source = streamData.sources[0];
-  const referer = streamData.headers?.Referer || '';
-  const subtitles = (streamData.subtitles || []).slice(0, 4).map((sub) => ({
-    lang: sub.lang,
-    url: buildProxiedMediaUrlInSw(sub.url, referer),
-  }));
-
-  const effectiveQuality = resolveNetworkAdaptiveQuality(quality);
-  const entryUrl = buildProxiedMediaUrlInSw(source.url, referer);
-  const isHls = Boolean(source.isM3U8 || source.url.includes('.m3u8'));
-
-  if (!isHls) {
-    return {
-      isHls: false,
-      entryUrl,
-      resolvedQuality: source.quality || effectiveQuality,
-      subtitles,
-      keyUrls: [],
-      mapUrls: [],
-      segmentUrls: [],
-    };
-  }
-
-  const entryRes = await fetchWithTimeout(entryUrl, { timeoutMs: 10_000 });
-  if (!entryRes.ok) throw new Error('Unable to load episode playlist for background download.');
-  let mediaManifestText = await entryRes.text();
-  let resolvedQuality = source.quality || effectiveQuality;
-
-  if (isMasterHlsPlaylist(mediaManifestText)) {
-    const variants = parseMasterHlsVariants(mediaManifestText);
-    const picked = pickPreferredMasterVariant(variants, effectiveQuality);
-    if (!picked) {
-      throw new Error('No playable stream quality found for background download.');
-    }
-    if (picked.height > 0) {
-      resolvedQuality = `${picked.height}p`;
-    }
-    const variantRes = await fetchWithTimeout(picked.url, { timeoutMs: 10_000 });
-    if (!variantRes.ok) throw new Error('Unable to load episode stream variant.');
-    mediaManifestText = await variantRes.text();
-  }
-
-  const extracted = rewriteMediaPlaylistForOffline(mediaManifestText);
-  if (extracted.segmentUrls.length === 0) {
-    throw new Error('No video segments found in episode stream.');
-  }
-
-  return {
-    isHls: true,
-    entryUrl,
-    resolvedQuality,
-    subtitles,
-    manifestText: extracted.offlineManifest,
-    keyUrls: extracted.keyUrls,
-    mapUrls: extracted.mapUrls,
-    segmentUrls: extracted.segmentUrls,
+    return null;
   };
+
+  const buildPlanForSource = async (
+    source: { url: string; quality?: string; isM3U8?: boolean },
+    referer: string,
+    subtitles: Array<{ lang: string; url: string }>
+  ): Promise<SwResolvedEpisodeStreamPlan> => {
+    const effectiveQuality = resolveNetworkAdaptiveQuality(quality);
+    const entryUrl = buildProxiedMediaUrlInSw(source.url, referer);
+    const isHls = Boolean(source.isM3U8 || source.url.includes('.m3u8'));
+
+    if (!isHls) {
+      return {
+        isHls: false,
+        entryUrl,
+        resolvedQuality: source.quality || effectiveQuality,
+        subtitles,
+        keyUrls: [],
+        mapUrls: [],
+        segmentUrls: [],
+      };
+    }
+
+    const entryRes = await fetchWithTimeout(entryUrl, { timeoutMs: 16_000 });
+    if (!entryRes.ok) throw new Error('Unable to load episode playlist for background download.');
+    let mediaManifestText = await entryRes.text();
+    let resolvedQuality = source.quality || effectiveQuality;
+
+    if (isMasterHlsPlaylist(mediaManifestText)) {
+      const variants = parseMasterHlsVariants(mediaManifestText);
+      const picked = pickPreferredMasterVariant(variants, effectiveQuality);
+      if (!picked) {
+        throw new Error('No playable stream quality found for background download.');
+      }
+      if (picked.height > 0) {
+        resolvedQuality = `${picked.height}p`;
+      }
+      const variantRes = await fetchWithTimeout(picked.url, { timeoutMs: 16_000 });
+      if (!variantRes.ok) throw new Error('Unable to load episode stream variant.');
+      mediaManifestText = await variantRes.text();
+    }
+
+    const extracted = rewriteMediaPlaylistForOffline(mediaManifestText);
+    if (extracted.segmentUrls.length === 0) {
+      throw new Error('No video segments found in episode stream.');
+    }
+
+    return {
+      isHls: true,
+      entryUrl,
+      resolvedQuality,
+      subtitles,
+      manifestText: extracted.offlineManifest,
+      keyUrls: extracted.keyUrls,
+      mapUrls: extracted.mapUrls,
+      segmentUrls: extracted.segmentUrls,
+    };
+  };
+
+  const buildPlan = async (streamData: SwStreamResponse): Promise<SwResolvedEpisodeStreamPlan> => {
+    const sources = streamData.sources || [];
+    const referer = streamData.headers?.Referer || '';
+    const subtitles = (streamData.subtitles || []).slice(0, 4).map((sub) => ({
+      lang: sub.lang,
+      url: buildProxiedMediaUrlInSw(sub.url, referer),
+    }));
+
+    let lastErr: unknown = null;
+    for (const source of sources) {
+      try {
+        return await buildPlanForSource(source, referer, subtitles);
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr instanceof Error
+      ? lastErr
+      : new Error('Unable to load episode playlist for background download.');
+  };
+
+  const excludedProviders: string[] = [];
+  let lastPlaylistError: unknown = null;
+
+  for (let providerTry = 0; providerTry < 6; providerTry += 1) {
+    const streamData = await fetchStreamFromApi(excludedProviders);
+    if (!streamData?.sources?.length) break;
+    try {
+      return await buildPlan(streamData);
+    } catch (err) {
+      lastPlaylistError = err;
+      if (streamData.providerUsed && !excludedProviders.includes(streamData.providerUsed)) {
+        excludedProviders.push(streamData.providerUsed);
+      } else {
+        break;
+      }
+    }
+  }
+
+  const resolveSearch = new URLSearchParams({
+    slug: payload.animeSlug,
+    season: String(apiSeason),
+    episode: String(payload.episodeNumber),
+    audio: audioTrack,
+  });
+  if (payload.anilistId) resolveSearch.set('anilistId', String(payload.anilistId));
+  const fallbackRes = await fetchWithTimeout(`/api/stream/resolve?${resolveSearch.toString()}`, {
+    timeoutMs: 14_000,
+  });
+  const fallbackParsed = (await fallbackRes.json()) as SwStreamResponse;
+  if (fallbackRes.ok && fallbackParsed.sources?.length) {
+    return buildPlan(fallbackParsed);
+  }
+
+  if (lastPlaylistError instanceof Error) {
+    throw lastPlaylistError;
+  }
+  throw new Error('This episode is temporarily unavailable for offline download.');
 }
 
 async function tryStartEpisodeBgFetchInSw(
@@ -612,7 +659,7 @@ async function downloadEpisodeDirectInSw(
   if (missingKeyIndices.length > 0) {
     const keyRecords: StoredVideoSegment[] = [];
     for (const i of missingKeyIndices) {
-      const keyRes = await fetch(plan.keyUrls[i]);
+      const keyRes = await fetchWithTimeout(plan.keyUrls[i], { timeoutMs: 15_000 });
       if (!keyRes.ok) throw new Error('Unable to download stream decryption key.');
       const buf = await keyRes.arrayBuffer();
       totalBytes += buf.byteLength;
@@ -632,7 +679,7 @@ async function downloadEpisodeDirectInSw(
   if (missingMapIndices.length > 0) {
     const mapRecords: StoredVideoSegment[] = [];
     for (const i of missingMapIndices) {
-      const mapRes = await fetch(plan.mapUrls[i]);
+      const mapRes = await fetchWithTimeout(plan.mapUrls[i], { timeoutMs: 15_000 });
       if (!mapRes.ok) throw new Error('Unable to download stream initialization segment.');
       const buf = await mapRes.arrayBuffer();
       totalBytes += buf.byteLength;
@@ -655,6 +702,7 @@ async function downloadEpisodeDirectInSw(
   const initialCompleted = completedSegments;
   const initialExistingBytes = totalBytes;
   const controller = new AbortController();
+  let stoppedForForegroundOrCancel = false;
   let lastProgressAt = 0;
 
   const poolResult = await runAdaptiveSegmentPool<StoredVideoSegment>({
@@ -683,6 +731,7 @@ async function downloadEpisodeDirectInSw(
         self.clients.matchAll({ type: 'window', includeUncontrolled: true }),
       ]);
       if (!stillQueued || !shouldServiceWorkerTakeOverDownloads(windowClients)) {
+        stoppedForForegroundOrCancel = true;
         controller.abort();
         return;
       }
@@ -739,9 +788,12 @@ async function downloadEpisodeDirectInSw(
         });
       });
     },
+  }).catch((err) => {
+    if (stoppedForForegroundOrCancel) return null;
+    throw err;
   });
 
-  if (controller.signal.aborted || !(await getDownloadQueueJob(job.id))) {
+  if (!poolResult || controller.signal.aborted || !(await getDownloadQueueJob(job.id))) {
     return;
   }
   totalBytes = initialExistingBytes + poolResult.totalBytesAdded;
@@ -798,7 +850,7 @@ async function downloadMangaDirectInSw(
       chapterNumber: String(payload.chapter.chapterNumber),
     });
     if (payload.manga.alternativeTitle) query.set('altTitle', payload.manga.alternativeTitle);
-    const res = await fetch(`/api/manga/pages?${query.toString()}`);
+    const res = await fetchWithTimeout(`/api/manga/pages?${query.toString()}`, { timeoutMs: 15_000 });
     const json = (await res.json()) as {
       pages?: Array<{ pageNumber: number; imageUrl: string }>;
       error?: string;
@@ -827,7 +879,7 @@ async function downloadMangaDirectInSw(
           pg.imageUrl.startsWith('/') || pg.imageUrl.startsWith('blob:')
             ? pg.imageUrl
             : `/api/proxy?kind=image&url=${encodeURIComponent(pg.imageUrl)}`;
-        const r = await fetch(fetchUrl);
+        const r = await fetchWithTimeout(fetchUrl, { timeoutMs: 15_000 });
         if (!r.ok) throw new Error(`Page ${pg.pageNumber} failed (${r.status})`);
         const blob = await r.blob();
         return {
@@ -917,8 +969,21 @@ async function pumpDownloadQueueInSw(): Promise<void> {
         break;
       }
 
+      const episodeJobs = jobs.filter((j) => j.kind === 'episode');
+      const episodeQueueBlocked = hasBlockingSwTakeoverEpisode(episodeJobs);
+
       for (const job of jobs) {
-        if (job.phase === 'failed') continue;
+        if (job.kind === 'episode') {
+          if (episodeQueueBlocked || job.phase === 'failed') {
+            // Strict 1->10 sequential ordering: never skip past a failed or BackgroundFetch-active episode
+            break;
+          }
+          if (hasEarlierPausedEpisode(job, episodeJobs)) {
+            continue;
+          }
+        } else if (job.phase === 'failed') {
+          continue;
+        }
 
         const liveClients = await self.clients.matchAll({
           type: 'window',
@@ -1231,13 +1296,21 @@ self.addEventListener('backgroundfetchabort', (rawEvent) => {
     (async () => {
       const meta = await getBgFetchJob(event.registration.id);
       if (meta) {
-        await removeDownloadQueueJob(meta.queueJobId).catch(() => {});
         await removeBgFetchJob(event.registration.id).catch(() => {});
-        broadcastDownloadEvent({
-          type: 'bg_fetch_aborted',
-          queueJobId: meta.queueJobId,
-          targetKey: meta.targetKey,
-        });
+        const existingJob = await getDownloadQueueJob(meta.queueJobId).catch(() => null);
+        if (existingJob) {
+          await upsertDownloadQueueJob({
+            ...existingJob,
+            phase: 'paused',
+            bgFetchId: undefined,
+            updatedAt: Date.now(),
+          }).catch(() => {});
+          broadcastDownloadEvent({
+            type: 'bg_fetch_paused',
+            queueJobId: meta.queueJobId,
+            targetKey: meta.targetKey,
+          });
+        }
       }
     })()
   );

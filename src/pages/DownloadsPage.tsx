@@ -84,8 +84,8 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
       saving: 0,
       preparing: 0,
       paused: 1,
+      failed: 1,
       queued: 1,
-      failed: 2,
     };
     const sequenced = sortEpisodeQueueItems(
       Object.values(activeDownloads).map((item) => ({
@@ -94,7 +94,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
       }))
     );
     return sequenced.sort((a, b) => {
-      const rankDiff = (orderRank[a.phase] ?? 3) - (orderRank[b.phase] ?? 3);
+      const rankDiff = (orderRank[a.phase] ?? 2) - (orderRank[b.phase] ?? 2);
       if (rankDiff !== 0) return rankDiff;
       return 0;
     });

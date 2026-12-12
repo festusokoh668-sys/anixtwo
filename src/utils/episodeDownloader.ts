@@ -143,27 +143,82 @@ async function downloadViaClientFallback(options: EpisodeDownloadOptions): Promi
   const { animeTitle, anilistId, seasonNumber, episodeNumber, audioTrack = 'sub', signal, onProgress } = options;
 
   onProgress?.(null, 'preparing');
-  const params = new URLSearchParams({
-    title: animeTitle,
-    season: String(seasonNumber),
-    episode: String(episodeNumber),
-    audio: audioTrack,
-  });
-  if (anilistId) params.set('anilistId', String(anilistId));
+  const excludedProviders: string[] = [];
+  let chosenSource: { url: string; quality?: string; isM3U8?: boolean } | null = null;
+  let chosenReferer = '';
+  let resolvedParsed: { isMaster: boolean; urls: string[] } | null = null;
 
-  const res = await fetchWithBackgroundRetry(`/api/stream?${params.toString()}`, signal);
-  const data = (await res.json()) as StreamApiResponse;
-  if (!res.ok || !data.sources?.length) {
-    throw new Error('This episode is currently unavailable for download.');
+  for (let providerTry = 0; providerTry < 6; providerTry += 1) {
+    const params = new URLSearchParams({
+      title: animeTitle,
+      season: String(seasonNumber),
+      episode: String(episodeNumber),
+      audio: audioTrack,
+    });
+    if (anilistId) params.set('anilistId', String(anilistId));
+    if (excludedProviders.length > 0) params.set('exclude', excludedProviders.join(','));
+
+    const res = await fetchWithBackgroundRetry(`/api/stream?${params.toString()}`, signal);
+    const data = (await res.json()) as StreamApiResponse & { providerUsed?: string };
+    if (!res.ok || !data.sources?.length) {
+      break;
+    }
+
+    const referer = data.headers?.Referer || '';
+    for (const source of data.sources) {
+      const proxiedEntry = `/api/proxy?url=${encodeURIComponent(source.url)}${
+        referer ? `&referer=${encodeURIComponent(referer)}` : ''
+      }`;
+      if (!source.isM3U8 && !source.url.includes('.m3u8')) {
+        chosenSource = source;
+        chosenReferer = referer;
+        break;
+      }
+      try {
+        const manifestRes = await fetchWithBackgroundRetry(proxiedEntry, signal);
+        if (!manifestRes.ok) continue;
+        const rawManifestText = await manifestRes.text();
+        let parsed = parseRewrittenManifestUrls(rawManifestText);
+
+        if (isMasterHlsPlaylist(rawManifestText) || (parsed.isMaster && parsed.urls.length > 0)) {
+          const variants = parseMasterHlsVariants(rawManifestText);
+          const adaptiveQuality = resolveNetworkAdaptiveQuality(options.quality || 'auto');
+          const picked = pickPreferredMasterVariant(variants, adaptiveQuality);
+          const variantUrl = picked?.url || parsed.urls[0];
+          if (variantUrl) {
+            const variantRes = await fetchWithBackgroundRetry(variantUrl, signal);
+            if (!variantRes.ok) continue;
+            parsed = parseRewrittenManifestUrls(await variantRes.text());
+          }
+        }
+        if (parsed.urls.length > 0) {
+          chosenSource = source;
+          chosenReferer = referer;
+          resolvedParsed = parsed;
+          break;
+        }
+      } catch (err) {
+        if (signal?.aborted) throw err;
+      }
+    }
+
+    if (chosenSource) break;
+    if (data.providerUsed && !excludedProviders.includes(data.providerUsed)) {
+      excludedProviders.push(data.providerUsed);
+    } else {
+      break;
+    }
   }
 
-  const source = data.sources[0];
-  const referer = data.headers?.Referer || '';
-  const proxiedEntry = `/api/proxy?url=${encodeURIComponent(source.url)}${
-    referer ? `&referer=${encodeURIComponent(referer)}` : ''
+  if (!chosenSource) {
+    throw new Error('This episode is temporarily unavailable for download.');
+  }
+
+  const proxiedEntry = `/api/proxy?url=${encodeURIComponent(chosenSource.url)}${
+    chosenReferer ? `&referer=${encodeURIComponent(chosenReferer)}` : ''
   }`;
 
-  if (!source.isM3U8 && !source.url.includes('.m3u8')) {
+  if (!resolvedParsed) {
     onProgress?.(50, 'downloading');
     const directRes = await fetchWithBackgroundRetry(proxiedEntry, signal);
     if (!directRes.ok) throw new Error('Unable to download episode file.');
@@ -173,22 +228,7 @@ async function downloadViaClientFallback(options: EpisodeDownloadOptions): Promi
     return;
   }
 
-  const manifestRes = await fetchWithBackgroundRetry(proxiedEntry, signal);
-  if (!manifestRes.ok) throw new Error('Unable to fetch episode stream.');
-  const rawManifestText = await manifestRes.text();
-  let parsed = parseRewrittenManifestUrls(rawManifestText);
-
-  if (isMasterHlsPlaylist(rawManifestText) || (parsed.isMaster && parsed.urls.length > 0)) {
-    const variants = parseMasterHlsVariants(rawManifestText);
-    const adaptiveQuality = resolveNetworkAdaptiveQuality(options.quality || 'auto');
-    const picked = pickPreferredMasterVariant(variants, adaptiveQuality);
-    const variantUrl = picked?.url || parsed.urls[0];
-    if (variantUrl) {
-      const variantRes = await fetchWithBackgroundRetry(variantUrl, signal);
-      if (!variantRes.ok) throw new Error('Unable to fetch episode playlist.');
-      parsed = parseRewrittenManifestUrls(await variantRes.text());
-    }
-  }
+  const parsed = resolvedParsed;
 
   if (parsed.urls.length === 0) {
     throw new Error('No downloadable segments found for this episode.');

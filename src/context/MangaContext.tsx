@@ -10,6 +10,7 @@ import React, {
 import { MANGA_CATALOGUE } from '../data/mangaCatalog';
 import { useAuth } from './AuthContext';
 import { useLibrary } from './LibraryContext';
+import { settleAll } from '../lib/portableFetch';
 import {
   deleteMangaChapterById,
   deleteMangaReview,
@@ -230,7 +231,7 @@ export function MangaProvider({ children }: { children: React.ReactNode }) {
     }
 
     let cancelled = false;
-    void Promise.allSettled([
+    void settleAll([
       fetchMangaCatalogOverridesCached(),
       fetchMangaChaptersCached(),
       fetchMangaPagesCached(),
@@ -261,7 +262,7 @@ export function MangaProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     invalidateMangaCatalogCache();
     invalidateMangaChaptersAndPagesCache();
-    void Promise.allSettled([
+    void settleAll([
       fetchMangaCatalogOverridesCached(),
       fetchMangaChaptersCached(),
       fetchMangaPagesCached(),

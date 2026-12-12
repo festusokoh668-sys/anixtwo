@@ -75,6 +75,7 @@ export {
   clearDownloadQueueJobs,
   getBgFetchJob,
   getDownloadQueueJob,
+  getExistingEpisodeSegmentSummary,
   isIndexedDBAvailable,
   listBgFetchJobs,
   listDownloadQueueJobs,
@@ -451,106 +452,159 @@ async function resolveEpisodeStreamPlan(
   } = params;
   const apiSeason = streamSeasonNumber ?? seasonNumber;
 
-  const search = new URLSearchParams({
-    title: animeTitle,
-    season: String(apiSeason),
-    episode: String(episodeNumber),
-    audio: audioTrack,
-  });
-  if (anilistId) search.set('anilistId', String(anilistId));
-
-  let streamData: StreamApiResponse | null = null;
-  let streamOk = false;
-  try {
-    const streamRes = await fetchWithTimeout(`/api/stream?${search.toString()}`, {
-      signal,
-      timeoutMs: 12_000,
-    });
-    const parsed = (await streamRes.json()) as StreamApiResponse;
-    if (streamRes.ok && parsed.sources?.length) {
-      streamData = parsed;
-      streamOk = true;
-    }
-  } catch (err) {
-    if (signal?.aborted) throw err;
-  }
-
-  if (!streamOk || !streamData?.sources?.length) {
-    const resolveSearch = new URLSearchParams({
-      slug: animeSlug,
+  const fetchStreamFromApi = async (excludeProviders: string[]): Promise<StreamApiResponse | null> => {
+    const search = new URLSearchParams({
+      title: animeTitle,
       season: String(apiSeason),
       episode: String(episodeNumber),
       audio: audioTrack,
     });
-    if (anilistId) resolveSearch.set('anilistId', String(anilistId));
-    const fallbackRes = await fetchWithTimeout(`/api/stream/resolve?${resolveSearch.toString()}`, {
-      signal,
-      timeoutMs: 12_000,
-    });
-    const fallbackParsed = (await fallbackRes.json()) as StreamApiResponse;
-    if (!fallbackRes.ok || !fallbackParsed.sources?.length) {
-      throw new Error('This episode is temporarily unavailable for offline download.');
+    if (anilistId) search.set('anilistId', String(anilistId));
+    if (excludeProviders.length > 0) search.set('exclude', excludeProviders.join(','));
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const streamRes = await fetchWithTimeout(`/api/stream?${search.toString()}`, {
+          signal,
+          timeoutMs: 32_000,
+        });
+        const parsed = (await streamRes.json()) as StreamApiResponse;
+        if (streamRes.ok && parsed.sources?.length) {
+          return parsed;
+        }
+        if (streamRes.status === 400) {
+          break;
+        }
+      } catch (err) {
+        if (signal?.aborted) throw err;
+      }
     }
-    streamData = fallbackParsed;
-  }
-
-  const source = streamData.sources[0];
-  const referer = streamData.headers?.Referer || '';
-  const subtitles = (streamData.subtitles || []).slice(0, 4).map((sub) => ({
-    lang: sub.lang,
-    url: buildProxiedMediaUrl(sub.url, referer),
-  }));
-
-  const effectiveQuality = resolveNetworkAdaptiveQuality(quality);
-  const entryUrl = buildProxiedMediaUrl(source.url, referer);
-  const isHls = source.isM3U8 || source.url.includes('.m3u8');
-
-  if (!isHls) {
-    return {
-      isHls: false,
-      entryUrl,
-      resolvedQuality: source.quality || effectiveQuality,
-      subtitles,
-      keyUrls: [],
-      mapUrls: [],
-      segmentUrls: [],
-    };
-  }
-
-  const entryRes = await fetchWithTimeout(entryUrl, { signal, timeoutMs: 10_000 });
-  if (!entryRes.ok) throw new Error('Unable to load episode playlist for offline caching.');
-  let mediaManifestText = await entryRes.text();
-  let resolvedQuality = source.quality || effectiveQuality;
-
-  if (isMasterHlsPlaylist(mediaManifestText)) {
-    const variants = parseMasterHlsVariants(mediaManifestText);
-    const picked = pickPreferredMasterVariant(variants, effectiveQuality);
-    if (!picked) {
-      throw new Error('No playable stream quality found for offline download.');
-    }
-    if (picked.height > 0) {
-      resolvedQuality = `${picked.height}p`;
-    }
-    const variantRes = await fetchWithTimeout(picked.url, { signal, timeoutMs: 10_000 });
-    if (!variantRes.ok) throw new Error('Unable to load episode stream variant.');
-    mediaManifestText = await variantRes.text();
-  }
-
-  const extracted = rewriteMediaPlaylistForOffline(mediaManifestText);
-  if (extracted.segmentUrls.length === 0) {
-    throw new Error('No video segments found in episode stream.');
-  }
-
-  return {
-    isHls: true,
-    entryUrl,
-    resolvedQuality,
-    subtitles,
-    manifestText: extracted.offlineManifest,
-    keyUrls: extracted.keyUrls,
-    mapUrls: extracted.mapUrls,
-    segmentUrls: extracted.segmentUrls,
+    return null;
   };
+
+  const buildPlanForSingleSource = async (
+    source: { url: string; quality?: string; isM3U8?: boolean },
+    referer: string,
+    subtitles: Array<{ lang: string; url: string }>
+  ): Promise<ResolvedEpisodeStreamPlan> => {
+    const effectiveQuality = resolveNetworkAdaptiveQuality(quality);
+    const entryUrl = buildProxiedMediaUrl(source.url, referer);
+    const isHls = source.isM3U8 || source.url.includes('.m3u8');
+
+    if (!isHls) {
+      return {
+        isHls: false,
+        entryUrl,
+        resolvedQuality: source.quality || effectiveQuality,
+        subtitles,
+        keyUrls: [],
+        mapUrls: [],
+        segmentUrls: [],
+      };
+    }
+
+    const entryRes = await fetchWithTimeout(entryUrl, { signal, timeoutMs: 16_000 });
+    if (!entryRes.ok) throw new Error('Unable to load episode playlist for offline caching.');
+    let mediaManifestText = await entryRes.text();
+    let resolvedQuality = source.quality || effectiveQuality;
+
+    if (isMasterHlsPlaylist(mediaManifestText)) {
+      const variants = parseMasterHlsVariants(mediaManifestText);
+      const picked = pickPreferredMasterVariant(variants, effectiveQuality);
+      if (!picked) {
+        throw new Error('No playable stream quality found for offline download.');
+      }
+      if (picked.height > 0) {
+        resolvedQuality = `${picked.height}p`;
+      }
+      const variantRes = await fetchWithTimeout(picked.url, { signal, timeoutMs: 16_000 });
+      if (!variantRes.ok) throw new Error('Unable to load episode stream variant.');
+      mediaManifestText = await variantRes.text();
+    }
+
+    const extracted = rewriteMediaPlaylistForOffline(mediaManifestText);
+    if (extracted.segmentUrls.length === 0) {
+      throw new Error('No video segments found in episode stream.');
+    }
+
+    return {
+      isHls: true,
+      entryUrl,
+      resolvedQuality,
+      subtitles,
+      manifestText: extracted.offlineManifest,
+      keyUrls: extracted.keyUrls,
+      mapUrls: extracted.mapUrls,
+      segmentUrls: extracted.segmentUrls,
+    };
+  };
+
+  const buildPlanFromStreamData = async (
+    streamData: StreamApiResponse
+  ): Promise<ResolvedEpisodeStreamPlan> => {
+    const sources = streamData.sources || [];
+    const referer = streamData.headers?.Referer || '';
+    const subtitles = (streamData.subtitles || []).slice(0, 4).map((sub) => ({
+      lang: sub.lang,
+      url: buildProxiedMediaUrl(sub.url, referer),
+    }));
+
+    let lastSourceErr: unknown = null;
+    for (const source of sources) {
+      try {
+        return await buildPlanForSingleSource(source, referer, subtitles);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        lastSourceErr = err;
+      }
+    }
+    throw lastSourceErr instanceof Error
+      ? lastSourceErr
+      : new Error('Unable to load episode playlist for offline caching.');
+  };
+
+  const excludedProviders: string[] = [];
+  let lastPlaylistError: unknown = null;
+
+  for (let providerTry = 0; providerTry < 6; providerTry += 1) {
+    const streamData = await fetchStreamFromApi(excludedProviders);
+    if (!streamData?.sources?.length) {
+      break;
+    }
+    try {
+      return await buildPlanFromStreamData(streamData);
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      lastPlaylistError = err;
+      const usedProvider = (streamData as StreamApiResponse & { providerUsed?: string }).providerUsed;
+      if (usedProvider && !excludedProviders.includes(usedProvider)) {
+        excludedProviders.push(usedProvider);
+      } else {
+        break;
+      }
+    }
+  }
+
+  const resolveSearch = new URLSearchParams({
+    slug: animeSlug,
+    season: String(apiSeason),
+    episode: String(episodeNumber),
+    audio: audioTrack,
+  });
+  if (anilistId) resolveSearch.set('anilistId', String(anilistId));
+  const fallbackRes = await fetchWithTimeout(`/api/stream/resolve?${resolveSearch.toString()}`, {
+    signal,
+    timeoutMs: 14_000,
+  });
+  const fallbackParsed = (await fallbackRes.json()) as StreamApiResponse;
+  if (fallbackRes.ok && fallbackParsed.sources?.length) {
+    return buildPlanFromStreamData(fallbackParsed);
+  }
+
+  if (lastPlaylistError instanceof Error) {
+    throw lastPlaylistError;
+  }
+  throw new Error('This episode is temporarily unavailable for offline download.');
 }
 
 interface BackgroundFetchManagerLike {

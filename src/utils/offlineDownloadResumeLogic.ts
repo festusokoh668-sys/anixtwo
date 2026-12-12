@@ -50,11 +50,30 @@ const TRANSIENT_ERROR_PATTERNS = [
   /network\s*(error|request failed|connection|changed|io suspended)/i,
   /err_network/i,
   /err_internet_disconnected/i,
+  /err_connection/i,
+  /err_timed_out/i,
+  /err_name_not_resolved/i,
+  /net::err_/i,
   /the internet connection appears to be offline/i,
+  /aborterror/i,
   /fetch.*aborted/i,
+  /user aborted a request/i,
+  /signal is aborted/i,
+  /operation was aborted/i,
   /time(d)?\s*out/i,
   /returned (429|500|502|503|504)\b/i,
   /\((429|500|502|503|504)\)/i,
+];
+
+const RETRYABLE_STREAM_RESOLUTION_PATTERNS = [
+  /temporarily unavailable/i,
+  /currently unavailable/i,
+  /no playable stream/i,
+  /unable to load episode playlist/i,
+  /unable to load episode stream variant/i,
+  /unable to download episode/i,
+  /no video segments found/i,
+  /failed on /i,
 ];
 
 /**
@@ -77,6 +96,27 @@ export function isTransientBackgroundSuspensionError(
       : '';
 
   return TRANSIENT_ERROR_PATTERNS.some((re) => re.test(message));
+}
+
+/**
+ * Determines whether an episode download error is worth retrying automatically
+ * in-place before marking the episode failed at the head of the queue.
+ */
+export function isRetryableEpisodeDownloadError(
+  error: unknown,
+  context: ErrorClassificationContext
+): boolean {
+  if (context.abortedByUser) return false;
+  if (isTransientBackgroundSuspensionError(error, context)) return true;
+
+  const message =
+    error instanceof Error
+      ? `${error.name} ${error.message}`
+      : typeof error === 'string'
+      ? error
+      : '';
+
+  return RETRYABLE_STREAM_RESOLUTION_PATTERNS.some((re) => re.test(message));
 }
 
 /**
@@ -249,7 +289,6 @@ export function hasEarlierPausedEpisode<
   return allActiveItems.some((other) => {
     if (other.id === candidate.id) return false;
     if (other.animeSlug !== candidate.animeSlug) return false;
-    if (other.phase !== 'paused') return false;
     const otherSeason = other.seasonNumber ?? 1;
     const otherEp = other.episodeNumber ?? 0;
     return otherSeason < candSeason || (otherSeason === candSeason && otherEp < candEp);
@@ -269,8 +308,164 @@ export function hasBlockingActiveEpisode(
       d.phase === 'preparing' ||
       d.phase === 'downloading' ||
       d.phase === 'saving' ||
-      d.phase === 'background'
+      d.phase === 'background' ||
+      d.phase === 'failed'
   );
+}
+
+/**
+ * Used inside the Service Worker takeover pump (when no foreground window is visible):
+ * only OS BackgroundFetch ('background') or explicit 'failed' head jobs prevent the
+ * Service Worker from resuming the head episode in background.
+ */
+export function hasBlockingSwTakeoverEpisode(
+  activeEpisodeItems: ReadonlyArray<{ phase: DownloadQueuePhase }>
+): boolean {
+  return activeEpisodeItems.some(
+    (d) => d.phase === 'background' || d.phase === 'failed'
+  );
+}
+
+export interface PersistedDownloadJobLike {
+  id: string;
+  kind: 'episode' | 'manga' | 'novel' | 'novel_batch';
+  phase: DownloadQueuePhase;
+  progress: number;
+  title: string;
+  subtitle: string;
+  animeSlug?: string;
+  posterImage?: string;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  audioTrack?: 'sub' | 'dub';
+  quality?: string;
+  receivedBytes?: number;
+  estimatedTotalBytes?: number;
+  completedSegments?: number;
+  totalSegments?: number;
+  errorMessage?: string;
+  bgFetchId?: string;
+  payload: unknown;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
+ * Serializes active/queued download jobs synchronously for localStorage backup so
+ * older Android browsers that kill tabs/apps before IndexedDB flushes can still
+ * restore and auto-resume every download with its full payload.
+ */
+export function serializeQueueJobsMirror(jobs: readonly PersistedDownloadJobLike[]): string {
+  const sanitized = jobs.map((job) => {
+    if (
+      job.kind === 'manga' &&
+      job.payload &&
+      typeof job.payload === 'object' &&
+      'existingPages' in (job.payload as Record<string, unknown>)
+    ) {
+      const { existingPages: _drop, ...rest } = job.payload as Record<string, unknown>;
+      return { ...job, payload: rest };
+    }
+    return job;
+  });
+  return JSON.stringify(sanitized);
+}
+
+/**
+ * Safely parses stored queue mirror JSON from localStorage, filtering invalid items.
+ */
+export function parseQueueJobsMirror(raw: string | null): PersistedDownloadJobLike[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    const list: unknown[] = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object'
+      ? Object.values(parsed as Record<string, unknown>)
+      : [];
+
+    const valid: PersistedDownloadJobLike[] = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Partial<PersistedDownloadJobLike>;
+      if (typeof rec.id !== 'string' || !rec.id || !rec.kind || typeof rec.title !== 'string') {
+        continue;
+      }
+      valid.push({
+        id: rec.id,
+        kind: rec.kind,
+        phase: rec.phase || 'paused',
+        progress: typeof rec.progress === 'number' ? rec.progress : 0,
+        title: rec.title,
+        subtitle: typeof rec.subtitle === 'string' ? rec.subtitle : '',
+        animeSlug: rec.animeSlug,
+        posterImage: rec.posterImage,
+        seasonNumber: rec.seasonNumber,
+        episodeNumber: rec.episodeNumber,
+        audioTrack: rec.audioTrack,
+        quality: rec.quality,
+        receivedBytes: rec.receivedBytes,
+        estimatedTotalBytes: rec.estimatedTotalBytes,
+        completedSegments: rec.completedSegments,
+        totalSegments: rec.totalSegments,
+        errorMessage: rec.errorMessage,
+        bgFetchId: rec.bgFetchId,
+        payload: rec.payload ?? null,
+        createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : Date.now(),
+        updatedAt: typeof rec.updatedAt === 'number' ? rec.updatedAt : Date.now(),
+      });
+    }
+    return valid;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Reconciles IndexedDB download jobs with the synchronous localStorage mirror so
+ * jobs flushed before an app kill never lose their payload or progress, while
+ * fresher progress from IndexedDB / Service Worker wins cleanly.
+ */
+export function mergeRestoredDownloadJobs<T extends PersistedDownloadJobLike>(
+  idbJobs: readonly T[],
+  mirrorJobs: readonly T[]
+): T[] {
+  const byId = new Map<string, T>();
+
+  for (const job of mirrorJobs) {
+    byId.set(job.id, job);
+  }
+
+  for (const idbJob of idbJobs) {
+    const existing = byId.get(idbJob.id);
+    if (!existing) {
+      byId.set(idbJob.id, idbJob);
+      continue;
+    }
+
+    const preferIdbMeta = (idbJob.updatedAt || 0) >= (existing.updatedAt || 0);
+    const primary = preferIdbMeta ? idbJob : existing;
+    const secondary = preferIdbMeta ? existing : idbJob;
+
+    byId.set(idbJob.id, {
+      ...primary,
+      payload: idbJob.payload ?? existing.payload ?? null,
+      progress: Math.max(primary.progress || 0, secondary.progress || 0),
+      receivedBytes:
+        Math.max(primary.receivedBytes || 0, secondary.receivedBytes || 0) ||
+        primary.receivedBytes ||
+        secondary.receivedBytes,
+      completedSegments:
+        Math.max(primary.completedSegments || 0, secondary.completedSegments || 0) ||
+        primary.completedSegments ||
+        secondary.completedSegments,
+      totalSegments: primary.totalSegments || secondary.totalSegments,
+      estimatedTotalBytes: primary.estimatedTotalBytes || secondary.estimatedTotalBytes,
+      createdAt: Math.min(primary.createdAt || Date.now(), secondary.createdAt || Date.now()),
+    });
+  }
+
+  return sortEpisodeQueueItems(Array.from(byId.values()));
 }
 
 export interface OfflineStorageCategorySegment {

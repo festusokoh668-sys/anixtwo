@@ -28,6 +28,7 @@ import {
   ensureUserProfile,
   updateUserProfileData,
 } from '../lib/firestoreService';
+import { settleAll } from '../lib/portableFetch';
 import type {
   StudentVerificationRequest,
   StudentVerificationStatus,
@@ -368,7 +369,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      const [studentBadgeRes, studentReqRes] = await Promise.allSettled([
+      const [studentBadgeRes, studentReqRes] = await settleAll([
         getDoc(doc(db, 'verifiedStudents', user.uid)),
         getDoc(doc(db, 'studentVerifications', user.uid)),
       ]);

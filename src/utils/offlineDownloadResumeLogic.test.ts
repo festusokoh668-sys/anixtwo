@@ -7,9 +7,14 @@ import {
   computeResumedProgress,
   filterMissingIndices,
   hasBlockingActiveEpisode,
+  hasBlockingSwTakeoverEpisode,
   hasEarlierPausedEpisode,
+  isRetryableEpisodeDownloadError,
   isSoraBgFetchId,
   isTransientBackgroundSuspensionError,
+  mergeRestoredDownloadJobs,
+  parseQueueJobsMirror,
+  serializeQueueJobsMirror,
   shouldDeferAutoReloadForDownloads,
   shouldServiceWorkerTakeOverDownloads,
   sortEpisodeQueueItems,
@@ -200,11 +205,149 @@ test('offlineDownloadResumeLogic', async (t) => {
     ];
     assert.equal(hasBlockingActiveEpisode(midDownload), true);
 
+    // Failed episode 1 MUST block episode 2 from skipping ahead out of order
+    const failedHead = [
+      { id: 'op-1', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 1, phase: 'failed' as const },
+      { id: 'op-2', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 2, phase: 'queued' as const },
+    ];
+    assert.equal(hasBlockingActiveEpisode(failedHead), true);
+    assert.equal(hasEarlierPausedEpisode(failedHead[1], failedHead), true);
+
+    // Queued or downloading earlier episode 1 MUST also block episode 2 from skipping ahead
+    const downloadingHead = [
+      { id: 'op-1', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 1, phase: 'downloading' as const },
+      { id: 'op-2', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 2, phase: 'queued' as const },
+    ];
+    assert.equal(hasEarlierPausedEpisode(downloadingHead[1], downloadingHead), true);
+    assert.equal(
+      hasEarlierPausedEpisode(
+        { id: 'op-2', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 2, phase: 'queued' as const },
+        [
+          { id: 'op-1', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 1, phase: 'queued' as const },
+          { id: 'op-2', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 2, phase: 'queued' as const },
+        ]
+      ),
+      true
+    );
+
+    // SW takeover allows resuming abandoned foreground 'downloading'/'preparing'/'saving' jobs
+    // while respecting 'background' and 'failed' heads
+    assert.equal(hasBlockingSwTakeoverEpisode([{ phase: 'downloading' }]), false);
+    assert.equal(hasBlockingSwTakeoverEpisode([{ phase: 'preparing' }, { phase: 'queued' }]), false);
+    assert.equal(hasBlockingSwTakeoverEpisode([{ phase: 'paused' }]), false);
+    assert.equal(hasBlockingSwTakeoverEpisode([{ phase: 'background' }]), true);
+    assert.equal(hasBlockingSwTakeoverEpisode([{ phase: 'failed' }]), true);
+
     // Once Ep 1 is synchronously cleared from active state, Ep 2 unblocks immediately
     const afterCompletion = [
       { id: 'op-2', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 2, phase: 'queued' as const },
     ];
     assert.equal(hasBlockingActiveEpisode(afterCompletion), false);
     assert.equal(hasEarlierPausedEpisode(afterCompletion[0], afterCompletion), false);
+  });
+
+  await t.test('classifies retryable stream resolution errors and background aborts accurately', () => {
+    assert.equal(
+      isRetryableEpisodeDownloadError(
+        new Error('This episode is temporarily unavailable for offline download.'),
+        { isHidden: false, isOnline: true, abortedByUser: false }
+      ),
+      true
+    );
+    assert.equal(
+      isRetryableEpisodeDownloadError(
+        new Error('This episode is currently unavailable for download.'),
+        { isHidden: false, isOnline: true, abortedByUser: false }
+      ),
+      true
+    );
+    assert.equal(
+      isRetryableEpisodeDownloadError(
+        new Error('No playable stream quality found.'),
+        { isHidden: false, isOnline: true, abortedByUser: false }
+      ),
+      true
+    );
+    assert.equal(
+      isRetryableEpisodeDownloadError(
+        new Error('Unable to download episode right now.'),
+        { isHidden: false, isOnline: true, abortedByUser: false }
+      ),
+      true
+    );
+    assert.equal(
+      isTransientBackgroundSuspensionError(
+        new DOMException('The user aborted a request.', 'AbortError'),
+        { isHidden: false, isOnline: true, abortedByUser: false }
+      ),
+      true
+    );
+    assert.equal(
+      isRetryableEpisodeDownloadError(
+        new DOMException('The user aborted a request.', 'AbortError'),
+        { isHidden: false, isOnline: true, abortedByUser: true }
+      ),
+      false
+    );
+  });
+
+  await t.test('preserves full payloads across synchronous mirror serialization and IDB merge', () => {
+    const mirrorRaw = serializeQueueJobsMirror([
+      {
+        id: 'bleach::ep-2::sub',
+        kind: 'episode',
+        phase: 'queued',
+        progress: 0,
+        title: 'Bleach',
+        subtitle: 'S1 · Ep 2 (SUB)',
+        animeSlug: 'bleach',
+        seasonNumber: 1,
+        episodeNumber: 2,
+        payload: { episodeId: 'ep-2', animeTitle: 'Bleach', episodeNumber: 2 },
+        createdAt: 200,
+        updatedAt: 200,
+      },
+      {
+        id: 'bleach::ep-1::sub',
+        kind: 'episode',
+        phase: 'downloading',
+        progress: 24,
+        receivedBytes: 4_000_000,
+        title: 'Bleach',
+        subtitle: 'S1 · Ep 1 (SUB)',
+        animeSlug: 'bleach',
+        seasonNumber: 1,
+        episodeNumber: 1,
+        payload: { episodeId: 'ep-1', animeTitle: 'Bleach', episodeNumber: 1 },
+        createdAt: 100,
+        updatedAt: 300,
+      },
+    ]);
+
+    const parsedMirror = parseQueueJobsMirror(mirrorRaw);
+    assert.equal(parsedMirror.length, 2);
+
+    // Simulate Ep 1 flushed to IDB with higher progress while Ep 2 wasn't flushed before app kill
+    const merged = mergeRestoredDownloadJobs(
+      [
+        {
+          ...parsedMirror[1],
+          progress: 45,
+          receivedBytes: 9_000_000,
+          updatedAt: 500,
+          payload: null,
+        },
+      ],
+      parsedMirror
+    );
+
+    assert.deepEqual(
+      merged.map((j) => j.id),
+      ['bleach::ep-1::sub', 'bleach::ep-2::sub']
+    );
+    assert.equal(merged[0].progress, 45);
+    assert.equal(merged[0].receivedBytes, 9_000_000);
+    assert.ok(merged[0].payload);
+    assert.ok(merged[1].payload);
   });
 });

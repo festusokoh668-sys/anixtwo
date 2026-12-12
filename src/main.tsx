@@ -9,8 +9,24 @@ initPWAInstallListener();
 
 // Register Sora PWA service worker for offline caching without forced idle page reloads
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  let pendingReloadListenerAttached = false;
+  const triggerCleanReload = () => {
+    window.location.reload();
+  };
+
   registerSW({
     immediate: true,
+    onNeedReload() {
+      const win = window as Window & { __soraHasActiveDownloads?: boolean };
+      if (win.__soraHasActiveDownloads) {
+        if (!pendingReloadListenerAttached) {
+          pendingReloadListenerAttached = true;
+          window.addEventListener('sora-downloads-idle', triggerCleanReload, { once: true });
+        }
+        return;
+      }
+      triggerCleanReload();
+    },
     onRegisteredSW(_swUrl, registration) {
       window.addEventListener('online', () => {
         if (document.visibilityState === 'visible') {

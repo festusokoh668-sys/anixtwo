@@ -2,11 +2,9 @@ export interface FetchWithTimeoutInit extends RequestInit {
   timeoutMs?: number;
 }
 
-export interface SettledResult<T> {
-  status: 'fulfilled' | 'rejected';
-  value?: T;
-  reason?: unknown;
-}
+export type SettledResult<T> =
+  | { status: 'fulfilled'; value: T }
+  | { status: 'rejected'; reason: unknown };
 
 /**
  * Races a promise against a timeout without relying on modern-only APIs
@@ -112,12 +110,18 @@ export async function fetchWithTimeout(
  * Portable alternative to Promise.allSettled for older Android Chrome / WebViews
  * (Chrome < 76 / HTC Desire EYE).
  */
-export function settleAll<T>(promises: ReadonlyArray<Promise<T>>): Promise<SettledResult<T>[]> {
+export function settleAll<T extends readonly unknown[] | []>(
+  promises: T
+): Promise<{ -readonly [P in keyof T]: SettledResult<Awaited<T[P]>> }>;
+export function settleAll<T>(
+  promises: ReadonlyArray<T | PromiseLike<T>>
+): Promise<SettledResult<T>[]>;
+export function settleAll(promises: ReadonlyArray<unknown>): Promise<SettledResult<unknown>[]> {
   return Promise.all(
     promises.map((p) =>
       Promise.resolve(p).then(
-        (value): SettledResult<T> => ({ status: 'fulfilled', value }),
-        (reason): SettledResult<T> => ({ status: 'rejected', reason }),
+        (value): SettledResult<unknown> => ({ status: 'fulfilled', value }),
+        (reason): SettledResult<unknown> => ({ status: 'rejected', reason }),
       ),
     ),
   );

@@ -32,6 +32,7 @@ import {
   evaluateRemoteSyncDiff,
   type AppLiveSyncState,
 } from '../utils/liveSyncLogic';
+import { settleAll } from '../lib/portableFetch';
 import type {
   Anime,
   AppNotification,
@@ -304,7 +305,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       if (opts.refreshSettings) invalidateSiteSettingsCache();
       if (opts.refreshSources) invalidateVideoSourcesCache();
 
-      void Promise.allSettled([
+      void settleAll([
         opts.refreshCatalog ? fetchAnimeCatalogOverridesCached() : Promise.resolve(null),
         opts.refreshSettings ? fetchSiteCatalogSettingsCached() : Promise.resolve(null),
         opts.refreshSources ? fetchVideoSourcesCached() : Promise.resolve(null),
@@ -322,7 +323,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       });
     };
 
-    void Promise.allSettled([
+    void settleAll([
       fetchAnimeCatalogOverridesCached(),
       fetchSiteCatalogSettingsCached(),
       fetchVideoSourcesCached(),

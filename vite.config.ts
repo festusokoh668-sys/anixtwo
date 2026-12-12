@@ -111,6 +111,7 @@ export default defineConfig(() => {
       },
     },
     build: {
+      target: ['chrome64', 'edge79', 'firefox67', 'safari12'],
       rollupOptions: {
         output: {
           manualChunks(id) {

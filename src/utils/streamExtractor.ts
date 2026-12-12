@@ -64,10 +64,12 @@ const ENC_DEC_API = 'https://enc-dec.app/api';
 const ANILIST_GRAPHQL = 'https://graphql.anilist.co';
 
 const STREAM_CACHE_TTL_MS = 4 * 60 * 1000;
+const ANILIST_IDS_CACHE_TTL_MS = 15 * 60 * 1000;
 const MAX_STREAM_CACHE_ENTRIES = 120;
-const PROVIDER_STEP_TIMEOUT_MS = 5_000;
+const PROVIDER_STEP_TIMEOUT_MS = 8_000;
 
 const streamCache = new Map<string, { expiresAt: number; payload: StreamExtractionPayload }>();
+const anilistIdsCache = new Map<string, { expiresAt: number; value: AniListResolvedIds }>();
 const streamInFlight = new Map<
   string,
   Promise<{ status: number; body: Record<string, unknown> }>
@@ -200,6 +202,24 @@ async function resolveIdsFromAniList(
   anilistId?: number,
   seasonNum?: number
 ): Promise<AniListResolvedIds> {
+  const aniCacheKey = `${normalizeTitleForMatch(title)}::al=${anilistId || 0}::s=${seasonNum || 1}`;
+  const cachedAni = anilistIdsCache.get(aniCacheKey);
+  if (cachedAni && cachedAni.expiresAt > Date.now()) {
+    return cachedAni.value;
+  }
+
+  const saveAniCache = (value: AniListResolvedIds): AniListResolvedIds => {
+    if (anilistIdsCache.size >= MAX_STREAM_CACHE_ENTRIES) {
+      const oldest = anilistIdsCache.keys().next().value;
+      if (oldest !== undefined) anilistIdsCache.delete(oldest);
+    }
+    anilistIdsCache.set(aniCacheKey, {
+      expiresAt: Date.now() + ANILIST_IDS_CACHE_TTL_MS,
+      value,
+    });
+    return value;
+  };
+
   const titles: string[] = title ? [title] : [];
 
   // 1. Direct AniList ID lookup when season === 1 (or unspecified)
@@ -220,11 +240,11 @@ async function resolveIdsFromAniList(
       const media = data?.data?.Media;
       if (media) {
         const extraTitles = extractTitleVariants(media.title);
-        return {
+        return saveAniCache({
           anilistId: media.id || anilistId,
           malId: media.idMal || undefined,
           titles: Array.from(new Set([...titles, ...extraTitles])),
-        };
+        });
       }
     } catch {
       // fall through to title search
@@ -279,11 +299,11 @@ async function resolveIdsFromAniList(
           }
         }
         const extraTitles = extractTitleVariants(best.title);
-        return {
+        return saveAniCache({
           anilistId: best.id || anilistId,
           malId: best.idMal || undefined,
           titles: Array.from(new Set([...titles, ...extraTitles])),
-        };
+        });
       }
     } catch {
       // try next search variant
@@ -976,25 +996,68 @@ export async function extractAnimeStream(params: {
       requestedAudio === 'dub' ? ['dub', 'sub'] : ['sub'];
 
     for (const audioTry of audioOrder) {
-      for (const providerId of attemptOrder) {
+      const waves: StreamProviderId[][] = [];
+      if (requestedProvider && attemptOrder[0] === requestedProvider) {
+        waves.push([attemptOrder[0]]);
+        for (let i = 1; i < attemptOrder.length; i += 2) {
+          waves.push(attemptOrder.slice(i, i + 2));
+        }
+      } else {
+        for (let i = 0; i < attemptOrder.length; i += 2) {
+          waves.push(attemptOrder.slice(i, i + 2));
+        }
+      }
+
+      for (const wave of waves) {
+        if (wave.length === 1) {
+          const providerId = wave[0];
+          try {
+            const result = await resolveSingleProvider(
+              providerId,
+              resolvedIds,
+              titleVariants,
+              episodeNum,
+              audioTry
+            );
+            setBoundedStreamCache(cacheKey, result);
+            return {
+              status: 200,
+              body: result as unknown as Record<string, unknown>,
+            };
+          } catch (err) {
+            errors.push({
+              provider: providerId,
+              reason: err instanceof Error ? err.message : 'Extraction failed',
+            });
+          }
+          continue;
+        }
+
         try {
-          const result = await resolveSingleProvider(
-            providerId,
-            resolvedIds,
-            titleVariants,
-            episodeNum,
-            audioTry
+          const result = await Promise.any(
+            wave.map((providerId) =>
+              resolveSingleProvider(
+                providerId,
+                resolvedIds,
+                titleVariants,
+                episodeNum,
+                audioTry
+              ).catch((err) => {
+                errors.push({
+                  provider: providerId,
+                  reason: err instanceof Error ? err.message : 'Extraction failed',
+                });
+                throw err;
+              })
+            )
           );
           setBoundedStreamCache(cacheKey, result);
           return {
             status: 200,
             body: result as unknown as Record<string, unknown>,
           };
-        } catch (err) {
-          errors.push({
-            provider: providerId,
-            reason: err instanceof Error ? err.message : 'Extraction failed',
-          });
+        } catch {
+          // All providers in this wave failed — advance immediately to next wave
         }
       }
     }
