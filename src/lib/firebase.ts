@@ -1,5 +1,13 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
+  getAuth,
+  indexedDBLocalPersistence,
+  initializeAuth,
+  type Auth,
+} from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -70,8 +78,23 @@ function createFirestoreInstance(): Firestore {
   }
 }
 
+function createAuthInstance(): Auth {
+  try {
+    return initializeAuth(app, {
+      persistence: [
+        browserLocalPersistence,
+        indexedDBLocalPersistence,
+        browserSessionPersistence,
+      ],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(app);
+  }
+}
+
 export const db = createFirestoreInstance();
-export const auth = getAuth(app);
+export const auth = createAuthInstance();
 export const storage = getStorage(app);
 
 import { isOwnerAdminEmail, normalizeAdminEmail } from '../utils/adminAccessLogic';

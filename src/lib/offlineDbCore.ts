@@ -1,4 +1,9 @@
 import type { DownloadQueuePhase } from '../utils/offlineDownloadResumeLogic';
+import {
+  buildMangaPageStorageKey,
+  buildSegmentStorageKey,
+} from '../utils/offlineManifestLogic';
+import { settleAll } from './portableFetch';
 
 export const OFFLINE_DB_NAME = 'twintails_offline_v1';
 export const OFFLINE_DB_VERSION = 3;
@@ -10,6 +15,16 @@ export const STORE_MANGA_PAGES = 'mangaPages';
 export const STORE_NOVEL_CHAPTERS = 'novelChapters';
 export const STORE_DOWNLOAD_QUEUE = 'downloadQueue';
 export const STORE_BG_FETCH_JOBS = 'bgFetchJobs';
+
+export const VIDEO_SEGMENTS_CACHE_NAME = 'sora-video-segments-v1';
+export const MANGA_PAGES_CACHE_NAME = 'sora-manga-pages-v1';
+export const OFFLINE_VAULT_CACHE_NAME = 'sora-offline-vault-v1';
+
+const CACHE_SEG_ORIGIN = 'https://sora.local/__sora_seg/';
+const CACHE_PAGE_ORIGIN = 'https://sora.local/__sora_page/';
+const CACHE_VAULT_ORIGIN = 'https://sora.local/__sora_vault/';
+
+export type VaultCollectionKey = 'episodes' | 'manga' | 'novels' | 'queue';
 
 export interface OfflineSubtitleTrack {
   lang: string;
@@ -110,6 +125,7 @@ export interface PersistedDownloadJob {
   completedSegments?: number;
   totalSegments?: number;
   errorMessage?: string;
+  pausedByUser?: boolean;
   bgFetchId?: string;
   payload: unknown;
   createdAt: number;
@@ -164,7 +180,234 @@ export function isIndexedDBAvailable(): boolean {
   return typeof indexedDB !== 'undefined';
 }
 
-export function openOfflineDb(): Promise<IDBDatabase> {
+export function isCacheStorageAvailable(): boolean {
+  try {
+    return typeof caches !== 'undefined' && typeof caches.open === 'function';
+  } catch {
+    return false;
+  }
+}
+
+function buildEpisodeCachePrefix(episodeKey: string): string {
+  return `${CACHE_SEG_ORIGIN}${encodeURIComponent(episodeKey)}/`;
+}
+
+function buildSegmentCacheUrl(
+  episodeKey: string,
+  kind: 'seg' | 'key' | 'map' | 'direct',
+  index: number
+): string {
+  return `${buildEpisodeCachePrefix(episodeKey)}${kind}/${index}`;
+}
+
+function parseSegmentCacheUrl(
+  url: string
+): { episodeKey: string; kind: 'seg' | 'key' | 'map' | 'direct'; index: number } | null {
+  if (!url.startsWith(CACHE_SEG_ORIGIN)) return null;
+  const rest = url.slice(CACHE_SEG_ORIGIN.length);
+  const parts = rest.split('/');
+  if (parts.length !== 3) return null;
+  const [encodedKey, kind, idxStr] = parts;
+  if (kind !== 'seg' && kind !== 'key' && kind !== 'map' && kind !== 'direct') return null;
+  const index = Number(idxStr);
+  if (!Number.isFinite(index) || index < 0) return null;
+  try {
+    return {
+      episodeKey: decodeURIComponent(encodedKey),
+      kind,
+      index,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildChapterCachePrefix(chapterKey: string): string {
+  return `${CACHE_PAGE_ORIGIN}${encodeURIComponent(chapterKey)}/`;
+}
+
+function buildMangaPageCacheUrl(chapterKey: string, pageNumber: number): string {
+  return `${buildChapterCachePrefix(chapterKey)}${pageNumber}`;
+}
+
+function parseMangaPageCacheUrl(
+  url: string
+): { chapterKey: string; pageNumber: number } | null {
+  if (!url.startsWith(CACHE_PAGE_ORIGIN)) return null;
+  const rest = url.slice(CACHE_PAGE_ORIGIN.length);
+  const parts = rest.split('/');
+  if (parts.length !== 2) return null;
+  const [encodedKey, pageStr] = parts;
+  const pageNumber = Number(pageStr);
+  if (!Number.isFinite(pageNumber) || pageNumber < 0) return null;
+  try {
+    return {
+      chapterKey: decodeURIComponent(encodedKey),
+      pageNumber,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function buildVaultUrl(key: VaultCollectionKey): string {
+  return `${CACHE_VAULT_ORIGIN}${key}.json`;
+}
+
+const vaultChains = new Map<VaultCollectionKey, Promise<unknown>>();
+
+function enqueueVaultOp<T>(key: VaultCollectionKey, task: () => Promise<T>): Promise<T> {
+  const prev = vaultChains.get(key) || Promise.resolve();
+  const next = prev.catch(() => undefined).then(task);
+  vaultChains.set(key, next);
+  return next;
+}
+
+export async function readVaultCollection<T>(key: VaultCollectionKey): Promise<T[]> {
+  if (!isCacheStorageAvailable()) return [];
+  try {
+    const cache = await caches.open(OFFLINE_VAULT_CACHE_NAME);
+    const res = await cache.match(buildVaultUrl(key));
+    if (!res) return [];
+    const parsed = (await res.json()) as unknown;
+    if (Array.isArray(parsed)) return parsed as T[];
+    if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { items?: unknown }).items)) {
+      return (parsed as { items: T[] }).items;
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+export async function writeVaultCollection<T>(key: VaultCollectionKey, items: readonly T[]): Promise<void> {
+  if (!isCacheStorageAvailable()) return;
+  await enqueueVaultOp(key, async () => {
+    try {
+      const cache = await caches.open(OFFLINE_VAULT_CACHE_NAME);
+      const body = JSON.stringify({ updatedAt: Date.now(), items });
+      await cache.put(
+        buildVaultUrl(key),
+        new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+    } catch {
+      // Non-fatal fallback
+    }
+  });
+}
+
+async function upsertVaultRecord<T extends { id: string }>(
+  key: VaultCollectionKey,
+  record: T
+): Promise<void> {
+  if (!isCacheStorageAvailable()) return;
+  await enqueueVaultOp(key, async () => {
+    try {
+      const cache = await caches.open(OFFLINE_VAULT_CACHE_NAME);
+      const url = buildVaultUrl(key);
+      let current: T[] = [];
+      const existingRes = await cache.match(url);
+      if (existingRes) {
+        const parsed = (await existingRes.json().catch(() => null)) as
+          | T[]
+          | { items?: T[] }
+          | null;
+        if (Array.isArray(parsed)) current = parsed;
+        else if (parsed && Array.isArray(parsed.items)) current = parsed.items;
+      }
+      const next = current.filter((item) => item?.id !== record.id);
+      next.push(record);
+      await cache.put(
+        url,
+        new Response(JSON.stringify({ updatedAt: Date.now(), items: next }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+    } catch {
+      // Non-fatal fallback
+    }
+  });
+}
+
+export async function removeVaultRecordById(
+  key: VaultCollectionKey,
+  id: string
+): Promise<void> {
+  if (!isCacheStorageAvailable()) return;
+  await enqueueVaultOp(key, async () => {
+    try {
+      const cache = await caches.open(OFFLINE_VAULT_CACHE_NAME);
+      const url = buildVaultUrl(key);
+      const existingRes = await cache.match(url);
+      if (!existingRes) return;
+      const parsed = (await existingRes.json().catch(() => null)) as
+        | Array<{ id: string }>
+        | { items?: Array<{ id: string }> }
+        | null;
+      const current = Array.isArray(parsed)
+        ? parsed
+        : parsed && Array.isArray(parsed.items)
+        ? parsed.items
+        : [];
+      const next = current.filter((item) => item?.id !== id);
+      await cache.put(
+        url,
+        new Response(JSON.stringify({ updatedAt: Date.now(), items: next }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+    } catch {
+      // Non-fatal fallback
+    }
+  });
+}
+
+export async function removeVaultNovelBook(novelSlug: string): Promise<void> {
+  if (!isCacheStorageAvailable()) return;
+  await enqueueVaultOp('novels', async () => {
+    try {
+      const cache = await caches.open(OFFLINE_VAULT_CACHE_NAME);
+      const url = buildVaultUrl('novels');
+      const existingRes = await cache.match(url);
+      if (!existingRes) return;
+      const parsed = (await existingRes.json().catch(() => null)) as
+        | OfflineNovelChapterRecord[]
+        | { items?: OfflineNovelChapterRecord[] }
+        | null;
+      const current = Array.isArray(parsed)
+        ? parsed
+        : parsed && Array.isArray(parsed.items)
+        ? parsed.items
+        : [];
+      const next = current.filter((item) => item?.novelSlug !== novelSlug);
+      await cache.put(
+        url,
+        new Response(JSON.stringify({ updatedAt: Date.now(), items: next }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+    } catch {
+      // Non-fatal fallback
+    }
+  });
+}
+
+export async function clearAllOfflineCachesAndVault(): Promise<void> {
+  if (!isCacheStorageAvailable()) return;
+  await settleAll([
+    caches.delete(VIDEO_SEGMENTS_CACHE_NAME),
+    caches.delete(MANGA_PAGES_CACHE_NAME),
+    caches.delete(OFFLINE_VAULT_CACHE_NAME),
+  ]).catch(() => {});
+}
+
+function openOfflineDbOnce(): Promise<IDBDatabase> {
   if (!isIndexedDBAvailable()) {
     return Promise.reject(new Error('Offline storage (IndexedDB) is unavailable in this browser.'));
   }
@@ -178,13 +421,12 @@ export function openOfflineDb(): Promise<IDBDatabase> {
       settled = true;
       dbPromise = null;
       reject(new Error('Timed out opening offline storage database.'));
-    }, 6000);
+    }, 15_000);
 
     const clearTimer = () => clearTimeout(openTimer);
 
     req.onblocked = () => {
-      // Allow transient Page/ServiceWorker locks to settle within the 6000ms openTimer
-      // instead of failing immediately mid-handoff on older Android browsers.
+      // Allow transient Page/ServiceWorker locks to settle within openTimer
     };
 
     req.onupgradeneeded = () => {
@@ -234,7 +476,14 @@ export function openOfflineDb(): Promise<IDBDatabase> {
       clearTimer();
       const db = req.result;
       db.onversionchange = () => {
-        db.close();
+        try {
+          db.close();
+        } catch {
+          // ignore
+        }
+        dbPromise = null;
+      };
+      db.onclose = () => {
         dbPromise = null;
       };
       resolve(db);
@@ -249,6 +498,20 @@ export function openOfflineDb(): Promise<IDBDatabase> {
   });
 
   return dbPromise;
+}
+
+export async function openOfflineDb(): Promise<IDBDatabase> {
+  try {
+    return await openOfflineDbOnce();
+  } catch (err) {
+    dbPromise = null;
+    await new Promise((r) => setTimeout(r, 250));
+    try {
+      return await openOfflineDbOnce();
+    } catch {
+      throw err;
+    }
+  }
 }
 
 export function reqToPromise<T>(req: IDBRequest<T>): Promise<T> {
@@ -266,8 +529,38 @@ export function txDone(tx: IDBTransaction): Promise<void> {
   });
 }
 
+/**
+ * Persists video segments atomically into SimpleCache (`CacheStorage`) so large
+ * binary writes never contend with IndexedDB's LevelDB lock when the OS suspends
+ * or kills the app on older Android phones. Falls back to IndexedDB if CacheStorage
+ * is unavailable (e.g. non-HTTPS localhost contexts).
+ */
 export async function putVideoSegmentsBatch(segments: StoredVideoSegment[]): Promise<void> {
   if (segments.length === 0) return;
+
+  if (isCacheStorageAvailable()) {
+    const cache = await caches.open(VIDEO_SEGMENTS_CACHE_NAME);
+    const maxChunk = 6;
+    for (let start = 0; start < segments.length; start += maxChunk) {
+      const chunk = segments.slice(start, start + maxChunk);
+      await Promise.all(
+        chunk.map((seg) =>
+          cache.put(
+            buildSegmentCacheUrl(seg.episodeKey, seg.kind, seg.index),
+            new Response(seg.data, {
+              status: 200,
+              headers: {
+                'Content-Type': seg.mimeType || 'application/octet-stream',
+                'X-Sora-Byte-Length': String(seg.data.byteLength),
+              },
+            })
+          )
+        )
+      );
+    }
+    return;
+  }
+
   const db = await openOfflineDb();
   const maxChunk = 6;
   for (let start = 0; start < segments.length; start += maxChunk) {
@@ -281,61 +574,186 @@ export async function putVideoSegmentsBatch(segments: StoredVideoSegment[]): Pro
   }
 }
 
+export async function getVideoSegmentRecord(
+  episodeKey: string,
+  kind: 'seg' | 'key' | 'map' | 'direct',
+  index = 0
+): Promise<StoredVideoSegment | null> {
+  if (isCacheStorageAvailable()) {
+    try {
+      const cache = await caches.open(VIDEO_SEGMENTS_CACHE_NAME);
+      const cachedRes = await cache.match(buildSegmentCacheUrl(episodeKey, kind, index));
+      if (cachedRes) {
+        const data = await cachedRes.arrayBuffer();
+        if (data.byteLength > 0) {
+          return {
+            key: buildSegmentStorageKey(episodeKey, kind, index),
+            episodeKey,
+            kind,
+            index,
+            data,
+            mimeType: cachedRes.headers.get('content-type') || 'application/octet-stream',
+          };
+        }
+      }
+    } catch {
+      // Fall through to IndexedDB legacy lookup
+    }
+  }
+
+  if (!isIndexedDBAvailable()) return null;
+  const db = await openOfflineDb();
+  const tx = db.transaction(STORE_VIDEO_SEGMENTS, 'readonly');
+  const key = buildSegmentStorageKey(episodeKey, kind, index);
+  const record = await reqToPromise(tx.objectStore(STORE_VIDEO_SEGMENTS).get(key));
+  return (record as StoredVideoSegment) || null;
+}
+
 export async function getExistingEpisodeSegmentSummary(episodeKey: string): Promise<{
   segIndices: Set<number>;
   keyIndices: Set<number>;
   mapIndices: Set<number>;
+  hasDirect: boolean;
   totalBytes: number;
 }> {
   const segIndices = new Set<number>();
   const keyIndices = new Set<number>();
   const mapIndices = new Set<number>();
+  const seenKeys = new Set<string>();
+  let hasDirect = false;
   let totalBytes = 0;
 
-  if (!isIndexedDBAvailable()) {
-    return { segIndices, keyIndices, mapIndices, totalBytes };
+  if (isCacheStorageAvailable()) {
+    try {
+      const cache = await caches.open(VIDEO_SEGMENTS_CACHE_NAME);
+      const prefix = buildEpisodeCachePrefix(episodeKey);
+      const keys = await cache.keys();
+      const matching = keys.filter((req) => req.url.startsWith(prefix));
+
+      const batchSize = 12;
+      for (let i = 0; i < matching.length; i += batchSize) {
+        const slice = matching.slice(i, i + batchSize);
+        await Promise.all(
+          slice.map(async (req) => {
+            const parsed = parseSegmentCacheUrl(req.url);
+            if (!parsed) return;
+            const res = await cache.match(req);
+            if (!res) return;
+            const headerLen = Number(
+              res.headers.get('X-Sora-Byte-Length') || res.headers.get('content-length') || 0
+            );
+            const len =
+              Number.isFinite(headerLen) && headerLen > 0
+                ? headerLen
+                : (await res.arrayBuffer()).byteLength;
+            if (len <= 0) return;
+
+            const dedupeKey = `${parsed.kind}:${parsed.index}`;
+            seenKeys.add(dedupeKey);
+            totalBytes += len;
+            if (parsed.kind === 'seg') segIndices.add(parsed.index);
+            else if (parsed.kind === 'key') keyIndices.add(parsed.index);
+            else if (parsed.kind === 'map') mapIndices.add(parsed.index);
+            else if (parsed.kind === 'direct') hasDirect = true;
+          })
+        );
+      }
+    } catch {
+      // Continue cleanly to IndexedDB legacy scan
+    }
   }
 
-  const db = await openOfflineDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_VIDEO_SEGMENTS, 'readonly');
-    const index = tx.objectStore(STORE_VIDEO_SEGMENTS).index('by_episodeKey');
-    const req = index.openCursor(IDBKeyRange.only(episodeKey));
-    req.onsuccess = () => {
-      const cursor = req.result;
-      if (!cursor) {
-        resolve({ segIndices, keyIndices, mapIndices, totalBytes });
-        return;
-      }
-      const item = cursor.value as StoredVideoSegment | undefined;
-      const len = item?.data?.byteLength || 0;
-      if (item && len > 0) {
-        totalBytes += len;
-        if (item.kind === 'seg') segIndices.add(item.index);
-        else if (item.kind === 'key') keyIndices.add(item.index);
-        else if (item.kind === 'map') mapIndices.add(item.index);
-      }
-      cursor.continue();
-    };
-    req.onerror = () => reject(req.error || new Error('Failed to scan offline video segments.'));
-  });
+  if (!isIndexedDBAvailable()) {
+    return { segIndices, keyIndices, mapIndices, hasDirect, totalBytes };
+  }
+
+  try {
+    const db = await openOfflineDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_VIDEO_SEGMENTS, 'readonly');
+      const index = tx.objectStore(STORE_VIDEO_SEGMENTS).index('by_episodeKey');
+      const req = index.openCursor(IDBKeyRange.only(episodeKey));
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve();
+          return;
+        }
+        const item = cursor.value as StoredVideoSegment | undefined;
+        const len = item?.data?.byteLength || 0;
+        if (item && len > 0) {
+          const dedupeKey = `${item.kind}:${item.index}`;
+          if (!seenKeys.has(dedupeKey)) {
+            seenKeys.add(dedupeKey);
+            totalBytes += len;
+            if (item.kind === 'seg') segIndices.add(item.index);
+            else if (item.kind === 'key') keyIndices.add(item.index);
+            else if (item.kind === 'map') mapIndices.add(item.index);
+            else if (item.kind === 'direct') hasDirect = true;
+          }
+        }
+        cursor.continue();
+      };
+      req.onerror = () => reject(req.error || new Error('Failed to scan offline video segments.'));
+    });
+  } catch {
+    // Return CacheStorage summary even if IDB is temporarily locked
+  }
+
+  return { segIndices, keyIndices, mapIndices, hasDirect, totalBytes };
 }
 
 export async function deleteSegmentsByEpisodeKey(episodeKey: string): Promise<void> {
-  if (!isIndexedDBAvailable()) return;
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_VIDEO_SEGMENTS, 'readwrite');
-  const index = tx.objectStore(STORE_VIDEO_SEGMENTS).index('by_episodeKey');
-  const keys = await reqToPromise(index.getAllKeys(IDBKeyRange.only(episodeKey)));
-  const store = tx.objectStore(STORE_VIDEO_SEGMENTS);
-  for (const key of keys) {
-    store.delete(key);
+  if (isCacheStorageAvailable()) {
+    try {
+      const cache = await caches.open(VIDEO_SEGMENTS_CACHE_NAME);
+      const prefix = buildEpisodeCachePrefix(episodeKey);
+      const keys = await cache.keys();
+      const toDelete = keys.filter((req) => req.url.startsWith(prefix));
+      await Promise.all(toDelete.map((req) => cache.delete(req)));
+    } catch {
+      // Continue to IDB cleanup
+    }
   }
-  await txDone(tx);
+
+  if (!isIndexedDBAvailable()) return;
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORE_VIDEO_SEGMENTS, 'readwrite');
+    const index = tx.objectStore(STORE_VIDEO_SEGMENTS).index('by_episodeKey');
+    const keys = await reqToPromise(index.getAllKeys(IDBKeyRange.only(episodeKey)));
+    const store = tx.objectStore(STORE_VIDEO_SEGMENTS);
+    for (const key of keys) {
+      store.delete(key);
+    }
+    await txDone(tx);
+  } catch {
+    // Ignore IDB cleanup error when primary CacheStorage entries are removed
+  }
 }
 
 export async function putMangaPagesBatch(pages: StoredMangaPage[]): Promise<void> {
   if (pages.length === 0) return;
+
+  if (isCacheStorageAvailable()) {
+    const cache = await caches.open(MANGA_PAGES_CACHE_NAME);
+    await Promise.all(
+      pages.map((page) =>
+        cache.put(
+          buildMangaPageCacheUrl(page.chapterKey, page.pageNumber),
+          new Response(page.blob, {
+            status: 200,
+            headers: {
+              'Content-Type': page.mimeType || page.blob.type || 'image/jpeg',
+              'X-Sora-Byte-Length': String(page.blob.size),
+            },
+          })
+        )
+      )
+    );
+    return;
+  }
+
   const db = await openOfflineDb();
   const tx = db.transaction(STORE_MANGA_PAGES, 'readwrite');
   const store = tx.objectStore(STORE_MANGA_PAGES);
@@ -345,6 +763,58 @@ export async function putMangaPagesBatch(pages: StoredMangaPage[]): Promise<void
   await txDone(tx);
 }
 
+export async function getMangaPagesByChapterKey(chapterKey: string): Promise<StoredMangaPage[]> {
+  const byPageNumber = new Map<number, StoredMangaPage>();
+
+  if (isCacheStorageAvailable()) {
+    try {
+      const cache = await caches.open(MANGA_PAGES_CACHE_NAME);
+      const prefix = buildChapterCachePrefix(chapterKey);
+      const keys = await cache.keys();
+      const matching = keys.filter((req) => req.url.startsWith(prefix));
+      await Promise.all(
+        matching.map(async (req) => {
+          const parsed = parseMangaPageCacheUrl(req.url);
+          if (!parsed) return;
+          const res = await cache.match(req);
+          if (!res) return;
+          const blob = await res.blob();
+          if (!blob || blob.size <= 0) return;
+          byPageNumber.set(parsed.pageNumber, {
+            key: buildMangaPageStorageKey(chapterKey, parsed.pageNumber),
+            chapterKey,
+            pageNumber: parsed.pageNumber,
+            blob,
+            mimeType: res.headers.get('content-type') || blob.type || 'image/jpeg',
+          });
+        })
+      );
+    } catch {
+      // Fall through to legacy IDB lookup
+    }
+  }
+
+  if (isIndexedDBAvailable()) {
+    try {
+      const db = await openOfflineDb();
+      const tx = db.transaction(STORE_MANGA_PAGES, 'readonly');
+      const index = tx.objectStore(STORE_MANGA_PAGES).index('by_chapterKey');
+      const stored = (await reqToPromise(
+        index.getAll(IDBKeyRange.only(chapterKey))
+      )) as StoredMangaPage[];
+      for (const p of stored) {
+        if (p?.blob && p.blob.size > 0 && !byPageNumber.has(p.pageNumber)) {
+          byPageNumber.set(p.pageNumber, p);
+        }
+      }
+    } catch {
+      // Return cached pages if IDB fails
+    }
+  }
+
+  return Array.from(byPageNumber.values()).sort((a, b) => a.pageNumber - b.pageNumber);
+}
+
 export async function getExistingMangaPageSummary(chapterKey: string): Promise<{
   pageNumbers: Set<number>;
   totalBytes: number;
@@ -352,99 +822,228 @@ export async function getExistingMangaPageSummary(chapterKey: string): Promise<{
   const pageNumbers = new Set<number>();
   let totalBytes = 0;
 
+  if (isCacheStorageAvailable()) {
+    try {
+      const cache = await caches.open(MANGA_PAGES_CACHE_NAME);
+      const prefix = buildChapterCachePrefix(chapterKey);
+      const keys = await cache.keys();
+      const matching = keys.filter((req) => req.url.startsWith(prefix));
+      const batchSize = 12;
+      for (let i = 0; i < matching.length; i += batchSize) {
+        const slice = matching.slice(i, i + batchSize);
+        await Promise.all(
+          slice.map(async (req) => {
+            const parsed = parseMangaPageCacheUrl(req.url);
+            if (!parsed) return;
+            const res = await cache.match(req);
+            if (!res) return;
+            const headerLen = Number(
+              res.headers.get('X-Sora-Byte-Length') || res.headers.get('content-length') || 0
+            );
+            const len =
+              Number.isFinite(headerLen) && headerLen > 0
+                ? headerLen
+                : (await res.blob()).size;
+            if (len > 0 && !pageNumbers.has(parsed.pageNumber)) {
+              pageNumbers.add(parsed.pageNumber);
+              totalBytes += len;
+            }
+          })
+        );
+      }
+    } catch {
+      // Fall through to legacy IDB scan
+    }
+  }
+
   if (!isIndexedDBAvailable()) {
     return { pageNumbers, totalBytes };
   }
 
-  const db = await openOfflineDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_MANGA_PAGES, 'readonly');
-    const index = tx.objectStore(STORE_MANGA_PAGES).index('by_chapterKey');
-    const req = index.openCursor(IDBKeyRange.only(chapterKey));
-    req.onsuccess = () => {
-      const cursor = req.result;
-      if (!cursor) {
-        resolve({ pageNumbers, totalBytes });
-        return;
-      }
-      const page = cursor.value as StoredMangaPage | undefined;
-      if (page?.blob && page.blob.size > 0) {
-        pageNumbers.add(page.pageNumber);
-        totalBytes += page.blob.size;
-      }
-      cursor.continue();
-    };
-    req.onerror = () => reject(req.error || new Error('Failed to scan offline manga pages.'));
-  });
+  try {
+    const db = await openOfflineDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_MANGA_PAGES, 'readonly');
+      const index = tx.objectStore(STORE_MANGA_PAGES).index('by_chapterKey');
+      const req = index.openCursor(IDBKeyRange.only(chapterKey));
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve();
+          return;
+        }
+        const page = cursor.value as StoredMangaPage | undefined;
+        if (page?.blob && page.blob.size > 0 && !pageNumbers.has(page.pageNumber)) {
+          pageNumbers.add(page.pageNumber);
+          totalBytes += page.blob.size;
+        }
+        cursor.continue();
+      };
+      req.onerror = () => reject(req.error || new Error('Failed to scan offline manga pages.'));
+    });
+  } catch {
+    // Return CacheStorage summary even if IDB fails
+  }
+
+  return { pageNumbers, totalBytes };
 }
 
 export async function deletePagesByChapterKey(chapterKey: string): Promise<void> {
-  if (!isIndexedDBAvailable()) return;
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_MANGA_PAGES, 'readwrite');
-  const index = tx.objectStore(STORE_MANGA_PAGES).index('by_chapterKey');
-  const keys = await reqToPromise(index.getAllKeys(IDBKeyRange.only(chapterKey)));
-  const store = tx.objectStore(STORE_MANGA_PAGES);
-  for (const key of keys) {
-    store.delete(key);
+  if (isCacheStorageAvailable()) {
+    try {
+      const cache = await caches.open(MANGA_PAGES_CACHE_NAME);
+      const prefix = buildChapterCachePrefix(chapterKey);
+      const keys = await cache.keys();
+      const toDelete = keys.filter((req) => req.url.startsWith(prefix));
+      await Promise.all(toDelete.map((req) => cache.delete(req)));
+    } catch {
+      // Continue to IDB cleanup
+    }
   }
-  await txDone(tx);
+
+  if (!isIndexedDBAvailable()) return;
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORE_MANGA_PAGES, 'readwrite');
+    const index = tx.objectStore(STORE_MANGA_PAGES).index('by_chapterKey');
+    const keys = await reqToPromise(index.getAllKeys(IDBKeyRange.only(chapterKey)));
+    const store = tx.objectStore(STORE_MANGA_PAGES);
+    for (const key of keys) {
+      store.delete(key);
+    }
+    await txDone(tx);
+  } catch {
+    // Ignore IDB cleanup error
+  }
 }
 
 export async function saveEpisodeRecord(record: OfflineEpisodeRecord): Promise<void> {
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_EPISODES, 'readwrite');
-  tx.objectStore(STORE_EPISODES).put(record);
-  await txDone(tx);
+  // Always commit to the crash-proof Vault first so an OS kill during IDB flush never loses it
+  await upsertVaultRecord('episodes', record);
+  if (!isIndexedDBAvailable()) return;
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORE_EPISODES, 'readwrite');
+    tx.objectStore(STORE_EPISODES).put(record);
+    await txDone(tx);
+  } catch {
+    // Episode is safely preserved in CacheStorage Vault & segments cache; listOfflineEpisodes will heal IDB
+  }
 }
 
 export async function saveMangaChapterRecord(record: OfflineMangaChapterRecord): Promise<void> {
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_MANGA_CHAPTERS, 'readwrite');
-  tx.objectStore(STORE_MANGA_CHAPTERS).put(record);
-  await txDone(tx);
+  await upsertVaultRecord('manga', record);
+  if (!isIndexedDBAvailable()) return;
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORE_MANGA_CHAPTERS, 'readwrite');
+    tx.objectStore(STORE_MANGA_CHAPTERS).put(record);
+    await txDone(tx);
+  } catch {
+    // Manga chapter is preserved in CacheStorage Vault; listOfflineMangaChapters will heal IDB
+  }
+}
+
+export async function saveNovelChapterRecord(record: OfflineNovelChapterRecord): Promise<void> {
+  await upsertVaultRecord('novels', record);
+  if (!isIndexedDBAvailable()) return;
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORE_NOVEL_CHAPTERS, 'readwrite');
+    tx.objectStore(STORE_NOVEL_CHAPTERS).put(record);
+    await txDone(tx);
+  } catch {
+    // Novel chapter is preserved in CacheStorage Vault; listOfflineNovelChapters will heal IDB
+  }
 }
 
 export async function upsertDownloadQueueJob(job: PersistedDownloadJob): Promise<void> {
+  await upsertVaultRecord('queue', job);
   if (!isIndexedDBAvailable()) return;
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_DOWNLOAD_QUEUE, 'readwrite');
-  tx.objectStore(STORE_DOWNLOAD_QUEUE).put(job);
-  await txDone(tx);
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORE_DOWNLOAD_QUEUE, 'readwrite');
+    tx.objectStore(STORE_DOWNLOAD_QUEUE).put(job);
+    await txDone(tx);
+  } catch {
+    // Queue vault preserves job seamlessly
+  }
 }
 
 export async function getDownloadQueueJob(id: string): Promise<PersistedDownloadJob | null> {
-  if (!isIndexedDBAvailable()) return null;
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_DOWNLOAD_QUEUE, 'readonly');
-  const rec = await reqToPromise(tx.objectStore(STORE_DOWNLOAD_QUEUE).get(id));
-  return (rec as PersistedDownloadJob) || null;
+  if (isIndexedDBAvailable()) {
+    try {
+      const db = await openOfflineDb();
+      const tx = db.transaction(STORE_DOWNLOAD_QUEUE, 'readonly');
+      const rec = await reqToPromise(tx.objectStore(STORE_DOWNLOAD_QUEUE).get(id));
+      if (rec) return rec as PersistedDownloadJob;
+    } catch {
+      // Fallback to queue vault below
+    }
+  }
+  const vaultJobs = await readVaultCollection<PersistedDownloadJob>('queue');
+  return vaultJobs.find((j) => j.id === id) || null;
 }
 
 export async function listDownloadQueueJobs(): Promise<PersistedDownloadJob[]> {
-  if (!isIndexedDBAvailable()) return [];
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_DOWNLOAD_QUEUE, 'readonly');
-  const all = (await reqToPromise(
-    tx.objectStore(STORE_DOWNLOAD_QUEUE).getAll()
-  )) as PersistedDownloadJob[];
-  return all.sort((a, b) => a.createdAt - b.createdAt);
+  let idbJobs: PersistedDownloadJob[] = [];
+  if (isIndexedDBAvailable()) {
+    try {
+      const db = await openOfflineDb();
+      const tx = db.transaction(STORE_DOWNLOAD_QUEUE, 'readonly');
+      idbJobs = (await reqToPromise(
+        tx.objectStore(STORE_DOWNLOAD_QUEUE).getAll()
+      )) as PersistedDownloadJob[];
+    } catch {
+      idbJobs = [];
+    }
+  }
+
+  const vaultJobs = await readVaultCollection<PersistedDownloadJob>('queue');
+  if (idbJobs.length === 0 && vaultJobs.length === 0) return [];
+
+  const byId = new Map<string, PersistedDownloadJob>();
+  for (const j of vaultJobs) {
+    if (j?.id) byId.set(j.id, j);
+  }
+  for (const j of idbJobs) {
+    if (!j?.id) continue;
+    const prev = byId.get(j.id);
+    if (!prev || (j.updatedAt || 0) >= (prev.updatedAt || 0)) {
+      byId.set(j.id, {
+        ...j,
+        payload: j.payload ?? prev?.payload ?? null,
+      });
+    }
+  }
+
+  return Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt);
 }
 
 export async function removeDownloadQueueJob(id: string): Promise<void> {
+  await removeVaultRecordById('queue', id);
   if (!isIndexedDBAvailable()) return;
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_DOWNLOAD_QUEUE, 'readwrite');
-  tx.objectStore(STORE_DOWNLOAD_QUEUE).delete(id);
-  await txDone(tx);
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORE_DOWNLOAD_QUEUE, 'readwrite');
+    tx.objectStore(STORE_DOWNLOAD_QUEUE).delete(id);
+    await txDone(tx);
+  } catch {
+    // Non-fatal
+  }
 }
 
 export async function clearDownloadQueueJobs(): Promise<void> {
+  await writeVaultCollection('queue', []);
   if (!isIndexedDBAvailable()) return;
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_DOWNLOAD_QUEUE, 'readwrite');
-  tx.objectStore(STORE_DOWNLOAD_QUEUE).clear();
-  await txDone(tx);
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORE_DOWNLOAD_QUEUE, 'readwrite');
+    tx.objectStore(STORE_DOWNLOAD_QUEUE).clear();
+    await txDone(tx);
+  } catch {
+    // Non-fatal
+  }
 }
 
 export async function saveBgFetchJob(meta: BackgroundFetchJobMeta): Promise<void> {
@@ -509,26 +1108,66 @@ async function listDistinctIndexKeys(
   });
 }
 
+async function listDistinctCacheEpisodeKeys(): Promise<Set<string>> {
+  const keys = new Set<string>();
+  if (!isCacheStorageAvailable()) return keys;
+  try {
+    const cache = await caches.open(VIDEO_SEGMENTS_CACHE_NAME);
+    const reqs = await cache.keys();
+    for (const req of reqs) {
+      const parsed = parseSegmentCacheUrl(req.url);
+      if (parsed?.episodeKey) keys.add(parsed.episodeKey);
+    }
+  } catch {
+    // ignore
+  }
+  return keys;
+}
+
+async function listDistinctCacheChapterKeys(): Promise<Set<string>> {
+  const keys = new Set<string>();
+  if (!isCacheStorageAvailable()) return keys;
+  try {
+    const cache = await caches.open(MANGA_PAGES_CACHE_NAME);
+    const reqs = await cache.keys();
+    for (const req of reqs) {
+      const parsed = parseMangaPageCacheUrl(req.url);
+      if (parsed?.chapterKey) keys.add(parsed.chapterKey);
+    }
+  } catch {
+    // ignore
+  }
+  return keys;
+}
+
 /**
  * Measures bytes of in-progress or paused partial segments & manga pages currently
- * stored on disk in IndexedDB without double-counting completed records or loading
- * completed ArrayBuffers into RAM.
+ * stored on disk in CacheStorage + IndexedDB without double-counting completed records
+ * or loading completed ArrayBuffers into RAM.
  */
 export async function measureInProgressOfflineBytes(
   completedEpisodeIds: ReadonlySet<string>,
   completedChapterIds: ReadonlySet<string>
 ): Promise<{ partialEpisodeBytes: number; partialMangaBytes: number }> {
-  if (!isIndexedDBAvailable()) {
-    return { partialEpisodeBytes: 0, partialMangaBytes: 0 };
+  const allEpKeys = await listDistinctCacheEpisodeKeys();
+  const allChKeys = await listDistinctCacheChapterKeys();
+
+  if (isIndexedDBAvailable()) {
+    try {
+      const db = await openOfflineDb();
+      const [idbEpKeys, idbChKeys] = await Promise.all([
+        listDistinctIndexKeys(db, STORE_VIDEO_SEGMENTS, 'by_episodeKey'),
+        listDistinctIndexKeys(db, STORE_MANGA_PAGES, 'by_chapterKey'),
+      ]);
+      for (const k of idbEpKeys) allEpKeys.add(k);
+      for (const k of idbChKeys) allChKeys.add(k);
+    } catch {
+      // Continue with CacheStorage keys
+    }
   }
-  const db = await openOfflineDb();
-  const [segmentEpisodeKeys, pageChapterKeys] = await Promise.all([
-    listDistinctIndexKeys(db, STORE_VIDEO_SEGMENTS, 'by_episodeKey'),
-    listDistinctIndexKeys(db, STORE_MANGA_PAGES, 'by_chapterKey'),
-  ]);
 
   let partialEpisodeBytes = 0;
-  for (const epKey of segmentEpisodeKeys) {
+  for (const epKey of allEpKeys) {
     if (completedEpisodeIds.has(epKey)) continue;
     const summary = await getExistingEpisodeSegmentSummary(epKey).catch(() => null);
     if (summary && summary.totalBytes > 0) {
@@ -537,7 +1176,7 @@ export async function measureInProgressOfflineBytes(
   }
 
   let partialMangaBytes = 0;
-  for (const chKey of pageChapterKeys) {
+  for (const chKey of allChKeys) {
     if (completedChapterIds.has(chKey)) continue;
     const summary = await getExistingMangaPageSummary(chKey).catch(() => null);
     if (summary && summary.totalBytes > 0) {
@@ -547,4 +1186,3 @@ export async function measureInProgressOfflineBytes(
 
   return { partialEpisodeBytes, partialMangaBytes };
 }
-

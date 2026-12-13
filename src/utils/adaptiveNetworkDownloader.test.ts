@@ -147,4 +147,26 @@ describe('adaptiveNetworkDownloader', () => {
       `Expected aggregate multi-worker throughput > 10 MB/s, got ${Math.round(poolResult.speedBytesPerSec)}`
     );
   });
+
+  it('enforces dynamic segment worker cap when sharing bandwidth across parallel downloads', async () => {
+    let inFlight = 0;
+    let peak = 0;
+
+    const result = await runAdaptiveSegmentPool<number>({
+      indices: [0, 1, 2, 3, 4, 5],
+      getConnection: () => ({ online: true, effectiveType: '4g', downlinkMbps: 30 }),
+      getDynamicConcurrencyCap: () => 2,
+      fetchItem: async (segIndex) => {
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        await new Promise((r) => setTimeout(r, 15));
+        inFlight -= 1;
+        return { item: segIndex, byteLength: 100_000 };
+      },
+      onFlushBatch: async () => {},
+    });
+
+    assert.equal(result.completedCount, 6);
+    assert.equal(peak, 2);
+  });
 });

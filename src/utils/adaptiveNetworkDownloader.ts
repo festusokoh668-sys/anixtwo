@@ -340,6 +340,7 @@ export interface AdaptiveSegmentPoolOptions<T> {
   signal?: AbortSignal;
   initialSpeedBytesPerSec?: number;
   getConnection?: () => NetworkConnectionSnapshot;
+  getDynamicConcurrencyCap?: () => number | undefined;
   fetchItem: (
     segIndex: number,
     signal?: AbortSignal
@@ -366,6 +367,7 @@ export async function runAdaptiveSegmentPool<T>(
     signal,
     initialSpeedBytesPerSec,
     getConnection = readNavigatorConnection,
+    getDynamicConcurrencyCap,
     fetchItem,
     onFlushBatch,
     onProgress,
@@ -395,12 +397,21 @@ export async function runAdaptiveSegmentPool<T>(
   const pendingFlush: T[] = [];
   let flushChain: Promise<void> = Promise.resolve();
 
+  let flushError: unknown = null;
   const enqueueFlush = (force = false) => {
     const threshold = Math.max(1, currentProfile.flushBatchSize);
     if (!force && pendingFlush.length < threshold) return;
     if (pendingFlush.length === 0) return;
     const batch = pendingFlush.splice(0, pendingFlush.length);
-    flushChain = flushChain.then(() => onFlushBatch(batch));
+    flushChain = flushChain.then(async () => {
+      if (flushError !== null) return;
+      try {
+        await onFlushBatch(batch);
+      } catch (err) {
+        flushError = err;
+        if (fatalError === null) fatalError = err;
+      }
+    });
   };
 
   await new Promise<void>((resolve, reject) => {
@@ -411,8 +422,20 @@ export async function runAdaptiveSegmentPool<T>(
       }
       if (cursor >= indices.length && activeWorkers === 0) {
         enqueueFlush(true);
-        flushChain.then(() => resolve(), reject);
+        flushChain.then(() => {
+          if (flushError !== null) reject(flushError);
+          else resolve();
+        }, reject);
       }
+    };
+
+    const resolveTargetConcurrency = (profileSegConcurrency: number): number => {
+      const base = Math.max(1, profileSegConcurrency || 1);
+      const cap = getDynamicConcurrencyCap?.();
+      if (typeof cap === 'number' && Number.isFinite(cap) && cap >= 1) {
+        return Math.max(1, Math.min(base, Math.floor(cap)));
+      }
+      return base;
     };
 
     const spawnNeededWorkers = () => {
@@ -425,7 +448,7 @@ export async function runAdaptiveSegmentPool<T>(
         observedBytesPerSec: speedBytesPerSec,
         connection: getConnection(),
       });
-      const targetWorkers = Math.max(1, currentProfile.segmentConcurrency || 1);
+      const targetWorkers = resolveTargetConcurrency(currentProfile.segmentConcurrency);
 
       while (
         fatalError === null &&
@@ -445,8 +468,8 @@ export async function runAdaptiveSegmentPool<T>(
             observedBytesPerSec: speedBytesPerSec,
             connection: getConnection(),
           });
-          // Scale down naturally if active workers exceed narrowed network capacity
-          const allowedConcurrency = Math.max(1, currentProfile.segmentConcurrency || 1);
+          // Scale down naturally if active workers exceed narrowed network capacity or multi-download share
+          const allowedConcurrency = resolveTargetConcurrency(currentProfile.segmentConcurrency);
           if (activeWorkers > allowedConcurrency && cursor < indices.length) {
             break;
           }
@@ -518,6 +541,10 @@ export async function runAdaptiveSegmentPool<T>(
 
           if (!succeeded) {
             throw lastErr || new Error('Video segment download failed.');
+          }
+
+          if (completedMissing % 4 === 0) {
+            await new Promise((r) => setTimeout(r, 0));
           }
 
           // Re-check if network widened enough to launch additional workers

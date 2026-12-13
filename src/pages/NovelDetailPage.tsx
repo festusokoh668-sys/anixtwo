@@ -320,26 +320,27 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
             )}
 
             <div className="flex-1 space-y-4">
-              <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
-                <span className="px-2.5 py-0.5 rounded-md bg-madder-600/20 border border-madder-500/35 text-madder-300 uppercase">
-                  Novel
-                </span>
-                <span className="px-2.5 py-0.5 rounded-md bg-[#121B16]/75 border border-emerald-400/20 text-slate-300">
-                  {novel.status}
-                </span>
+              <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono">
+                <span className="text-madder-300 uppercase font-semibold">Novel</span>
+                <span className="text-slate-600">·</span>
+                <span className="text-slate-300">{novel.status}</span>
                 {novel.rating > 0 && (
-                  <span className="inline-flex items-center gap-1 text-amber-400">
-                    <Star className="w-3.5 h-3.5 fill-amber-400" />
-                    {novel.rating.toFixed(1)}
-                  </span>
+                  <>
+                    <span className="text-slate-600">·</span>
+                    <span className="inline-flex items-center gap-1 text-amber-400">
+                      <Star className="w-3.5 h-3.5 fill-amber-400" />
+                      {novel.rating.toFixed(1)}
+                    </span>
+                  </>
                 )}
+                <span className="text-slate-600">·</span>
                 <span className="text-slate-400">{novel.releaseYear}</span>
                 {novel.volumesCount > 0 && (
                   <span className="text-slate-400">· {novel.volumesCount} Volumes</span>
                 )}
                 {savedOfflineChapters.length > 0 && (
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
-                    {savedOfflineChapters.length} Saved Offline
+                  <span className="text-emerald-300">
+                    · {savedOfflineChapters.length} Saved Offline
                   </span>
                 )}
               </div>
@@ -368,16 +369,9 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                 {novel.synopsis}
               </p>
 
-              <div className="flex flex-wrap gap-2">
-                {novel.genres.map((genre) => (
-                  <span
-                    key={genre}
-                    className="px-2.5 py-1 rounded-lg bg-[#121B16]/75 border border-emerald-400/20 text-xs text-slate-300"
-                  >
-                    {genre}
-                  </span>
-                ))}
-              </div>
+              <p className="text-xs text-slate-400">
+                {novel.genres.join(' · ')}
+              </p>
 
               {/* Action Row */}
               <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -421,7 +415,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                       setLibraryStatus(novel.id, e.target.value as NovelLibraryStatus);
                     }
                   }}
-                  className="px-3.5 py-2.5 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-xs font-semibold text-slate-200 focus:outline-none focus:border-madder-500 cursor-pointer"
+                  className="px-0 py-1.5 rounded-none bg-transparent border-0 text-xs font-semibold text-madder-400 focus:outline-none cursor-pointer"
                 >
                   <option value="" className="bg-[#0A0F0D]">
                     + Add to Reading List
@@ -436,10 +430,10 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                 <button
                   type="button"
                   onClick={() => toggleBookmark(novel.id)}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-semibold transition-colors cursor-pointer ${
                     libraryEntry?.isBookmarked
-                      ? 'bg-madder-600/20 border-madder-500/50 text-madder-300'
-                      : 'bg-[#121B16]/75 border-emerald-400/20 text-slate-300 hover:bg-white/10'
+                      ? 'text-madder-300'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   <Bookmark
@@ -451,10 +445,10 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                 <button
                   type="button"
                   onClick={() => toggleFavorite(novel.id)}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-semibold transition-colors cursor-pointer ${
                     libraryEntry?.isFavorite
-                      ? 'bg-madder-600/20 border-madder-500/50 text-madder-300'
-                      : 'bg-[#121B16]/75 border-emerald-400/20 text-slate-300 hover:bg-white/10'
+                      ? 'text-madder-300'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
                   <Heart
@@ -467,7 +461,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                   <button
                     type="button"
                     onClick={() => onNavigate(`/anime/${novel.linkedAnimeSlug}`)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#121B16]/75 hover:bg-white/10 border border-emerald-400/20 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
                   >
                     <Play className="w-3.5 h-3.5" />
                     Watch Anime
@@ -478,7 +472,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                   <button
                     type="button"
                     onClick={() => onNavigate(`/manga/${novel.linkedMangaSlug}`)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#121B16]/75 hover:bg-white/10 border border-emerald-400/20 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
                   >
                     <BookOpen className="w-3.5 h-3.5" />
                     Read Manga
@@ -508,16 +502,16 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-4">
             {/* Source Switcher */}
             {isOnline && (
               <label className="relative inline-flex items-center">
-                <Globe className="w-3.5 h-3.5 text-slate-400 absolute left-3 pointer-events-none" />
+                <Globe className="w-3.5 h-3.5 text-slate-400 mr-1.5 pointer-events-none" />
                 <select
                   aria-label="Switch novel source"
                   value={selectedSourceOverride || activeSourceId}
                   onChange={(e) => setSelectedSourceOverride(e.target.value)}
-                  className="pl-8 pr-6 py-2 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-xs font-semibold text-white focus:outline-none focus:border-madder-500 cursor-pointer"
+                  className="px-0 py-1.5 rounded-none bg-transparent border-0 text-xs font-semibold text-white focus:outline-none cursor-pointer"
                 >
                   <option value="" className="bg-[#0A0F0D]">
                     Auto (Best Match)
@@ -532,20 +526,20 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
             )}
 
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={chapterQuery}
                 onChange={(e) => setChapterQuery(e.target.value)}
                 placeholder="Filter chapters..."
-                className="pl-8 pr-3 py-2 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-madder-500 w-44 sm:w-56"
+                className="pl-7 pr-2 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-madder-500 w-44 sm:w-56"
               />
             </div>
 
             <button
               type="button"
               onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#121B16]/75 hover:bg-white/10 border border-emerald-400/20 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
             >
               {sortOrder === 'asc' ? (
                 <>
@@ -564,20 +558,20 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
 
         {/* 100-Chapter Batch Offline Downloads Bar */}
         {!loadingChapters && chapterBatches.length > 0 && isOnline && (
-          <div className="rounded-xl border border-emerald-400/20 bg-[#0A0F0D] p-4 space-y-3">
+          <div className="border-y border-emerald-400/15 py-3.5 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Download className="w-4 h-4 text-madder-400" />
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-white">
-                  Offline Novel Packs (100 Chapters per Batch)
+                  Offline Packs
                 </h3>
               </div>
               <span className="text-[11px] font-mono text-slate-400 tabular-nums">
-                {savedOfflineChapters.length}/{chapters.length} chapters saved on device
+                {savedOfflineChapters.length}/{chapters.length} saved
               </span>
             </div>
 
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-4">
               {chapterBatches.map((batch) => {
                 const batchKey = buildNovelBatchDownloadKey(novel.slug, batch.batchIndex);
                 const activeBatch = getActiveDownload(batchKey);
@@ -614,12 +608,12 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                           ? `${batch.label} saved offline — open Downloads`
                           : `Download ${batch.label} (${batch.chapters.length} chapters) for offline reading`
                     }
-                    className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-mono transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-mono transition-colors cursor-pointer ${
                       activeBatch
-                        ? 'border-madder-500 bg-madder-600/20 text-madder-200'
+                        ? 'text-madder-300 font-semibold'
                         : allSaved
-                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                          : 'border-emerald-400/20 bg-[#121B16]/75 text-slate-200 hover:border-madder-500/60 hover:text-white'
+                          ? 'text-emerald-300 hover:text-emerald-200 font-semibold'
+                          : 'text-slate-300 hover:text-white'
                     }`}
                   >
                     {activeBatch ? (
@@ -653,9 +647,9 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
 
         {/* Loading Skeleton */}
         {loadingChapters && (
-          <div className="divide-y divide-white/[0.06] rounded-xl border border-emerald-400/20 bg-[#0A0F0D] animate-pulse">
+          <div className="divide-y divide-white/[0.06] animate-pulse">
             {Array.from({ length: 8 }).map((_, idx) => (
-              <div key={idx} className="h-14 px-4 flex items-center justify-between">
+              <div key={idx} className="h-14 px-2 flex items-center justify-between">
                 <div className="h-4 w-48 bg-white/10 rounded" />
                 <div className="h-4 w-16 bg-white/10 rounded" />
               </div>
@@ -663,40 +657,36 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
           </div>
         )}
 
-        {/* Graceful Error/Empty State — ZERO mock chapters */}
+        {/* Graceful Error/Empty State */}
         {!loadingChapters && chaptersLoadedOnce && chapters.length === 0 && (
-          <div className="rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] p-8 sm:p-10 text-center space-y-4">
+          <div className="py-10 text-center space-y-4">
             <AlertCircle className="w-9 h-9 text-madder-400 mx-auto" />
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <h3 className="font-display text-lg font-bold text-white">
-                Chapter currently unavailable from external sources
+                No chapters found
               </h3>
-              <p className="text-sm text-slate-400 max-w-md mx-auto">
-                No verified chapters were found on {activeSourceName} for this title. Switch to
-                another external source below or retry.
-              </p>
             </div>
             {isOnline && (
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+              <div className="flex flex-wrap items-center justify-center gap-4 pt-1">
                 <select
                   aria-label="Switch source"
                   value={selectedSourceOverride || activeSourceId}
                   onChange={(e) => setSelectedSourceOverride(e.target.value)}
-                  className="px-3.5 py-2 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-xs font-semibold text-white focus:outline-none focus:border-madder-500"
+                  className="px-0 py-1.5 rounded-none bg-transparent border-0 text-xs font-semibold text-white focus:outline-none cursor-pointer"
                 >
                   <option value="" className="bg-[#0A0F0D]">
                     Auto (All Sources)
                   </option>
                   {availableSources.map((src) => (
                     <option key={src.id} value={src.id} className="bg-[#0A0F0D]">
-                      Switch Source: {src.name}
+                      {src.name}
                     </option>
                   ))}
                 </select>
                 <button
                   type="button"
                   onClick={() => setReloadNonce((n) => n + 1)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   Retry
@@ -706,9 +696,9 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
           </div>
         )}
 
-        {/* Clean Vertical Chapter List (Ch. 1, Ch. 2, Ch. 3...) */}
+        {/* Clean Vertical Chapter List */}
         {!loadingChapters && filteredChapters.length > 0 && (
-          <div className="divide-y divide-white/[0.06] rounded-xl border border-emerald-400/20 bg-[#0A0F0D]/80 max-h-[680px] overflow-y-auto px-3 sm:px-5">
+          <div className="divide-y divide-white/[0.06] border-t border-emerald-400/15 max-h-[680px] overflow-y-auto">
             {filteredChapters.map((ch) => {
               const isCompleted = completedSet.has(ch.id);
               const isCurrent = progress?.chapterId === ch.id;

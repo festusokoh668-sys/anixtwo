@@ -54,14 +54,12 @@ export function StorageUsageCard({
     <section
       id="storage-usage-settings"
       aria-labelledby="storage-usage-heading"
-      className="rounded-2xl border border-emerald-500/25 bg-[#0A0F0D]/90 p-5 sm:p-6 space-y-5 text-left"
+      className="border-y border-emerald-400/15 py-5 space-y-5 text-left"
     >
       {/* Header & Total Space Consumed */}
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-        <div className="flex items-start gap-3.5 min-w-0">
-          <span className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0 mt-0.5">
-            <HardDrive className="w-5 h-5 text-emerald-400" />
-          </span>
+        <div className="flex items-start gap-3 min-w-0">
+          <HardDrive className="w-5 h-5 text-emerald-400 shrink-0 mt-1" />
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <h3
@@ -102,7 +100,7 @@ export function StorageUsageCard({
       {/* Segmented Usage Bar */}
       <div className="space-y-2">
         <div
-          className="h-2.5 w-full rounded-full bg-[#050706] border border-emerald-500/20 overflow-hidden flex"
+          className="h-2 w-full rounded-full bg-white/10 overflow-hidden flex"
           role="img"
           aria-label={`Offline storage usage breakdown: ${formatOfflineBytes(breakdown.totalOfflineBytes)} total`}
         >
@@ -140,14 +138,14 @@ export function StorageUsageCard({
       </div>
 
       {/* Category Breakdown Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
         {breakdown.segments.map((seg) => {
           const Icon =
             seg.key === 'episodes' ? Film : seg.key === 'manga' ? BookOpen : BookText;
           return (
             <div
               key={seg.key}
-              className="rounded-xl border border-emerald-400/15 bg-[#050706]/75 px-3.5 py-2.5 space-y-1.5"
+              className="py-1.5 border-b border-white/[0.06] sm:border-b-0 space-y-1"
             >
               <div className="flex items-center gap-2 min-w-0">
                 <span className={`w-2 h-2 rounded-full shrink-0 ${SEGMENT_DOT_CLASSES[seg.key]}`} />
@@ -168,17 +166,17 @@ export function StorageUsageCard({
       </div>
 
       {/* Quick-Action Footer */}
-      <div className="pt-2 border-t border-emerald-400/15 flex flex-wrap items-center justify-between gap-3">
+      <div className="pt-3 border-t border-emerald-400/15 flex flex-wrap items-center justify-between gap-4">
         <button
           type="button"
           onClick={onOpenDownloads}
-          className="px-3.5 py-2 rounded-xl border border-emerald-400/25 bg-[#121B16] hover:bg-[#18251E] text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+          className="p-0 bg-transparent border-0 text-xs font-semibold text-emerald-300 hover:text-white transition-colors cursor-pointer"
         >
           Manage Downloads
         </button>
 
         {confirmClear ? (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-3">
             <span className="text-xs text-amber-300 font-medium">
               Delete all offline files?
             </span>
@@ -187,7 +185,7 @@ export function StorageUsageCard({
               disabled={clearing}
               data-testid="storage-usage-confirm-clear-btn"
               onClick={handleConfirmClear}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 border-0 text-xs font-semibold text-white transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 disabled:opacity-50 border-0 text-xs font-semibold text-white transition-colors cursor-pointer"
             >
               {clearing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
               <span>{clearing ? 'Clearing...' : 'Confirm Clear All'}</span>
@@ -196,7 +194,7 @@ export function StorageUsageCard({
               type="button"
               disabled={clearing}
               onClick={() => setConfirmClear(false)}
-              className="px-3 py-2 rounded-xl border border-emerald-400/20 bg-transparent text-xs font-medium text-slate-300 hover:text-white transition-colors cursor-pointer"
+              className="p-0 bg-transparent border-0 text-xs font-medium text-slate-300 hover:text-white transition-colors cursor-pointer"
             >
               Cancel
             </button>
@@ -207,7 +205,7 @@ export function StorageUsageCard({
             disabled={!canClearCache || clearing}
             data-testid="storage-usage-clear-btn"
             onClick={() => setConfirmClear(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-45 disabled:hover:bg-amber-500/10 disabled:cursor-not-allowed text-xs font-semibold text-amber-200 hover:text-amber-100 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 disabled:opacity-45 disabled:cursor-not-allowed text-xs font-semibold text-amber-300 hover:text-amber-200 transition-colors cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>Clear All Cached Media</span>

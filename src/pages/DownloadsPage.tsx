@@ -9,7 +9,9 @@ import {
   Download,
   Film,
   HardDrive,
+  Pause,
   Play,
+  QrCode,
   RotateCcw,
   Smartphone,
   Star,
@@ -17,9 +19,10 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { QrVideoShareModal } from '../components/QrVideoShareModal';
 import { useLibrary } from '../context/LibraryContext';
 import { useOffline } from '../context/OfflineContext';
-import type { OfflineNovelChapterRecord } from '../lib/offlineStorage';
+import type { OfflineEpisodeRecord, OfflineNovelChapterRecord } from '../lib/offlineStorage';
 import {
   formatDownloadSpeed,
   formatMbSize,
@@ -31,9 +34,11 @@ import {
 } from '../utils/offlineDownloadResumeLogic';
 import { formatOfflineBytes } from '../utils/offlineManifestLogic';
 import { formatEtaDuration } from '../utils/adaptiveNetworkDownloader';
+import { parseQrShareCode } from '../utils/qrVideoShareLogic';
 
 interface DownloadsPageProps {
   onNavigate: (path: string) => void;
+  initialSearch?: string;
 }
 
 interface GroupedOfflineNovel {
@@ -45,7 +50,7 @@ interface GroupedOfflineNovel {
   totalBytes: number;
 }
 
-export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
+export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps) {
   const { catalog } = useLibrary();
   const {
     isOnline,
@@ -59,8 +64,13 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
     offlineNovelChapters,
     storageSummary,
     activeDownloads,
+    multiDownloadPreference,
+    effectiveMaxConcurrent,
+    setMultiDownloadPreference,
     openBatchDownloader,
     retryOfflineDownload,
+    pauseOfflineDownload,
+    pauseAllActiveDownloads,
     resumeAllPausedDownloads,
     cancelAllActiveDownloads,
     removeOfflineEpisode,
@@ -76,6 +86,35 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [expandedNovelSlugs, setExpandedNovelSlugs] = useState<Record<string, boolean>>({});
   const [showAllQueue, setShowAllQueue] = useState(false);
+  const [qrModalState, setQrModalState] = useState<{
+    open: boolean;
+    mode: 'send' | 'receive';
+    episode?: OfflineEpisodeRecord | null;
+    initialCode?: string | null;
+  }>({ open: false, mode: 'receive', episode: null, initialCode: null });
+
+  useEffect(() => {
+    const searchStr =
+      initialSearch !== undefined
+        ? initialSearch
+        : typeof window !== 'undefined'
+        ? window.location.search
+        : '';
+    if (!searchStr) return;
+    const params = new URLSearchParams(searchStr);
+    const parsed = parseQrShareCode(params.get('receive'));
+    if (parsed) {
+      setQrModalState({
+        open: true,
+        mode: 'receive',
+        episode: null,
+        initialCode: parsed,
+      });
+      if (typeof window !== 'undefined' && window.location.search.indexOf('receive=') !== -1) {
+        window.history.replaceState(window.history.state, '', '/downloads');
+      }
+    }
+  }, [initialSearch]);
 
   const activeList = useMemo(() => {
     const orderRank: Record<string, number> = {
@@ -93,10 +132,11 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
         createdAt: item.startedAt,
       }))
     );
-    return sequenced.sort((a, b) => {
+    const indexMap = new Map(sequenced.map((item, idx) => [item.id, idx]));
+    return [...sequenced].sort((a, b) => {
       const rankDiff = (orderRank[a.phase] ?? 2) - (orderRank[b.phase] ?? 2);
       if (rankDiff !== 0) return rankDiff;
-      return 0;
+      return (indexMap.get(a.id) ?? 0) - (indexMap.get(b.id) ?? 0);
     });
   }, [activeDownloads]);
 
@@ -127,6 +167,24 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
 
   const queuedOnlyList = useMemo(
     () => activeList.filter((d) => d.phase === 'queued'),
+    [activeList]
+  );
+
+  const hasPausableDownloads = useMemo(
+    () =>
+      activeList.some(
+        (d) =>
+          d.phase === 'queued' ||
+          d.phase === 'preparing' ||
+          d.phase === 'downloading' ||
+          d.phase === 'saving' ||
+          d.phase === 'background'
+      ),
+    [activeList]
+  );
+
+  const hasPausedDownloads = useMemo(
+    () => activeList.some((d) => d.phase === 'paused'),
     [activeList]
   );
 
@@ -219,40 +277,58 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
             </p>
           </div>
 
-          {totalSaved > 0 && (
-            <div className="flex items-center gap-2">
-              {confirmClearAll ? (
-                <>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() =>
+                setQrModalState({
+                  open: true,
+                  mode: 'receive',
+                  episode: null,
+                  initialCode: null,
+                })
+              }
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-emerald-400/25 bg-[#0A0F0D] hover:border-emerald-400/50 text-xs font-semibold text-emerald-300 hover:text-white transition-colors cursor-pointer"
+            >
+              <QrCode className="w-4 h-4" />
+              <span>Receive QR</span>
+            </button>
+
+            {totalSaved > 0 && (
+              <div className="flex items-center gap-2">
+                {confirmClearAll ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setConfirmClearAll(false);
+                        await clearAllOfflineDownloads();
+                      }}
+                      className="min-h-[44px] px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 text-xs font-semibold text-white cursor-pointer"
+                    >
+                      Confirm Clear All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearAll(false)}
+                      className="min-h-[44px] px-2 py-1.5 bg-transparent border-0 text-xs text-slate-300 hover:text-white cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
                   <button
                     type="button"
-                    onClick={async () => {
-                      setConfirmClearAll(false);
-                      await clearAllOfflineDownloads();
-                    }}
-                    className="px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 text-xs font-semibold text-white cursor-pointer"
+                    onClick={() => setConfirmClearAll(true)}
+                    className="min-h-[44px] inline-flex items-center gap-1.5 px-1 py-1.5 bg-transparent border-0 text-xs text-slate-400 hover:text-amber-300 transition-colors cursor-pointer"
                   >
-                    Confirm Clear All
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clear Storage</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearAll(false)}
-                    className="px-3 py-1.5 rounded-md border border-emerald-400/20 bg-transparent text-xs text-slate-300 hover:text-white cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClearAll(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-emerald-400/20 bg-transparent hover:border-amber-500/40 text-xs text-slate-400 hover:text-amber-300 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Clear Storage</span>
-                </button>
-              )}
-            </div>
-          )}
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* App & Device Storage Remaining Card */}
@@ -273,33 +349,25 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
             liveOfflineBytes
           );
           return (
-            <div className="rounded-xl border border-emerald-500/25 bg-[#0A0F0D]/80 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="pb-4 border-b border-emerald-400/15 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-3">
-                <span className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
-                  <HardDrive className="w-5 h-5 text-emerald-400" />
-                </span>
+                <HardDrive className="w-5 h-5 text-emerald-400 shrink-0" />
                 <div className="space-y-0.5">
-                  <h2 className="text-sm font-semibold text-white">App Storage Remaining</h2>
+                  <h2 className="text-sm font-semibold text-white">Storage Remaining</h2>
                   <p className="text-xs text-slate-300">
                     {ds.hasDeviceQuota && ds.availableBytes !== null ? (
                       <>
                         <span className="text-emerald-300 font-semibold">
                           {formatOfflineBytes(ds.availableBytes)} available
-                        </span>{' '}
-                        ({formatOfflineBytes(ds.effectiveUsageBytes ?? liveOfflineBytes)} used of{' '}
-                        {formatOfflineBytes(storageSummary.browserQuotaBytes || 0)} app quota
-                        {liveOfflineBytes > 0
-                          ? ` · ${formatOfflineBytes(liveOfflineBytes)} Sora offline`
-                          : ''}
-                        )
+                        </span>
+                        {' · '}
+                        {formatOfflineBytes(ds.effectiveUsageBytes ?? liveOfflineBytes)} /{' '}
+                        {formatOfflineBytes(storageSummary.browserQuotaBytes || 0)}
                       </>
                     ) : (
-                      <>
-                        Sora Two local library usage:{' '}
-                        <span className="text-emerald-300 font-semibold">
-                          {formatOfflineBytes(liveOfflineBytes)}
-                        </span>
-                      </>
+                      <span className="text-emerald-300 font-semibold">
+                        {formatOfflineBytes(liveOfflineBytes)} used
+                      </span>
                     )}
                   </p>
                 </div>
@@ -310,7 +378,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                     <span>Used</span>
                     <span>{ds.usedPercent}%</span>
                   </div>
-                  <div className="h-2 w-full rounded-full bg-emerald-950 overflow-hidden border border-emerald-500/20">
+                  <div className="h-1.5 w-full rounded-full bg-emerald-950 overflow-hidden">
                     <div
                       className="h-full bg-gradient-to-r from-emerald-500 to-madder-500 rounded-full transition-all duration-500"
                       style={{
@@ -326,17 +394,10 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
 
         {/* PWA Install Prompt Banner (shown whenever not running as installed PWA) */}
         {!isInstalled && (
-          <section className="rounded-xl border border-madder-500/35 bg-gradient-to-r from-madder-950/55 via-[#121B16] to-[#0A0F0D] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <span className="w-9 h-9 rounded-lg bg-madder-600/20 border border-madder-500/35 flex items-center justify-center shrink-0 mt-0.5">
-                <Smartphone className="w-4 h-4 text-madder-400" />
-              </span>
-              <div className="space-y-0.5">
-                <h2 className="text-sm font-semibold text-white">Install Sora App</h2>
-                <p className="text-xs text-slate-300">
-                  Required for offline episodes, manga, and novels.
-                </p>
-              </div>
+          <section className="pb-4 border-b border-madder-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <Smartphone className="w-4 h-4 text-madder-400 shrink-0" />
+              <h2 className="text-sm font-semibold text-white">Install Sora App</h2>
             </div>
             <button
               type="button"
@@ -344,15 +405,13 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                 if (isInstallable) {
                   void installPWA();
                 } else {
-                  openPWAGate(
-                    'Install the Sora Two app on your device to save and enjoy anime, manga, and novels offline.'
-                  );
+                  openPWAGate('Install the Sora Two app to save and watch offline.');
                 }
               }}
               className="inline-flex items-center justify-center gap-2 rounded-lg bg-madder-600 hover:bg-madder-500 px-4 py-2 text-xs font-semibold text-white transition-colors shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Install Sora Two App</span>
+              <span>Install App</span>
             </button>
           </section>
         )}
@@ -360,8 +419,19 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
         {/* Active Downloads Progress & Queue Details */}
         {activeList.length > 0 && (
           <section className="space-y-3" aria-label="Active downloads queue">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-emerald-400/15">
+              <div className="flex flex-wrap items-center gap-3">
+                {hasPausableDownloads && (
+                  <button
+                    type="button"
+                    onClick={pauseAllActiveDownloads}
+                    aria-label="Pause all downloads"
+                    className="inline-flex items-center gap-1.5 min-h-[44px] pr-1 bg-transparent border-0 text-xs font-semibold text-amber-300 hover:text-amber-200 cursor-pointer"
+                  >
+                    <Pause className="w-3.5 h-3.5 fill-current" />
+                    <span>Pause All</span>
+                  </button>
+                )}
                 <h2 className="text-xs font-mono uppercase tracking-wider text-madder-300 font-semibold">
                   Download Queue ({activeList.length})
                 </h2>
@@ -369,17 +439,38 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                   {activeList.filter((d) => d.phase === 'background' || d.phase === 'downloading' || d.phase === 'preparing' || d.phase === 'saving').length} active
                   {' · '}
                   {activeList.filter((d) => d.phase === 'queued').length} queued
-                  {activeList.some((d) => d.phase === 'paused')
+                  {hasPausedDownloads
                     ? ` · ${activeList.filter((d) => d.phase === 'paused').length} paused`
                     : ''}
                 </span>
               </div>
-              <div className="flex items-center gap-3">
-                {activeList.some((d) => d.phase === 'paused') && isOnline && (
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2" aria-label="Multi-download limit">
+                  <span className="text-[11px] font-mono text-slate-400">Speed Slots:</span>
+                  {(['auto', 1, 2, 3, 4] as const).map((opt) => {
+                    const isSelected = multiDownloadPreference === opt;
+                    const label = opt === 'auto' ? `Auto (${effectiveMaxConcurrent}x)` : `${opt}x`;
+                    return (
+                      <button
+                        key={String(opt)}
+                        type="button"
+                        onClick={() => setMultiDownloadPreference(opt)}
+                        className={`px-0.5 py-1 bg-transparent border-0 border-b-2 text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'border-madder-500 text-white'
+                            : 'border-transparent text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {hasPausedDownloads && isOnline && (
                   <button
                     type="button"
                     onClick={resumeAllPausedDownloads}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-madder-400 hover:text-madder-300 bg-transparent border-0 p-0 cursor-pointer"
+                    className="inline-flex items-center gap-1 min-h-[44px] text-xs font-semibold text-madder-400 hover:text-madder-300 bg-transparent border-0 p-0 cursor-pointer"
                   >
                     <Play className="w-3 h-3 fill-current" />
                     <span>Resume All</span>
@@ -389,7 +480,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                   <button
                     type="button"
                     onClick={cancelAllActiveDownloads}
-                    className="text-xs font-medium text-slate-400 hover:text-amber-300 bg-transparent border-0 p-0 cursor-pointer"
+                    className="min-h-[44px] text-xs font-medium text-slate-400 hover:text-amber-300 bg-transparent border-0 p-0 cursor-pointer"
                   >
                     Cancel All
                   </button>
@@ -397,7 +488,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
               </div>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="divide-y divide-white/[0.06]">
               {visibleQueueList.map((dl) => {
                 const speedLabel = formatDownloadSpeed(dl.speedBytesPerSec);
                 const etaLabel = formatEtaDuration(dl.etaSeconds);
@@ -409,20 +500,51 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                   dl.totalSegments && dl.totalSegments > 1
                     ? `${dl.completedSegments ?? 0}/${dl.totalSegments} segments`
                     : '';
+                const canPauseItem =
+                  dl.phase === 'queued' ||
+                  dl.phase === 'preparing' ||
+                  dl.phase === 'downloading' ||
+                  dl.phase === 'saving' ||
+                  dl.phase === 'background';
 
                 return (
                   <div
                     key={dl.id}
-                    className={`rounded-xl border px-3.5 py-3 flex items-center justify-between gap-3.5 bg-[#0A0F0D] ${
-                      dl.phase === 'failed' || dl.phase === 'paused'
-                        ? 'border-amber-500/35'
-                        : dl.phase === 'queued'
-                        ? 'border-emerald-400/15 opacity-90'
-                        : 'border-emerald-400/30'
+                    className={`py-3 flex items-center justify-between gap-2.5 ${
+                      dl.phase === 'queued' ? 'opacity-90' : ''
                     }`}
                   >
+                    {/* Left-hand side Pause / Resume / Retry control */}
+                    <div className="flex items-center shrink-0">
+                      {canPauseItem ? (
+                        <button
+                          type="button"
+                          onClick={() => pauseOfflineDownload(dl.id)}
+                          aria-label={`Pause download for ${dl.title}`}
+                          title="Pause download"
+                          className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center bg-transparent border-0 text-slate-300 hover:text-amber-300 cursor-pointer"
+                        >
+                          <Pause className="w-4 h-4 fill-current" />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => retryOfflineDownload(dl.id)}
+                          aria-label={`${dl.phase === 'paused' ? 'Resume' : 'Retry'} download for ${dl.title}`}
+                          title={dl.phase === 'paused' ? 'Resume download' : 'Retry download'}
+                          className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center bg-transparent border-0 text-amber-300 hover:text-amber-200 cursor-pointer"
+                        >
+                          {dl.phase === 'paused' ? (
+                            <Play className="w-4 h-4 fill-current" />
+                          ) : (
+                            <RotateCcw className="w-4 h-4" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+
                     {/* Thumbnail */}
-                    <div className="w-11 h-15 rounded-lg overflow-hidden bg-[#121B16] shrink-0 hidden xs:block sm:block">
+                    <div className="w-11 h-15 rounded-md overflow-hidden bg-[#121B16] shrink-0 hidden xs:block sm:block">
                       {dl.posterImage ? (
                         <img
                           src={dl.posterImage}
@@ -458,9 +580,9 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                           {dl.phase === 'queued'
                             ? 'Queued'
                             : dl.phase === 'preparing'
-                            ? 'Preparing...'
+                            ? `Preparing ${dl.progress}%`
                             : dl.phase === 'saving'
-                            ? 'Saving...'
+                            ? 'Saving'
                             : dl.phase === 'paused'
                             ? `Paused · ${dl.progress}%`
                             : dl.phase === 'failed'
@@ -481,7 +603,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                               : 'bg-madder-500'
                           }`}
                           style={{
-                            width: `${dl.phase === 'queued' ? 0 : Math.max(4, dl.progress)}%`,
+                            width: `${dl.phase === 'queued' ? 0 : dl.progress}%`,
                           }}
                         />
                       </div>
@@ -492,10 +614,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                           <span className="inline-flex items-center gap-1 text-amber-300/90 truncate">
                             <AlertCircle className="w-3 h-3 shrink-0" />
                             <span className="truncate">
-                              {dl.errorMessage ||
-                                (dl.phase === 'paused'
-                                  ? 'Paused while away — auto-resumes on return.'
-                                  : 'Download interrupted.')}
+                              {dl.errorMessage || (dl.phase === 'paused' ? 'Paused' : 'Interrupted')}
                             </span>
                           </span>
                         ) : dl.phase === 'queued' ? (
@@ -526,28 +645,13 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1 shrink-0">
-                      {(dl.phase === 'failed' || dl.phase === 'paused') && (
-                        <button
-                          type="button"
-                          onClick={() => retryOfflineDownload(dl.id)}
-                          aria-label={`${dl.phase === 'paused' ? 'Resume' : 'Retry'} download for ${dl.title}`}
-                          title={dl.phase === 'paused' ? 'Resume download' : 'Retry download'}
-                          className="p-1.5 rounded-md bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/30 text-amber-300 cursor-pointer"
-                        >
-                          {dl.phase === 'paused' ? (
-                            <Play className="w-3.5 h-3.5 fill-current" />
-                          ) : (
-                            <RotateCcw className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      )}
+                    <div className="flex items-center shrink-0">
                       <button
                         type="button"
                         onClick={() => cancelOfflineDownload(dl.id)}
                         aria-label={`Cancel download for ${dl.title}`}
                         title="Remove from queue"
-                        className="p-1.5 bg-transparent border-0 text-slate-400 hover:text-white cursor-pointer"
+                        className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center bg-transparent border-0 text-slate-400 hover:text-white cursor-pointer"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -560,7 +664,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
               <button
                 type="button"
                 onClick={() => setShowAllQueue((prev) => !prev)}
-                className="w-full py-2 rounded-lg border border-emerald-400/20 bg-[#0A0F0D] hover:bg-[#121B16] text-xs font-medium text-emerald-200 hover:text-white transition-colors cursor-pointer"
+                className="w-full py-2 bg-transparent border-0 text-xs font-medium text-emerald-300 hover:text-white transition-colors cursor-pointer"
               >
                 {showAllQueue
                   ? 'Show Fewer Queued Episodes'
@@ -627,11 +731,11 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {offlineEpisodes.map((ep) => (
                 <div
                   key={ep.id}
-                  className="rounded-xl border border-emerald-400/15 bg-[#0A0F0D] p-3.5 flex items-center gap-3.5"
+                  className="pb-4 border-b border-white/[0.06] flex items-center gap-3.5"
                 >
                   <div className="w-16 h-22 rounded-lg overflow-hidden bg-[#121B16] shrink-0">
                     {ep.posterImage ? (
@@ -657,7 +761,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                     <p className="text-[11px] font-mono text-slate-400">
                       {ep.audioTrack.toUpperCase()} · {ep.quality} · {formatOfflineBytes(ep.totalBytes)}
                     </p>
-                    <div className="pt-1.5 flex items-center gap-3">
+                    <div className="pt-1.5 flex flex-wrap items-center gap-2.5">
                       <button
                         type="button"
                         onClick={() =>
@@ -667,16 +771,33 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                             ep.audioTrack
                           )
                         }
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
+                        className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
                         <span>Watch Offline</span>
                       </button>
                       <button
                         type="button"
+                        onClick={() =>
+                          setQrModalState({
+                            open: true,
+                            mode: 'send',
+                            episode: ep,
+                            initialCode: null,
+                          })
+                        }
+                        aria-label={`Share ${ep.animeTitle} Episode ${ep.episodeNumber} via QR`}
+                        title="Share via QR code"
+                        className="min-h-[44px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-white/10 bg-transparent text-xs font-medium text-emerald-300 hover:text-white hover:border-emerald-400/40 cursor-pointer"
+                      >
+                        <QrCode className="w-3.5 h-3.5" />
+                        <span>Send QR</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => void removeOfflineEpisode(ep.id)}
                         aria-label={`Remove ${ep.animeTitle} Episode ${ep.episodeNumber}`}
-                        className="p-1.5 bg-transparent border-0 text-slate-400 hover:text-amber-400 cursor-pointer"
+                        className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center bg-transparent border-0 text-slate-400 hover:text-amber-400 cursor-pointer"
                         title="Remove from device"
                       >
                         <Trash2 className="w-4 h-4" />
@@ -703,11 +824,11 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {offlineChapters.map((ch) => (
                 <div
                   key={ch.id}
-                  className="rounded-xl border border-emerald-400/15 bg-[#0A0F0D] p-3.5 flex items-center gap-3.5"
+                  className="pb-4 border-b border-white/[0.06] flex items-center gap-3.5"
                 >
                   <div className="w-16 h-22 rounded-lg overflow-hidden bg-[#121B16] shrink-0">
                     {ch.coverImage ? (
@@ -788,7 +909,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
               return (
                 <div
                   key={book.novelSlug}
-                  className="rounded-xl border border-emerald-400/15 bg-[#0A0F0D] overflow-hidden"
+                  className="pb-4 border-b border-white/[0.06]"
                 >
                   <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="flex items-center gap-3.5 min-w-0">
@@ -845,7 +966,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                             [book.novelSlug]: !prev[book.novelSlug],
                           }))
                         }
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-emerald-400/20 bg-[#121B16]/75 hover:bg-[#0F3827]/80 text-xs font-medium text-slate-200 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-1 py-1.5 bg-transparent border-0 text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
                       >
                         <span>Chapters</span>
                         {expanded ? (
@@ -928,11 +1049,11 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
               {otherAnimeToDownload.map((anime) => (
                 <article
                   key={anime.id}
-                  className="rounded-xl border border-emerald-400/15 bg-[#0A0F0D] overflow-hidden flex flex-col"
+                  className="flex flex-col"
                 >
                   <div className="relative aspect-[3/4] w-full bg-[#121B16] overflow-hidden">
                     <button
@@ -986,7 +1107,7 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
                     <button
                       type="button"
                       onClick={() => openBatchDownloader(anime)}
-                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#121B16] hover:bg-madder-600 border border-emerald-400/25 hover:border-madder-500 py-1.5 text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 bg-transparent border-0 p-0 text-xs font-semibold text-emerald-300 hover:text-madder-300 transition-colors cursor-pointer self-start"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>Download</span>
@@ -998,6 +1119,22 @@ export function DownloadsPage({ onNavigate }: DownloadsPageProps) {
           </section>
         )}
       </div>
+
+      <QrVideoShareModal
+        open={qrModalState.open}
+        mode={qrModalState.mode}
+        episode={qrModalState.episode}
+        initialCode={qrModalState.initialCode}
+        onClose={() =>
+          setQrModalState({ open: false, mode: 'receive', episode: null, initialCode: null })
+        }
+        onReceiveComplete={async () => {
+          await refreshOfflineIndex();
+        }}
+        onWatchOffline={(ep) =>
+          handleOpenEpisodeOffline(ep.animeSlug, ep.episodeId, ep.audioTrack)
+        }
+      />
     </main>
   );
 }

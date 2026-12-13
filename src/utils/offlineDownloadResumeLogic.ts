@@ -137,9 +137,20 @@ export function filterMissingIndices(
   return missing;
 }
 
+export const MAX_AUTO_REQUEUE_ATTEMPTS = 2;
+
+/**
+ * Returns bounded backoff delay before retrying a transient stream interruption, or null
+ * once automatic retries are exhausted so downloads never loop infinitely.
+ */
+export function getAutoRequeueDelayMs(attemptIndex: number): number | null {
+  if (attemptIndex >= MAX_AUTO_REQUEUE_ATTEMPTS) return null;
+  return attemptIndex <= 0 ? 2500 : 5000;
+}
+
 /**
  * Computes resumed progress % and estimated total bytes from already-persisted
- * segments so the progress bar resumes smoothly from partial IndexedDB data.
+ * segments so the progress bar starts smoothly at 0% and advances without jumping.
  */
 export function computeResumedProgress(
   completedCount: number,
@@ -147,10 +158,13 @@ export function computeResumedProgress(
   accumulatedBytes: number
 ): { progress: number; estimatedTotalBytes?: number } {
   if (totalCount <= 0) {
-    return { progress: 3 };
+    return { progress: 0 };
   }
   const clampedDone = Math.max(0, Math.min(completedCount, totalCount));
-  const progress = Math.min(97, Math.max(3, Math.round((clampedDone / totalCount) * 96)));
+  if (clampedDone === 0) {
+    return { progress: 0 };
+  }
+  const progress = Math.min(97, Math.max(1, Math.round((clampedDone / totalCount) * 97)));
   const avgPerUnit = clampedDone > 0 && accumulatedBytes > 0 ? accumulatedBytes / clampedDone : 0;
   const estimatedTotalBytes = avgPerUnit > 0 ? Math.round(avgPerUnit * totalCount) : undefined;
   return { progress, estimatedTotalBytes };
@@ -275,14 +289,92 @@ export function sortEpisodeQueueItems<T extends SortableEpisodeQueueItem>(
   });
 }
 
+export type MultiDownloadPreference = 'auto' | 1 | 2 | 3 | 4;
+
 /**
- * Checks whether an earlier episode in the same anime series is still paused
- * so queued later episodes wait in strict 1 -> 2 -> ... -> 10 order instead of skipping ahead.
+ * Parses a stored multi-download concurrency preference safely.
+ */
+export function parseMultiDownloadPreference(
+  raw: string | null | undefined
+): MultiDownloadPreference {
+  if (!raw || raw === 'auto') return 'auto';
+  const num = Number(raw);
+  if (num === 1 || num === 2 || num === 3 || num === 4) return num;
+  return 'auto';
+}
+
+/**
+ * Resolves the active multi-download episode concurrency limit from user preference,
+ * network throughput tier, and device RAM constraints.
+ */
+export function resolveMultiDownloadConcurrencyLimit(
+  preference: MultiDownloadPreference,
+  options: {
+    online: boolean;
+    profileEpisodeConcurrency: number;
+    saveData?: boolean;
+    effectiveMbps?: number;
+    deviceMemoryGb?: number;
+  }
+): number {
+  if (!options.online) return 0;
+  if (preference !== 'auto') {
+    return Math.max(1, Math.min(4, Math.round(preference)));
+  }
+  if (
+    options.saveData ||
+    (options.effectiveMbps !== undefined && options.effectiveMbps < 0.8)
+  ) {
+    return 1;
+  }
+  if (options.deviceMemoryGb !== undefined && options.deviceMemoryGb <= 2) {
+    return 2;
+  }
+  if (options.profileEpisodeConcurrency >= 3) {
+    return 3;
+  }
+  return 2;
+}
+
+/**
+ * Splits total segment worker bandwidth cleanly across concurrently downloading
+ * episodes so parallel downloads saturate the connection without starving RAM on
+ * older Android devices.
+ */
+export function computePerEpisodeSegmentCap(
+  activeEpisodes: number,
+  deviceSegmentBudget: number,
+  deviceMemoryGb?: number
+): number | undefined {
+  const safeBudget = Math.max(1, deviceSegmentBudget || 1);
+  if (activeEpisodes <= 1) {
+    if (deviceMemoryGb !== undefined && deviceMemoryGb <= 2) {
+      return Math.min(4, safeBudget);
+    }
+    return undefined;
+  }
+  const safeActive = Math.max(1, activeEpisodes);
+  const ramCappedTotal =
+    deviceMemoryGb !== undefined && deviceMemoryGb <= 2
+      ? Math.min(4, Math.max(2, safeBudget))
+      : Math.max(safeActive * 2, safeBudget);
+  return Math.max(2, Math.floor(ramCappedTotal / safeActive));
+}
+
+/**
+ * Checks whether an earlier episode in the same anime series blocks a queued candidate.
+ * When `allowParallelActive` is true (multi-download mode), earlier episodes already running
+ * ('preparing' | 'downloading' | 'saving') allow the next episode to download alongside them
+ * while still strictly blocking if an earlier episode is 'paused', 'failed', 'queued', or 'background'.
  */
 export function hasEarlierPausedEpisode<
   TCand extends SortableEpisodeQueueItem & { phase: DownloadQueuePhase },
   TOther extends SortableEpisodeQueueItem & { phase: DownloadQueuePhase } = TCand
->(candidate: TCand, allActiveItems: readonly TOther[]): boolean {
+>(
+  candidate: TCand,
+  allActiveItems: readonly TOther[],
+  allowParallelActive = false
+): boolean {
   if (!candidate.animeSlug) return false;
   const candSeason = candidate.seasonNumber ?? 1;
   const candEp = candidate.episodeNumber ?? 0;
@@ -291,26 +383,46 @@ export function hasEarlierPausedEpisode<
     if (other.animeSlug !== candidate.animeSlug) return false;
     const otherSeason = other.seasonNumber ?? 1;
     const otherEp = other.episodeNumber ?? 0;
-    return otherSeason < candSeason || (otherSeason === candSeason && otherEp < candEp);
+    const isEarlier =
+      otherSeason < candSeason || (otherSeason === candSeason && otherEp < candEp);
+    if (!isEarlier) return false;
+    if (!allowParallelActive) return true;
+    return (
+      other.phase === 'paused' ||
+      other.phase === 'failed' ||
+      other.phase === 'queued' ||
+      other.phase === 'background'
+    );
   });
 }
 
 /**
- * Determines whether the episode queue can immediately launch the next queued episode.
- * Ensures strict 1-at-a-time sequential execution while guaranteeing immediate handoff
- * once the preceding episode is removed from active state upon completion or cancellation.
+ * Determines whether active episode slots are full given `maxConcurrent`.
+ * BackgroundFetch ('background') stays exclusive; in single-slot mode any failed head
+ * blocks immediately, whereas in multi-download mode up to `maxConcurrent` active slots run
+ * while per-anime ordering is enforced via `hasEarlierPausedEpisode(..., true)`.
  */
 export function hasBlockingActiveEpisode(
-  activeEpisodeItems: ReadonlyArray<{ phase: DownloadQueuePhase }>
+  activeEpisodeItems: ReadonlyArray<{ phase: DownloadQueuePhase }>,
+  maxConcurrent = 1
 ): boolean {
-  return activeEpisodeItems.some(
-    (d) =>
-      d.phase === 'preparing' ||
-      d.phase === 'downloading' ||
-      d.phase === 'saving' ||
-      d.phase === 'background' ||
-      d.phase === 'failed'
-  );
+  if (maxConcurrent <= 1) {
+    return activeEpisodeItems.some(
+      (d) =>
+        d.phase === 'preparing' ||
+        d.phase === 'downloading' ||
+        d.phase === 'saving' ||
+        d.phase === 'background' ||
+        d.phase === 'failed'
+    );
+  }
+  if (activeEpisodeItems.some((d) => d.phase === 'background')) {
+    return true;
+  }
+  const activeCount = activeEpisodeItems.filter(
+    (d) => d.phase === 'preparing' || d.phase === 'downloading' || d.phase === 'saving'
+  ).length;
+  return activeCount >= maxConcurrent;
 }
 
 /**
@@ -344,6 +456,7 @@ export interface PersistedDownloadJobLike {
   completedSegments?: number;
   totalSegments?: number;
   errorMessage?: string;
+  pausedByUser?: boolean;
   bgFetchId?: string;
   payload: unknown;
   createdAt: number;
@@ -409,6 +522,7 @@ export function parseQueueJobsMirror(raw: string | null): PersistedDownloadJobLi
         completedSegments: rec.completedSegments,
         totalSegments: rec.totalSegments,
         errorMessage: rec.errorMessage,
+        pausedByUser: rec.pausedByUser === true ? true : undefined,
         bgFetchId: rec.bgFetchId,
         payload: rec.payload ?? null,
         createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : Date.now(),
@@ -461,6 +575,7 @@ export function mergeRestoredDownloadJobs<T extends PersistedDownloadJobLike>(
         secondary.completedSegments,
       totalSegments: primary.totalSegments || secondary.totalSegments,
       estimatedTotalBytes: primary.estimatedTotalBytes || secondary.estimatedTotalBytes,
+      pausedByUser: primary.pausedByUser ?? secondary.pausedByUser,
       createdAt: Math.min(primary.createdAt || Date.now(), secondary.createdAt || Date.now()),
     });
   }
@@ -581,4 +696,100 @@ export function buildOfflineStorageUsageBreakdown(
     ],
   };
 }
+
+/**
+ * Produces a localStorage-safe JSON string for the download queue mirror,
+ * compacting bulky batch payloads when needed so Chromium/WebView never throws
+ * QuotaExceededError and silently drops queued anime episodes.
+ */
+export function buildSafeLocalStorageQueueMirror(
+  jobs: readonly PersistedDownloadJobLike[],
+  maxChars = 400_000
+): string {
+  const full = serializeQueueJobsMirror(jobs);
+  if (full.length <= maxChars) return full;
+
+  const compacted = jobs.map((job) => {
+    if (job.kind === 'novel_batch' && job.payload && typeof job.payload === 'object') {
+      const p = job.payload as Record<string, unknown>;
+      if (Array.isArray(p.chapters)) {
+        const slimChapters = p.chapters.map((ch) => {
+          if (!ch || typeof ch !== 'object') return ch;
+          const c = ch as Record<string, unknown>;
+          return {
+            id: c.id,
+            number: c.number,
+            title: c.title,
+            url: c.url,
+            sourceId: c.sourceId,
+          };
+        });
+        return { ...job, payload: { ...p, chapters: slimChapters } };
+      }
+    }
+    return job;
+  });
+
+  const compactedJson = serializeQueueJobsMirror(compacted);
+  if (compactedJson.length <= maxChars) return compactedJson;
+
+  // Last resort: drop oversized batch payloads while preserving every episode/manga/novel item
+  const essential = compacted.map((job) =>
+    job.kind === 'novel_batch' ? { ...job, payload: null } : job
+  );
+  return serializeQueueJobsMirror(essential);
+}
+
+export interface CatalogVaultReconciliation<T extends { id: string; downloadedAt: number }> {
+  merged: T[];
+  missingFromIdb: T[];
+  missingFromVault: T[];
+}
+
+/**
+ * Reconciles IndexedDB completed media catalog with the CacheStorage Vault mirror:
+ * - Surfaces items that vanished from IndexedDB (`missingFromIdb`) for healing
+ * - Surfaces legacy pre-vault IndexedDB items (`missingFromVault`) to back up in the vault
+ */
+export function reconcileCatalogWithVault<T extends { id: string; downloadedAt: number }>(
+  idbRecords: readonly T[],
+  vaultRecords: readonly T[]
+): CatalogVaultReconciliation<T> {
+  const byId = new Map<string, T>();
+  const idbIds = new Set<string>();
+  const vaultIds = new Set<string>();
+
+  for (const rec of vaultRecords) {
+    if (!rec?.id) continue;
+    vaultIds.add(rec.id);
+    byId.set(rec.id, rec);
+  }
+
+  for (const rec of idbRecords) {
+    if (!rec?.id) continue;
+    idbIds.add(rec.id);
+    byId.set(rec.id, rec);
+  }
+
+  const missingFromIdb: T[] = [];
+  for (const rec of vaultRecords) {
+    if (rec?.id && !idbIds.has(rec.id)) {
+      missingFromIdb.push(rec);
+    }
+  }
+
+  const missingFromVault: T[] = [];
+  for (const rec of idbRecords) {
+    if (rec?.id && !vaultIds.has(rec.id)) {
+      missingFromVault.push(rec);
+    }
+  }
+
+  const merged = Array.from(byId.values()).sort(
+    (a, b) => (b.downloadedAt || 0) - (a.downloadedAt || 0)
+  );
+
+  return { merged, missingFromIdb, missingFromVault };
+}
+
 

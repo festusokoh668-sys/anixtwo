@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAX_AUTO_REQUEUE_ATTEMPTS,
   buildBgFetchId,
   buildOfflineStorageUsageBreakdown,
+  buildSafeLocalStorageQueueMirror,
   calculateDeviceStorageBreakdown,
+  computePerEpisodeSegmentCap,
   computeResumedProgress,
   filterMissingIndices,
+  getAutoRequeueDelayMs,
   hasBlockingActiveEpisode,
   hasBlockingSwTakeoverEpisode,
   hasEarlierPausedEpisode,
@@ -13,7 +17,10 @@ import {
   isSoraBgFetchId,
   isTransientBackgroundSuspensionError,
   mergeRestoredDownloadJobs,
+  parseMultiDownloadPreference,
   parseQueueJobsMirror,
+  reconcileCatalogWithVault,
+  resolveMultiDownloadConcurrencyLimit,
   serializeQueueJobsMirror,
   shouldDeferAutoReloadForDownloads,
   shouldServiceWorkerTakeOverDownloads,
@@ -79,12 +86,20 @@ test('offlineDownloadResumeLogic', async (t) => {
 
   await t.test('computes resumed progress and byte estimate accurately from cached segments', () => {
     const res = computeResumedProgress(50, 100, 25_000_000);
-    assert.equal(res.progress, 48);
+    assert.equal(res.progress, 49);
     assert.equal(res.estimatedTotalBytes, 50_000_000);
 
     const empty = computeResumedProgress(0, 100, 0);
-    assert.equal(empty.progress, 3);
+    assert.equal(empty.progress, 0);
     assert.equal(empty.estimatedTotalBytes, undefined);
+  });
+
+  await t.test('bounds automatic retry backoff so preparing/3% failures settle cleanly instead of looping forever', () => {
+    assert.equal(MAX_AUTO_REQUEUE_ATTEMPTS, 2);
+    assert.equal(getAutoRequeueDelayMs(0), 2500);
+    assert.equal(getAutoRequeueDelayMs(1), 5000);
+    assert.equal(getAutoRequeueDelayMs(2), null);
+    assert.equal(getAutoRequeueDelayMs(5), null);
   });
 
   await t.test('defers SW auto-reload only while active in-page downloads are running', () => {
@@ -246,6 +261,83 @@ test('offlineDownloadResumeLogic', async (t) => {
     assert.equal(hasEarlierPausedEpisode(afterCompletion[0], afterCompletion), false);
   });
 
+  await t.test('supports multi-download parallel episode slots while still blocking failed or paused heads', () => {
+    assert.equal(parseMultiDownloadPreference('auto'), 'auto');
+    assert.equal(parseMultiDownloadPreference('3'), 3);
+    assert.equal(parseMultiDownloadPreference('99'), 'auto');
+
+    assert.equal(
+      resolveMultiDownloadConcurrencyLimit('auto', {
+        online: true,
+        profileEpisodeConcurrency: 2,
+        effectiveMbps: 8,
+        deviceMemoryGb: 2,
+      }),
+      2
+    );
+    assert.equal(
+      resolveMultiDownloadConcurrencyLimit('auto', {
+        online: true,
+        profileEpisodeConcurrency: 3,
+        effectiveMbps: 25,
+        deviceMemoryGb: 8,
+      }),
+      3
+    );
+    assert.equal(
+      resolveMultiDownloadConcurrencyLimit(4, {
+        online: true,
+        profileEpisodeConcurrency: 1,
+        effectiveMbps: 1.5,
+      }),
+      4
+    );
+    assert.equal(
+      resolveMultiDownloadConcurrencyLimit('auto', {
+        online: false,
+        profileEpisodeConcurrency: 3,
+      }),
+      0
+    );
+
+    assert.equal(computePerEpisodeSegmentCap(1, 6, 8), undefined);
+    assert.equal(computePerEpisodeSegmentCap(1, 6, 2), 4);
+    assert.equal(computePerEpisodeSegmentCap(3, 6, 8), 2);
+    assert.equal(computePerEpisodeSegmentCap(2, 6, 2), 2);
+
+    // Multi-download mode allows Ep 2 to run beside active downloading Ep 1, up to maxConcurrent=3
+    const activeParallel = [
+      { id: 'op-1', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 1, phase: 'downloading' as const },
+      { id: 'op-2', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 2, phase: 'queued' as const },
+    ];
+    assert.equal(hasBlockingActiveEpisode(activeParallel, 3), false);
+    assert.equal(hasEarlierPausedEpisode(activeParallel[1], activeParallel, true), false);
+
+    // Even in multi-download mode, Ep 2 MUST NOT skip ahead if Ep 1 is failed, paused, or still queued
+    assert.equal(
+      hasEarlierPausedEpisode(
+        { id: 'op-2', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 2, phase: 'queued' as const },
+        [
+          { id: 'op-1', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 1, phase: 'failed' as const },
+          { id: 'op-2', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 2, phase: 'queued' as const },
+        ],
+        true
+      ),
+      true
+    );
+    assert.equal(
+      hasEarlierPausedEpisode(
+        { id: 'op-2', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 2, phase: 'queued' as const },
+        [
+          { id: 'op-1', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 1, phase: 'queued' as const },
+          { id: 'op-2', animeSlug: 'one-piece', seasonNumber: 1, episodeNumber: 2, phase: 'queued' as const },
+        ],
+        true
+      ),
+      true
+    );
+  });
+
   await t.test('classifies retryable stream resolution errors and background aborts accurately', () => {
     assert.equal(
       isRetryableEpisodeDownloadError(
@@ -350,4 +442,118 @@ test('offlineDownloadResumeLogic', async (t) => {
     assert.ok(merged[0].payload);
     assert.ok(merged[1].payload);
   });
+
+  await t.test('preserves pausedByUser flag across mirror serialization and IDB merge', () => {
+    const pausedMirror = serializeQueueJobsMirror([
+      {
+        id: 'naruto::ep-1::sub',
+        kind: 'episode',
+        phase: 'paused',
+        pausedByUser: true,
+        progress: 12,
+        title: 'Naruto',
+        subtitle: 'S1 · Ep 1 (SUB)',
+        animeSlug: 'naruto',
+        seasonNumber: 1,
+        episodeNumber: 1,
+        payload: { episodeId: 'ep-1', animeTitle: 'Naruto', episodeNumber: 1 },
+        createdAt: 100,
+        updatedAt: 250,
+      },
+    ]);
+
+    const parsed = parseQueueJobsMirror(pausedMirror);
+    assert.equal(parsed.length, 1);
+    assert.equal(parsed[0].pausedByUser, true);
+
+    const merged = mergeRestoredDownloadJobs(
+      [
+        {
+          ...parsed[0],
+          pausedByUser: undefined,
+          updatedAt: 200,
+        },
+      ],
+      parsed
+    );
+    assert.equal(merged[0].pausedByUser, true);
+  });
+
+  await t.test('compacts oversized novel_batch payloads while preserving queued episode payloads', () => {
+    const oversizedChapters = Array.from({ length: 100 }, (_, i) => ({
+      id: `ch-${i + 1}`,
+      number: i + 1,
+      title: `Chapter ${i + 1}`,
+      url: `https://example.com/ch/${i + 1}`,
+      sourceId: 'src-1',
+      extraHugeField: 'x'.repeat(250),
+    }));
+
+    const safeJson = buildSafeLocalStorageQueueMirror(
+      [
+        {
+          id: 'ep-one-piece-1',
+          kind: 'episode',
+          phase: 'queued',
+          progress: 0,
+          title: 'One Piece',
+          subtitle: 'S1 · Ep 1',
+          payload: { animeSlug: 'one-piece', episodeId: '1', episodeNumber: 1 },
+          createdAt: 100,
+          updatedAt: 100,
+        },
+        {
+          id: 'novel_batch::re-zero::0',
+          kind: 'novel_batch',
+          phase: 'paused',
+          progress: 40,
+          title: 'Re:Zero',
+          subtitle: 'Ch. 1-100',
+          payload: { chapters: oversizedChapters },
+          createdAt: 200,
+          updatedAt: 200,
+        },
+      ],
+      18_000
+    );
+
+    const parsed = parseQueueJobsMirror(safeJson);
+    assert.equal(parsed.length, 2);
+    assert.deepEqual(parsed[0].payload, {
+      animeSlug: 'one-piece',
+      episodeId: '1',
+      episodeNumber: 1,
+    });
+  });
+
+  await t.test('reconciles IndexedDB and Vault catalogs for self-healing after DB loss and legacy backup', () => {
+    const ep1 = { id: 'ep::naruto::1::sub', downloadedAt: 1000, title: 'Ep 1' };
+    const ep2 = { id: 'ep::naruto::2::sub', downloadedAt: 2000, title: 'Ep 2' };
+    const ep3Legacy = { id: 'ep::naruto::3::sub', downloadedAt: 3000, title: 'Ep 3' };
+
+    // Case 1: IDB wiped after crash (`idbRecords` empty), Vault still has ep1 and ep2
+    const crashRecovery = reconcileCatalogWithVault([], [ep1, ep2]);
+    assert.deepEqual(
+      crashRecovery.merged.map((e) => e.id),
+      [ep2.id, ep1.id]
+    );
+    assert.deepEqual(
+      crashRecovery.missingFromIdb.map((e) => e.id),
+      [ep1.id, ep2.id]
+    );
+    assert.equal(crashRecovery.missingFromVault.length, 0);
+
+    // Case 2: Legacy episode downloaded before Vault existed backs up automatically
+    const legacyBackup = reconcileCatalogWithVault([ep1, ep3Legacy], [ep1]);
+    assert.deepEqual(
+      legacyBackup.merged.map((e) => e.id),
+      [ep3Legacy.id, ep1.id]
+    );
+    assert.equal(legacyBackup.missingFromIdb.length, 0);
+    assert.deepEqual(
+      legacyBackup.missingFromVault.map((e) => e.id),
+      [ep3Legacy.id]
+    );
+  });
 });
+

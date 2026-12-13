@@ -3425,7 +3425,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         setIsMuted(false);
                         setAutoplayMutedBanner(false);
                       }}
-                      className={`absolute left-3 sm:left-4 z-30 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#020303]/85 hover:bg-madder-600 border border-emerald-400/35 text-xs font-semibold text-white shadow-xl backdrop-blur-sm transition-colors cursor-pointer ${
+                      className={`absolute left-3 sm:left-4 z-30 inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-semibold text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)] hover:text-madder-300 transition-colors cursor-pointer ${
                         isFullscreen ? 'top-14 sm:top-16' : 'top-3 sm:top-4'
                       }`}
                     >
@@ -3436,7 +3436,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
 
                   {/* 2x Press-and-Hold Speed Indicator */}
                   {isHoldSpeedActive && (
-                    <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#020303]/85 border border-emerald-400/20 text-xs font-mono font-semibold text-white shadow-lg backdrop-blur-sm">
+                    <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)]">
                       <FastForward className="w-3.5 h-3.5 text-madder-400" />
                       <span>2x Speed</span>
                     </div>
@@ -4331,14 +4331,14 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
 
                               {/* Audio & Auto-Next */}
                               <div className="flex items-center justify-between pt-2 border-t border-emerald-400/20 gap-2">
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex items-center gap-3">
                                   <button
                                     type="button"
                                     onClick={() => handleAudioTrackChange('sub')}
-                                    className={`px-2 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                                    className={`px-0.5 py-0.5 bg-transparent border-0 border-b-2 text-[11px] font-semibold cursor-pointer ${
                                       resolvedAudioTrack === 'sub'
-                                        ? 'border-madder-500 bg-madder-600/25 text-white'
-                                        : 'border-emerald-400/20 bg-[#121B16]/75 text-slate-300'
+                                        ? 'border-madder-500 text-white'
+                                        : 'border-transparent text-slate-400'
                                     }`}
                                   >
                                     JP Sub
@@ -4347,12 +4347,12 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                                     type="button"
                                     disabled={!hasDubStream}
                                     onClick={() => handleAudioTrackChange('dub')}
-                                    className={`px-2 py-1 rounded-lg border text-[11px] font-semibold ${
+                                    className={`px-0.5 py-0.5 bg-transparent border-0 border-b-2 text-[11px] font-semibold ${
                                       resolvedAudioTrack === 'dub'
-                                        ? 'border-emerald-400 bg-emerald-500/25 text-white cursor-pointer'
+                                        ? 'border-emerald-400 text-white cursor-pointer'
                                         : hasDubStream
-                                          ? 'border-emerald-400/20 bg-[#121B16]/75 text-slate-300 cursor-pointer'
-                                          : 'border-white/5 text-slate-500 cursor-not-allowed'
+                                          ? 'border-transparent text-slate-400 hover:text-white cursor-pointer'
+                                          : 'border-transparent text-slate-600 cursor-not-allowed'
                                     }`}
                                   >
                                     EN Dub
@@ -4362,10 +4362,8 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                                 <button
                                   type="button"
                                   onClick={() => setAutoNext((v) => !v)}
-                                  className={`px-2 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer ${
-                                    autoNext
-                                      ? 'border-madder-500 bg-madder-600/25 text-madder-200'
-                                      : 'border-emerald-400/20 bg-[#121B16]/75 text-slate-400'
+                                  className={`p-0 bg-transparent border-0 text-[11px] font-semibold cursor-pointer ${
+                                    autoNext ? 'text-madder-300' : 'text-slate-400'
                                   }`}
                                 >
                                   Auto-Next: {autoNext ? 'On' : 'Off'}
@@ -4513,12 +4511,12 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           ? 'Saved in offline library — open Downloads'
                           : 'Cache episode segments locally for offline watching'
                     }
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                    className={`inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-semibold transition-colors cursor-pointer ${
                       savedOfflineEpisode
-                        ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300 hover:bg-emerald-500/25'
+                        ? 'text-emerald-300 hover:text-emerald-200'
                         : activeOfflineDl
-                          ? 'bg-madder-600/20 border-madder-500 text-madder-300 hover:bg-madder-600/30'
-                          : 'bg-[#121B16] border-emerald-400/20 text-slate-200 hover:border-madder-500/70 hover:text-white'
+                          ? 'text-madder-300 hover:text-madder-200'
+                          : 'text-slate-200 hover:text-white'
                     }`}
                   >
                     {activeOfflineDl ? (
@@ -4591,7 +4589,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
           </div>
 
           {/* Side Panel: Numbered Episodes Grid & Watch Party */}
-          <aside className="md:col-span-4 space-y-4 rounded-2xl border border-emerald-400/15 bg-[#0A0F0D]/75 p-3.5 sm:p-4">
+          <aside className="md:col-span-4 space-y-4 md:border-l md:border-emerald-400/15 md:pl-5 pt-2 md:pt-0">
             <div role="tablist" aria-label="Theater sidebar views" className="flex items-center gap-6 border-b border-emerald-400/15">
               <button
                 type="button"
@@ -4682,7 +4680,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                               ? 'Sorted Lowest to Highest — click to reverse'
                               : 'Sorted Highest to Lowest — click to reverse'
                           }
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#121B16] border border-emerald-400/20 hover:border-madder-500/60 text-[11px] font-medium text-slate-300 hover:text-white transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1 p-0 bg-transparent border-0 text-[11px] font-medium text-slate-300 hover:text-white transition-colors cursor-pointer"
                         >
                           {episodeSortOrder === 'asc' ? (
                             <>
@@ -4703,7 +4701,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         <div
                           role="tablist"
                           aria-label="Select season"
-                          className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar"
+                          className="flex items-center gap-4 overflow-x-auto pb-1 no-scrollbar"
                         >
                           {anime.seasons.map((s) => {
                             const isSelected = s.seasonNumber === sidebarSeasonObj?.seasonNumber;
@@ -4715,12 +4713,12 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                                 role="tab"
                                 aria-selected={isSelected}
                                 onClick={() => setSelectedSidebarSeason(s.seasonNumber)}
-                                className={`shrink-0 px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                                className={`shrink-0 px-0.5 py-1 bg-transparent border-0 border-b-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                                   isSelected
-                                    ? 'bg-madder-600/25 border-madder-500 text-madder-300'
+                                    ? 'border-madder-500 text-madder-300'
                                     : isPlayingSeason
-                                    ? 'bg-[#121B16] border-madder-500/35 text-slate-200 hover:text-white'
-                                    : 'bg-[#121B16] border-emerald-400/20 text-slate-400 hover:text-white'
+                                    ? 'border-transparent text-slate-200 hover:text-white'
+                                    : 'border-transparent text-slate-400 hover:text-white'
                                 }`}
                               >
                                 {s.title}{' '}
@@ -4735,14 +4733,14 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
 
                       {/* Episode Search Input */}
                       <div className="relative">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
                         <input
                           type="text"
                           value={episodeSearch}
                           onChange={(e) => setEpisodeSearch(e.target.value)}
                           placeholder="Search episode #..."
                           aria-label="Search episodes in season"
-                          className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-[#121B16] border border-emerald-400/20 focus:border-madder-500/70 focus:outline-none text-xs text-white placeholder:text-slate-500"
+                          className="w-full pl-7 pr-7 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 focus:border-madder-500/70 focus:outline-none text-xs text-white placeholder:text-slate-500"
                         />
                         {episodeSearch && (
                           <button
@@ -4756,18 +4754,18 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         )}
                       </div>
 
-                      {/* 50-Episode Pack Tabs (like BatchDownloadModal) */}
+                      {/* 50-Episode Pack Tabs */}
                       {sidebarEpisodeRanges.length > 0 && (
-                        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+                        <div className="flex items-center gap-3 overflow-x-auto pb-0.5 no-scrollbar">
                           {sidebarEpisodeRanges.map((r, idx) => (
                             <button
                               key={r.label}
                               type="button"
                               onClick={() => setSidebarRangeIndex(idx)}
-                              className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border transition-colors cursor-pointer ${
+                              className={`shrink-0 px-0.5 py-0.5 bg-transparent border-0 border-b-2 text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
                                 idx === sidebarRangeIndex
-                                  ? 'bg-madder-600 border-madder-400 text-white'
-                                  : 'bg-[#121B16] border-emerald-400/20 text-slate-300 hover:text-white'
+                                  ? 'border-madder-500 text-madder-400'
+                                  : 'border-transparent text-slate-400 hover:text-white'
                               }`}
                             >
                               {r.label}

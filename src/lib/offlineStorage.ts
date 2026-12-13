@@ -9,14 +9,17 @@ import {
   buildOfflineEpisodeKey,
   buildOfflineNovelChapterKey,
   buildSegmentStorageKey,
+  ensureProxiedMediaUrl,
   isMasterHlsPlaylist,
   parseIdbMediaUri,
   parseMasterHlsVariants,
   pickPreferredMasterVariant,
   rewriteMediaPlaylistForOffline,
+  unwrapProxyTargetUrl,
 } from '../utils/offlineManifestLogic';
 
 import {
+  clearAllOfflineCachesAndVault,
   clearDownloadQueueJobs,
   deletePagesByChapterKey,
   deleteSegmentsByEpisodeKey,
@@ -24,6 +27,8 @@ import {
   getDownloadQueueJob,
   getExistingEpisodeSegmentSummary,
   getExistingMangaPageSummary,
+  getMangaPagesByChapterKey,
+  getVideoSegmentRecord,
   isIndexedDBAvailable,
   listBgFetchJobs,
   listDownloadQueueJobs,
@@ -31,12 +36,16 @@ import {
   openOfflineDb,
   putMangaPagesBatch,
   putVideoSegmentsBatch,
+  readVaultCollection,
   removeBgFetchJob,
   removeDownloadQueueJob,
+  removeVaultNovelBook,
+  removeVaultRecordById,
   reqToPromise,
   saveBgFetchJob,
   saveEpisodeRecord,
   saveMangaChapterRecord,
+  saveNovelChapterRecord,
   STORE_BG_FETCH_JOBS,
   STORE_DOWNLOAD_QUEUE,
   STORE_EPISODES,
@@ -46,6 +55,7 @@ import {
   STORE_VIDEO_SEGMENTS,
   txDone,
   upsertDownloadQueueJob,
+  writeVaultCollection,
   type BackgroundFetchJobMeta,
   type BackgroundFetchRequestSlot,
   type OfflineEpisodeRecord,
@@ -60,6 +70,7 @@ import {
   buildBgFetchId,
   computeResumedProgress,
   filterMissingIndices,
+  reconcileCatalogWithVault,
 } from '../utils/offlineDownloadResumeLogic';
 import {
   computeEtaSeconds,
@@ -79,6 +90,7 @@ export {
   isIndexedDBAvailable,
   listBgFetchJobs,
   listDownloadQueueJobs,
+  putVideoSegmentsBatch,
   removeBgFetchJob,
   removeDownloadQueueJob,
   upsertDownloadQueueJob,
@@ -88,6 +100,7 @@ export {
   type OfflineNovelChapterRecord,
   type OfflineSubtitleTrack,
   type PersistedDownloadJob,
+  type StoredVideoSegment,
 };
 
 export interface OfflineStorageSummary {
@@ -105,14 +118,18 @@ export interface OfflineStorageSummary {
   isStoragePersisted: boolean | null;
 }
 
-async function requestPersistentStorage(): Promise<void> {
+export async function requestPersistentStorage(): Promise<boolean> {
   try {
     if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
-      await raceTimeout(navigator.storage.persist(), 800, 'persist timeout').catch(() => false);
+      const granted = await raceTimeout(navigator.storage.persist(), 3000, 'persist timeout').catch(
+        () => false
+      );
+      return Boolean(granted);
     }
   } catch {
     // Non-fatal
   }
+  return false;
 }
 
 export async function cleanupPartialEpisodeSegments(episodeKey: string): Promise<void> {
@@ -128,40 +145,113 @@ export async function getOfflineEpisode(
   episodeId: string,
   audioTrack?: 'sub' | 'dub'
 ): Promise<OfflineEpisodeRecord | null> {
-  if (!isIndexedDBAvailable()) return null;
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_EPISODES, 'readonly');
-  const store = tx.objectStore(STORE_EPISODES);
+  const keysToTry = audioTrack
+    ? [
+        buildOfflineEpisodeKey(animeSlug, episodeId, audioTrack),
+        buildOfflineEpisodeKey(animeSlug, episodeId, 'sub'),
+        buildOfflineEpisodeKey(animeSlug, episodeId, 'dub'),
+      ]
+    : [
+        buildOfflineEpisodeKey(animeSlug, episodeId, 'sub'),
+        buildOfflineEpisodeKey(animeSlug, episodeId, 'dub'),
+      ];
 
-  if (audioTrack) {
-    const exact = await reqToPromise(
-      store.get(buildOfflineEpisodeKey(animeSlug, episodeId, audioTrack))
-    );
-    if (exact) return exact as OfflineEpisodeRecord;
+  if (isIndexedDBAvailable()) {
+    try {
+      const db = await openOfflineDb();
+      const tx = db.transaction(STORE_EPISODES, 'readonly');
+      const store = tx.objectStore(STORE_EPISODES);
+      for (const k of keysToTry) {
+        const rec = await reqToPromise(store.get(k));
+        if (rec) return rec as OfflineEpisodeRecord;
+      }
+    } catch {
+      // Fallback to Crash-Proof Vault below
+    }
   }
 
-  // Fallback: check alternate audio track if requested track isn't saved
-  const sub = await reqToPromise(store.get(buildOfflineEpisodeKey(animeSlug, episodeId, 'sub')));
-  if (sub) return sub as OfflineEpisodeRecord;
-  const dub = await reqToPromise(store.get(buildOfflineEpisodeKey(animeSlug, episodeId, 'dub')));
-  return (dub as OfflineEpisodeRecord) || null;
+  const vaultEpisodes = await readVaultCollection<OfflineEpisodeRecord>('episodes');
+  for (const k of keysToTry) {
+    const match = vaultEpisodes.find((e) => e.id === k);
+    if (match) return match;
+  }
+  return null;
 }
 
 export async function listOfflineEpisodes(): Promise<OfflineEpisodeRecord[]> {
-  if (!isIndexedDBAvailable()) return [];
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_EPISODES, 'readonly');
-  const all = (await reqToPromise(tx.objectStore(STORE_EPISODES).getAll())) as OfflineEpisodeRecord[];
-  return all.sort((a, b) => b.downloadedAt - a.downloadedAt);
+  let idbEpisodes: OfflineEpisodeRecord[] = [];
+  let idbReadable = false;
+
+  if (isIndexedDBAvailable()) {
+    try {
+      const db = await openOfflineDb();
+      const tx = db.transaction(STORE_EPISODES, 'readonly');
+      idbEpisodes = (await reqToPromise(
+        tx.objectStore(STORE_EPISODES).getAll()
+      )) as OfflineEpisodeRecord[];
+      idbReadable = true;
+    } catch {
+      idbEpisodes = [];
+    }
+  }
+
+  const vaultEpisodes = await readVaultCollection<OfflineEpisodeRecord>('episodes');
+  const { merged, missingFromIdb, missingFromVault } = reconcileCatalogWithVault(
+    idbEpisodes,
+    vaultEpisodes
+  );
+
+  let dirtyVault = missingFromVault.length > 0;
+  const verifiedList: OfflineEpisodeRecord[] = [];
+  const healedForIdb: OfflineEpisodeRecord[] = [];
+
+  for (const ep of merged) {
+    if (!missingFromIdb.some((m) => m.id === ep.id)) {
+      verifiedList.push(ep);
+      continue;
+    }
+    const segSummary = await getExistingEpisodeSegmentSummary(ep.id).catch(() => null);
+    if (segSummary && segSummary.totalBytes > 0) {
+      verifiedList.push(ep);
+      healedForIdb.push(ep);
+    } else {
+      dirtyVault = true;
+    }
+  }
+
+  if (idbReadable && healedForIdb.length > 0) {
+    try {
+      const db = await openOfflineDb();
+      const tx = db.transaction(STORE_EPISODES, 'readwrite');
+      const store = tx.objectStore(STORE_EPISODES);
+      for (const ep of healedForIdb) {
+        store.put(ep);
+      }
+      await txDone(tx);
+    } catch {
+      // Non-fatal: returned list is still complete
+    }
+  }
+
+  if (dirtyVault) {
+    void writeVaultCollection('episodes', verifiedList);
+  }
+
+  return verifiedList.sort((a, b) => b.downloadedAt - a.downloadedAt);
 }
 
 export async function deleteOfflineEpisode(episodeKey: string): Promise<void> {
-  if (!isIndexedDBAvailable()) return;
+  await removeVaultRecordById('episodes', episodeKey);
   await deleteSegmentsByEpisodeKey(episodeKey);
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_EPISODES, 'readwrite');
-  tx.objectStore(STORE_EPISODES).delete(episodeKey);
-  await txDone(tx);
+  if (!isIndexedDBAvailable()) return;
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORE_EPISODES, 'readwrite');
+    tx.objectStore(STORE_EPISODES).delete(episodeKey);
+    await txDone(tx);
+  } catch {
+    // Non-fatal
+  }
 }
 
 export async function getOfflineVideoSegment(
@@ -169,42 +259,74 @@ export async function getOfflineVideoSegment(
   kind: 'seg' | 'key' | 'map' | 'direct',
   index = 0
 ): Promise<StoredVideoSegment | null> {
-  if (!isIndexedDBAvailable()) return null;
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_VIDEO_SEGMENTS, 'readonly');
-  const key = buildSegmentStorageKey(episodeKey, kind, index);
-  const record = await reqToPromise(tx.objectStore(STORE_VIDEO_SEGMENTS).get(key));
-  return (record as StoredVideoSegment) || null;
+  return getVideoSegmentRecord(episodeKey, kind, index);
+}
+
+export interface EpisodeTransferAssetDescriptor {
+  kind: 'seg' | 'key' | 'map' | 'direct';
+  index: number;
+}
+
+export async function listEpisodeAssetDescriptors(
+  episodeKey: string
+): Promise<{ descriptors: EpisodeTransferAssetDescriptor[]; totalBytes: number }> {
+  const summary = await getExistingEpisodeSegmentSummary(episodeKey);
+  const descriptors: EpisodeTransferAssetDescriptor[] = [];
+
+  const keys = Array.from(summary.keyIndices).sort((a, b) => a - b);
+  for (const idx of keys) descriptors.push({ kind: 'key', index: idx });
+
+  const maps = Array.from(summary.mapIndices).sort((a, b) => a - b);
+  for (const idx of maps) descriptors.push({ kind: 'map', index: idx });
+
+  if (summary.hasDirect) {
+    descriptors.push({ kind: 'direct', index: 0 });
+  }
+
+  const segs = Array.from(summary.segIndices).sort((a, b) => a - b);
+  for (const idx of segs) descriptors.push({ kind: 'seg', index: idx });
+
+  return { descriptors, totalBytes: summary.totalBytes };
+}
+
+export async function saveReceivedOfflineEpisode(
+  episode: OfflineEpisodeRecord
+): Promise<void> {
+  await requestPersistentStorage();
+  await saveEpisodeRecord({
+    ...episode,
+    downloadedAt: Date.now(),
+    status: 'complete',
+  });
 }
 
 export async function getOfflineMangaChapter(
   mangaSlug: string,
   chapterId: string
 ): Promise<OfflineMangaChapterRecord | null> {
-  if (!isIndexedDBAvailable()) return null;
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_MANGA_CHAPTERS, 'readonly');
   const key = buildOfflineChapterKey(mangaSlug, chapterId);
-  const record = await reqToPromise(tx.objectStore(STORE_MANGA_CHAPTERS).get(key));
-  return (record as OfflineMangaChapterRecord) || null;
+  if (isIndexedDBAvailable()) {
+    try {
+      const db = await openOfflineDb();
+      const tx = db.transaction(STORE_MANGA_CHAPTERS, 'readonly');
+      const record = await reqToPromise(tx.objectStore(STORE_MANGA_CHAPTERS).get(key));
+      if (record) return record as OfflineMangaChapterRecord;
+    } catch {
+      // Fallback to Vault
+    }
+  }
+  const vaultChapters = await readVaultCollection<OfflineMangaChapterRecord>('manga');
+  return vaultChapters.find((c) => c.id === key) || null;
 }
 
 export async function getOfflineMangaChapterPages(
   mangaSlug: string,
   chapterId: string
 ): Promise<{ chapter: OfflineMangaChapterRecord; pages: Array<{ pageNumber: number; blob: Blob }> } | null> {
-  if (!isIndexedDBAvailable()) return null;
   const chapter = await getOfflineMangaChapter(mangaSlug, chapterId);
   if (!chapter) return null;
 
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_MANGA_PAGES, 'readonly');
-  const index = tx.objectStore(STORE_MANGA_PAGES).index('by_chapterKey');
-  const stored = (await reqToPromise(
-    index.getAll(IDBKeyRange.only(chapter.id))
-  )) as StoredMangaPage[];
-  stored.sort((a, b) => a.pageNumber - b.pageNumber);
-
+  const stored = await getMangaPagesByChapterKey(chapter.id);
   if (stored.length === 0) return null;
   return {
     chapter,
@@ -213,97 +335,210 @@ export async function getOfflineMangaChapterPages(
 }
 
 export async function listOfflineMangaChapters(): Promise<OfflineMangaChapterRecord[]> {
-  if (!isIndexedDBAvailable()) return [];
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_MANGA_CHAPTERS, 'readonly');
-  const all = (await reqToPromise(
-    tx.objectStore(STORE_MANGA_CHAPTERS).getAll()
-  )) as OfflineMangaChapterRecord[];
-  return all.sort((a, b) => b.downloadedAt - a.downloadedAt);
+  let idbChapters: OfflineMangaChapterRecord[] = [];
+  let idbReadable = false;
+
+  if (isIndexedDBAvailable()) {
+    try {
+      const db = await openOfflineDb();
+      const tx = db.transaction(STORE_MANGA_CHAPTERS, 'readonly');
+      idbChapters = (await reqToPromise(
+        tx.objectStore(STORE_MANGA_CHAPTERS).getAll()
+      )) as OfflineMangaChapterRecord[];
+      idbReadable = true;
+    } catch {
+      idbChapters = [];
+    }
+  }
+
+  const vaultChapters = await readVaultCollection<OfflineMangaChapterRecord>('manga');
+  const { merged, missingFromIdb, missingFromVault } = reconcileCatalogWithVault(
+    idbChapters,
+    vaultChapters
+  );
+
+  let dirtyVault = missingFromVault.length > 0;
+  const verifiedList: OfflineMangaChapterRecord[] = [];
+  const healedForIdb: OfflineMangaChapterRecord[] = [];
+
+  for (const ch of merged) {
+    if (!missingFromIdb.some((m) => m.id === ch.id)) {
+      verifiedList.push(ch);
+      continue;
+    }
+    const pageSummary = await getExistingMangaPageSummary(ch.id).catch(() => null);
+    if (pageSummary && pageSummary.totalBytes > 0) {
+      verifiedList.push(ch);
+      healedForIdb.push(ch);
+    } else {
+      dirtyVault = true;
+    }
+  }
+
+  if (idbReadable && healedForIdb.length > 0) {
+    try {
+      const db = await openOfflineDb();
+      const tx = db.transaction(STORE_MANGA_CHAPTERS, 'readwrite');
+      const store = tx.objectStore(STORE_MANGA_CHAPTERS);
+      for (const ch of healedForIdb) {
+        store.put(ch);
+      }
+      await txDone(tx);
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  if (dirtyVault) {
+    void writeVaultCollection('manga', verifiedList);
+  }
+
+  return verifiedList.sort((a, b) => b.downloadedAt - a.downloadedAt);
 }
 
 export async function deleteOfflineMangaChapter(chapterKey: string): Promise<void> {
-  if (!isIndexedDBAvailable()) return;
+  await removeVaultRecordById('manga', chapterKey);
   await deletePagesByChapterKey(chapterKey);
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_MANGA_CHAPTERS, 'readwrite');
-  tx.objectStore(STORE_MANGA_CHAPTERS).delete(chapterKey);
-  await txDone(tx);
+  if (!isIndexedDBAvailable()) return;
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORE_MANGA_CHAPTERS, 'readwrite');
+    tx.objectStore(STORE_MANGA_CHAPTERS).delete(chapterKey);
+    await txDone(tx);
+  } catch {
+    // Non-fatal
+  }
 }
 
 export async function getOfflineNovelChapter(
   novelSlug: string,
   chapterId: string
 ): Promise<OfflineNovelChapterRecord | null> {
-  if (!isIndexedDBAvailable()) return null;
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_NOVEL_CHAPTERS, 'readonly');
   const key = buildOfflineNovelChapterKey(novelSlug, chapterId);
-  const record = await reqToPromise(tx.objectStore(STORE_NOVEL_CHAPTERS).get(key));
-  return (record as OfflineNovelChapterRecord) || null;
+  if (isIndexedDBAvailable()) {
+    try {
+      const db = await openOfflineDb();
+      const tx = db.transaction(STORE_NOVEL_CHAPTERS, 'readonly');
+      const record = await reqToPromise(tx.objectStore(STORE_NOVEL_CHAPTERS).get(key));
+      if (record) return record as OfflineNovelChapterRecord;
+    } catch {
+      // Fallback to Vault
+    }
+  }
+  const vaultNovels = await readVaultCollection<OfflineNovelChapterRecord>('novels');
+  return vaultNovels.find((n) => n.id === key) || null;
 }
 
 export async function listOfflineNovelChapters(): Promise<OfflineNovelChapterRecord[]> {
-  if (!isIndexedDBAvailable()) return [];
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_NOVEL_CHAPTERS, 'readonly');
-  const all = (await reqToPromise(
-    tx.objectStore(STORE_NOVEL_CHAPTERS).getAll()
-  )) as OfflineNovelChapterRecord[];
-  return all.sort((a, b) => b.downloadedAt - a.downloadedAt);
+  let idbNovels: OfflineNovelChapterRecord[] = [];
+  let idbReadable = false;
+
+  if (isIndexedDBAvailable()) {
+    try {
+      const db = await openOfflineDb();
+      const tx = db.transaction(STORE_NOVEL_CHAPTERS, 'readonly');
+      idbNovels = (await reqToPromise(
+        tx.objectStore(STORE_NOVEL_CHAPTERS).getAll()
+      )) as OfflineNovelChapterRecord[];
+      idbReadable = true;
+    } catch {
+      idbNovels = [];
+    }
+  }
+
+  const vaultNovels = await readVaultCollection<OfflineNovelChapterRecord>('novels');
+  const { merged, missingFromIdb, missingFromVault } = reconcileCatalogWithVault(
+    idbNovels,
+    vaultNovels
+  );
+
+  if (idbReadable && missingFromIdb.length > 0) {
+    try {
+      const db = await openOfflineDb();
+      const tx = db.transaction(STORE_NOVEL_CHAPTERS, 'readwrite');
+      const store = tx.objectStore(STORE_NOVEL_CHAPTERS);
+      for (const n of missingFromIdb) {
+        store.put(n);
+      }
+      await txDone(tx);
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  if (missingFromVault.length > 0) {
+    void writeVaultCollection('novels', merged);
+  }
+
+  return merged;
 }
 
 export async function deleteOfflineNovelChapter(novelChapterKey: string): Promise<void> {
+  await removeVaultRecordById('novels', novelChapterKey);
   if (!isIndexedDBAvailable()) return;
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_NOVEL_CHAPTERS, 'readwrite');
-  tx.objectStore(STORE_NOVEL_CHAPTERS).delete(novelChapterKey);
-  await txDone(tx);
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORE_NOVEL_CHAPTERS, 'readwrite');
+    tx.objectStore(STORE_NOVEL_CHAPTERS).delete(novelChapterKey);
+    await txDone(tx);
+  } catch {
+    // Non-fatal
+  }
 }
 
 export async function deleteOfflineNovelBook(novelSlug: string): Promise<void> {
+  await removeVaultNovelBook(novelSlug);
   if (!isIndexedDBAvailable()) return;
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_NOVEL_CHAPTERS, 'readwrite');
-  const index = tx.objectStore(STORE_NOVEL_CHAPTERS).index('by_novel');
-  const keys = await reqToPromise(index.getAllKeys(IDBKeyRange.only(novelSlug)));
-  const store = tx.objectStore(STORE_NOVEL_CHAPTERS);
-  for (const key of keys) {
-    store.delete(key);
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(STORE_NOVEL_CHAPTERS, 'readwrite');
+    const index = tx.objectStore(STORE_NOVEL_CHAPTERS).index('by_novel');
+    const keys = await reqToPromise(index.getAllKeys(IDBKeyRange.only(novelSlug)));
+    const store = tx.objectStore(STORE_NOVEL_CHAPTERS);
+    for (const key of keys) {
+      store.delete(key);
+    }
+    await txDone(tx);
+  } catch {
+    // Non-fatal
   }
-  await txDone(tx);
 }
 
 export async function clearAllOfflineMedia(): Promise<void> {
+  await clearAllOfflineCachesAndVault();
   if (!isIndexedDBAvailable()) return;
-  const db = await openOfflineDb();
-  const tx = db.transaction(
-    [
-      STORE_EPISODES,
-      STORE_VIDEO_SEGMENTS,
-      STORE_MANGA_CHAPTERS,
-      STORE_MANGA_PAGES,
-      STORE_NOVEL_CHAPTERS,
-      STORE_DOWNLOAD_QUEUE,
-      STORE_BG_FETCH_JOBS,
-    ],
-    'readwrite'
-  );
-  tx.objectStore(STORE_EPISODES).clear();
-  tx.objectStore(STORE_VIDEO_SEGMENTS).clear();
-  tx.objectStore(STORE_MANGA_CHAPTERS).clear();
-  tx.objectStore(STORE_MANGA_PAGES).clear();
-  tx.objectStore(STORE_NOVEL_CHAPTERS).clear();
-  tx.objectStore(STORE_DOWNLOAD_QUEUE).clear();
-  tx.objectStore(STORE_BG_FETCH_JOBS).clear();
-  await txDone(tx);
+  try {
+    const db = await openOfflineDb();
+    const tx = db.transaction(
+      [
+        STORE_EPISODES,
+        STORE_VIDEO_SEGMENTS,
+        STORE_MANGA_CHAPTERS,
+        STORE_MANGA_PAGES,
+        STORE_NOVEL_CHAPTERS,
+        STORE_DOWNLOAD_QUEUE,
+        STORE_BG_FETCH_JOBS,
+      ],
+      'readwrite'
+    );
+    tx.objectStore(STORE_EPISODES).clear();
+    tx.objectStore(STORE_VIDEO_SEGMENTS).clear();
+    tx.objectStore(STORE_MANGA_CHAPTERS).clear();
+    tx.objectStore(STORE_MANGA_PAGES).clear();
+    tx.objectStore(STORE_NOVEL_CHAPTERS).clear();
+    tx.objectStore(STORE_DOWNLOAD_QUEUE).clear();
+    tx.objectStore(STORE_BG_FETCH_JOBS).clear();
+    await txDone(tx);
+  } catch {
+    // Non-fatal
+  }
 }
 
 export async function getOfflineStorageSummary(): Promise<OfflineStorageSummary> {
   const [episodes, chapters, novelChapters] = await Promise.all([
-    listOfflineEpisodes(),
-    listOfflineMangaChapters(),
-    listOfflineNovelChapters(),
+    listOfflineEpisodes().catch(() => [] as OfflineEpisodeRecord[]),
+    listOfflineMangaChapters().catch(() => [] as OfflineMangaChapterRecord[]),
+    listOfflineNovelChapters().catch(() => [] as OfflineNovelChapterRecord[]),
   ]);
 
   const completedEpIds = new Set(episodes.map((e) => e.id));
@@ -406,6 +641,7 @@ export interface SaveOfflineEpisodeParams {
   audioTrack?: 'sub' | 'dub';
   quality?: string;
   initialSpeedBytesPerSec?: number;
+  getSegmentConcurrencyCap?: () => number | undefined;
   signal?: AbortSignal;
   onProgress?: (
     percent: number,
@@ -482,6 +718,52 @@ async function resolveEpisodeStreamPlan(
     return null;
   };
 
+  const buildHlsPlanFromText = async (
+    initialManifestText: string,
+    initialBaseUrl: string,
+    referer: string,
+    sourceQuality: string,
+    entryUrl: string,
+    subtitles: Array<{ lang: string; url: string }>
+  ): Promise<ResolvedEpisodeStreamPlan> => {
+    const effectiveQuality = resolveNetworkAdaptiveQuality(quality);
+    let mediaManifestText = initialManifestText;
+    let mediaBaseUrl = unwrapProxyTargetUrl(initialBaseUrl);
+    let resolvedQuality = sourceQuality || effectiveQuality;
+
+    if (isMasterHlsPlaylist(mediaManifestText)) {
+      const variants = parseMasterHlsVariants(mediaManifestText, mediaBaseUrl);
+      const picked = pickPreferredMasterVariant(variants, effectiveQuality);
+      if (!picked) {
+        throw new Error('No playable stream quality found for offline download.');
+      }
+      if (picked.height > 0) {
+        resolvedQuality = `${picked.height}p`;
+      }
+      mediaBaseUrl = unwrapProxyTargetUrl(picked.url);
+      const variantProxyUrl = ensureProxiedMediaUrl(picked.url, referer);
+      const variantRes = await fetchWithTimeout(variantProxyUrl, { signal, timeoutMs: 16_000 });
+      if (!variantRes.ok) throw new Error('Unable to load episode stream variant.');
+      mediaManifestText = await variantRes.text();
+    }
+
+    const extracted = rewriteMediaPlaylistForOffline(mediaManifestText, mediaBaseUrl);
+    if (extracted.segmentUrls.length === 0) {
+      throw new Error('No video segments found in episode stream.');
+    }
+
+    return {
+      isHls: true,
+      entryUrl,
+      resolvedQuality,
+      subtitles,
+      manifestText: extracted.offlineManifest,
+      keyUrls: extracted.keyUrls.map((u) => ensureProxiedMediaUrl(u, referer)),
+      mapUrls: extracted.mapUrls.map((u) => ensureProxiedMediaUrl(u, referer)),
+      segmentUrls: extracted.segmentUrls.map((u) => ensureProxiedMediaUrl(u, referer)),
+    };
+  };
+
   const buildPlanForSingleSource = async (
     source: { url: string; quality?: string; isM3U8?: boolean },
     referer: string,
@@ -489,7 +771,7 @@ async function resolveEpisodeStreamPlan(
   ): Promise<ResolvedEpisodeStreamPlan> => {
     const effectiveQuality = resolveNetworkAdaptiveQuality(quality);
     const entryUrl = buildProxiedMediaUrl(source.url, referer);
-    const isHls = source.isM3U8 || source.url.includes('.m3u8');
+    const isHls = Boolean(source.isM3U8 || source.url.includes('.m3u8'));
 
     if (!isHls) {
       return {
@@ -505,38 +787,15 @@ async function resolveEpisodeStreamPlan(
 
     const entryRes = await fetchWithTimeout(entryUrl, { signal, timeoutMs: 16_000 });
     if (!entryRes.ok) throw new Error('Unable to load episode playlist for offline caching.');
-    let mediaManifestText = await entryRes.text();
-    let resolvedQuality = source.quality || effectiveQuality;
-
-    if (isMasterHlsPlaylist(mediaManifestText)) {
-      const variants = parseMasterHlsVariants(mediaManifestText);
-      const picked = pickPreferredMasterVariant(variants, effectiveQuality);
-      if (!picked) {
-        throw new Error('No playable stream quality found for offline download.');
-      }
-      if (picked.height > 0) {
-        resolvedQuality = `${picked.height}p`;
-      }
-      const variantRes = await fetchWithTimeout(picked.url, { signal, timeoutMs: 16_000 });
-      if (!variantRes.ok) throw new Error('Unable to load episode stream variant.');
-      mediaManifestText = await variantRes.text();
-    }
-
-    const extracted = rewriteMediaPlaylistForOffline(mediaManifestText);
-    if (extracted.segmentUrls.length === 0) {
-      throw new Error('No video segments found in episode stream.');
-    }
-
-    return {
-      isHls: true,
+    const entryManifestText = await entryRes.text();
+    return buildHlsPlanFromText(
+      entryManifestText,
+      source.url,
+      referer,
+      source.quality || effectiveQuality,
       entryUrl,
-      resolvedQuality,
-      subtitles,
-      manifestText: extracted.offlineManifest,
-      keyUrls: extracted.keyUrls,
-      mapUrls: extracted.mapUrls,
-      segmentUrls: extracted.segmentUrls,
-    };
+      subtitles
+    );
   };
 
   const buildPlanFromStreamData = async (
@@ -851,7 +1110,7 @@ export async function downloadEpisodeForOffline(
   await requestPersistentStorage();
   const episodeKey = buildOfflineEpisodeKey(animeSlug, episodeId, audioTrack);
 
-  onProgress?.(2, 'preparing');
+  onProgress?.(0, 'preparing');
 
   const plan = await resolveEpisodeStreamPlan({
     animeTitle,
@@ -886,16 +1145,54 @@ export async function downloadEpisodeForOffline(
         )
       : Promise.resolve([]);
 
-  if (!plan.isHls) {
+  let activePlan = plan;
+
+  if (!activePlan.isHls) {
     await waitUntilOnline(signal);
     const initialProfile = computeNetworkFlowProfile();
-    onProgress?.(5, 'downloading', { networkLabel: initialProfile.label });
-    const mediaRes = await fetchWithTimeout(plan.entryUrl, { signal, timeoutMs: 25_000 });
+    onProgress?.(0, 'downloading', { networkLabel: initialProfile.label });
+    const mediaRes = await fetchWithTimeout(activePlan.entryUrl, { signal, timeoutMs: 25_000 });
     if (!mediaRes.ok) throw new Error('Unable to download episode video.');
 
     const contentLength = Number(mediaRes.headers.get('content-length') || 0);
     const mimeType = mediaRes.headers.get('content-type') || 'video/mp4';
-    const reader = mediaRes.body?.getReader();
+
+    // Handle disguised HLS playlists served without .m3u8 extension or isM3U8 flag
+    if (mimeType.toLowerCase().includes('mpegurl')) {
+      const playlistText = await mediaRes.text();
+      let mediaText = playlistText;
+      let baseUrl = unwrapProxyTargetUrl(activePlan.entryUrl);
+      let resolvedQual = activePlan.resolvedQuality;
+      if (isMasterHlsPlaylist(mediaText)) {
+        const variants = parseMasterHlsVariants(mediaText, baseUrl);
+        const picked = pickPreferredMasterVariant(variants, resolvedQual);
+        if (!picked) throw new Error('No playable stream quality found for offline download.');
+        if (picked.height > 0) resolvedQual = `${picked.height}p`;
+        baseUrl = unwrapProxyTargetUrl(picked.url);
+        const varRes = await fetchWithTimeout(ensureProxiedMediaUrl(picked.url), {
+          signal,
+          timeoutMs: 16_000,
+        });
+        if (!varRes.ok) throw new Error('Unable to load episode stream variant.');
+        mediaText = await varRes.text();
+      }
+      const extracted = rewriteMediaPlaylistForOffline(mediaText, baseUrl);
+      if (extracted.segmentUrls.length === 0) {
+        throw new Error('No video segments found in episode stream.');
+      }
+      activePlan = {
+        ...activePlan,
+        isHls: true,
+        resolvedQuality: resolvedQual,
+        manifestText: extracted.offlineManifest,
+        keyUrls: extracted.keyUrls.map((u) => ensureProxiedMediaUrl(u)),
+        mapUrls: extracted.mapUrls.map((u) => ensureProxiedMediaUrl(u)),
+        segmentUrls: extracted.segmentUrls.map((u) => ensureProxiedMediaUrl(u)),
+      };
+    }
+
+    if (!activePlan.isHls) {
+      const reader = mediaRes.body?.getReader();
 
     let fullBuffer: ArrayBuffer;
     let speedEwma = 0;
@@ -932,7 +1229,7 @@ export async function downloadEpisodeForOffline(
                 : updateSpeedEwma(0, chunkWindowBytes, now - chunkWindowStart);
             const flowProfile = computeNetworkFlowProfile({ observedBytesPerSec: liveSpeed });
             if (contentLength > 0) {
-              const pct = Math.min(95, Math.max(10, Math.round((received / contentLength) * 90)));
+              const pct = Math.min(97, Math.max(0, Math.round((received / contentLength) * 97)));
               onProgress?.(pct, 'downloading', {
                 receivedBytes: received,
                 estimatedTotalBytes: contentLength,
@@ -943,7 +1240,9 @@ export async function downloadEpisodeForOffline(
                 networkLabel: flowProfile.label,
               });
             } else {
-              onProgress?.(50, 'downloading', {
+              const approxTotal = params.estimatedTotalBytes || 85 * 1024 * 1024;
+              const pct = Math.min(92, Math.max(0, Math.round((received / approxTotal) * 92)));
+              onProgress?.(pct, 'downloading', {
                 receivedBytes: received,
                 completedSegments: 0,
                 totalSegments: 1,
@@ -993,7 +1292,7 @@ export async function downloadEpisodeForOffline(
       episodeNumber,
       episodeTitle,
       audioTrack,
-      quality: plan.resolvedQuality,
+      quality: activePlan.resolvedQuality,
       isHls: false,
       directMimeType: mimeType,
       segmentCount: 1,
@@ -1006,27 +1305,20 @@ export async function downloadEpisodeForOffline(
     await saveEpisodeRecord(record);
     onProgress?.(100, 'saving');
     return record;
+    }
   }
 
-  // Emit 'downloading' immediately as soon as the playlist resolves so UI never sits on "Preparing"
-  const totalSegments = plan.segmentUrls.length;
-  onProgress?.(5, 'downloading', {
-    completedSegments: 0,
-    totalSegments,
-    estimatedTotalBytes: params.estimatedTotalBytes,
-    networkLabel: computeNetworkFlowProfile().label,
-  });
-
-  // HLS stream: inspect existing cached segments so we resume seamlessly from where we stopped
+  // HLS stream: inspect existing cached segments first so progress starts accurately at 0% (or resumed %)
+  const totalSegments = activePlan.segmentUrls.length;
   const existingSummary = await getExistingEpisodeSegmentSummary(episodeKey);
   let totalBytes = existingSummary.totalBytes;
 
   // 1) Cache missing AES-128 keys (if encrypted)
-  const missingKeyIndices = filterMissingIndices(plan.keyUrls.length, existingSummary.keyIndices);
+  const missingKeyIndices = filterMissingIndices(activePlan.keyUrls.length, existingSummary.keyIndices);
   if (missingKeyIndices.length > 0) {
     const keyRecords: StoredVideoSegment[] = [];
     for (const i of missingKeyIndices) {
-      const keyRes = await fetchWithTimeout(plan.keyUrls[i], { signal, timeoutMs: 10_000 });
+      const keyRes = await fetchWithTimeout(activePlan.keyUrls[i], { signal, timeoutMs: 10_000 });
       if (!keyRes.ok) throw new Error('Unable to download stream decryption key.');
       const buf = await keyRes.arrayBuffer();
       totalBytes += buf.byteLength;
@@ -1043,11 +1335,11 @@ export async function downloadEpisodeForOffline(
   }
 
   // 2) Cache missing #EXT-X-MAP init segments (if fMP4 HLS)
-  const missingMapIndices = filterMissingIndices(plan.mapUrls.length, existingSummary.mapIndices);
+  const missingMapIndices = filterMissingIndices(activePlan.mapUrls.length, existingSummary.mapIndices);
   if (missingMapIndices.length > 0) {
     const mapRecords: StoredVideoSegment[] = [];
     for (const i of missingMapIndices) {
-      const mapRes = await fetchWithTimeout(plan.mapUrls[i], { signal, timeoutMs: 10_000 });
+      const mapRes = await fetchWithTimeout(activePlan.mapUrls[i], { signal, timeoutMs: 10_000 });
       if (!mapRes.ok) throw new Error('Unable to download stream initialization segment.');
       const buf = await mapRes.arrayBuffer();
       totalBytes += buf.byteLength;
@@ -1067,16 +1359,14 @@ export async function downloadEpisodeForOffline(
   const missingSegIndices = filterMissingIndices(totalSegments, existingSummary.segIndices);
   let completedSegments = totalSegments - missingSegIndices.length;
 
-  if (completedSegments > 0) {
-    const resumed = computeResumedProgress(completedSegments, totalSegments, totalBytes);
-    onProgress?.(Math.max(5, resumed.progress), 'downloading', {
-      receivedBytes: totalBytes,
-      estimatedTotalBytes: resumed.estimatedTotalBytes,
-      completedSegments,
-      totalSegments,
-      networkLabel: computeNetworkFlowProfile().label,
-    });
-  }
+  const initialResumed = computeResumedProgress(completedSegments, totalSegments, totalBytes);
+  onProgress?.(initialResumed.progress, 'downloading', {
+    receivedBytes: totalBytes,
+    estimatedTotalBytes: initialResumed.estimatedTotalBytes || params.estimatedTotalBytes,
+    completedSegments,
+    totalSegments,
+    networkLabel: computeNetworkFlowProfile().label,
+  });
 
   const initialCompleted = completedSegments;
   const initialExistingBytes = totalBytes;
@@ -1085,9 +1375,10 @@ export async function downloadEpisodeForOffline(
   const poolResult = await runAdaptiveSegmentPool<StoredVideoSegment>({
     indices: missingSegIndices,
     initialSpeedBytesPerSec: params.initialSpeedBytesPerSec,
+    getDynamicConcurrencyCap: params.getSegmentConcurrencyCap,
     signal,
     fetchItem: async (segIndex, segSignal) => {
-      const segUrl = plan.segmentUrls[segIndex];
+      const segUrl = activePlan.segmentUrls[segIndex];
       const segRes = await fetchWithTimeout(segUrl, { signal: segSignal, timeoutMs: 15_000 });
       if (!segRes.ok) throw new Error(`Segment ${segIndex} returned ${segRes.status}`);
       const buf = await segRes.arrayBuffer();
@@ -1157,9 +1448,9 @@ export async function downloadEpisodeForOffline(
     episodeNumber,
     episodeTitle,
     audioTrack,
-    quality: plan.resolvedQuality,
+    quality: activePlan.resolvedQuality,
     isHls: true,
-    manifestText: plan.manifestText,
+    manifestText: activePlan.manifestText,
     segmentCount: totalSegments,
     subtitles,
     totalBytes,
@@ -1297,7 +1588,7 @@ export async function downloadMangaChapterForOffline(
 
   await requestPersistentStorage();
   const chapterKey = buildOfflineChapterKey(manga.slug, chapter.id);
-  onProgress?.(2, 'preparing');
+  onProgress?.(0, 'preparing');
 
   let pagesToFetch: Array<{ pageNumber: number; imageUrl: string }> = [];
 
@@ -1339,9 +1630,10 @@ export async function downloadMangaChapterForOffline(
   const missingPages = pagesToFetch.filter((pg) => !existingSummary.pageNumbers.has(pg.pageNumber));
   let doneCount = total - missingPages.length;
 
-  if (doneCount > 0) {
-    onProgress?.(Math.min(97, Math.max(5, Math.round((doneCount / total) * 95))), 'downloading');
-  }
+  onProgress?.(
+    doneCount > 0 ? Math.min(97, Math.max(1, Math.round((doneCount / total) * 97))) : 0,
+    'downloading'
+  );
 
   const batchSize = 4;
   for (let i = 0; i < missingPages.length; i += batchSize) {
@@ -1386,7 +1678,7 @@ export async function downloadMangaChapterForOffline(
     await putMangaPagesBatch(batchRecords);
 
     doneCount += batchRecords.length;
-    const pct = Math.min(97, Math.max(5, Math.round((doneCount / total) * 95)));
+    const pct = Math.min(97, Math.max(1, Math.round((doneCount / total) * 97)));
     onProgress?.(pct, 'downloading');
   }
 
@@ -1480,10 +1772,7 @@ export async function downloadNovelChapterForOffline(
     status: 'complete',
   };
 
-  const db = await openOfflineDb();
-  const tx = db.transaction(STORE_NOVEL_CHAPTERS, 'readwrite');
-  tx.objectStore(STORE_NOVEL_CHAPTERS).put(record);
-  await txDone(tx);
+  await saveNovelChapterRecord(record);
 
   return record;
 }

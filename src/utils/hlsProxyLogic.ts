@@ -504,20 +504,105 @@ export async function fetchAndProxyStream(params: {
     };
   }
 
-  // Only inspect extensionless or text/plain / octet-stream candidates via raw bytes (never .text() on binary!)
+  // Inspect extensionless or non-media responses (including Transfer-Encoding: chunked where content-length is 0)
+  // via raw leading bytes so disguised #EXTM3U manifests are rewritten without buffering large binary files.
+  const lowerUpstreamType = upstreamContentType.toLowerCase();
   const contentLengthHeader = Number(response.headers.get('content-length') || 0);
+  const isPartialRangeResponse = response.status === 206 || Boolean(params.rangeHeader);
+  const explicitlyVideoOrAudio =
+    lowerUpstreamType.startsWith('video/') || lowerUpstreamType.startsWith('audio/');
   const mightBeDisguisedManifest =
+    !isPartialRangeResponse &&
     !KNOWN_NON_MANIFEST_EXT_RE.test(cleanPath) &&
-    (!upstreamContentType ||
-      upstreamContentType.toLowerCase().includes('text/plain') ||
-      upstreamContentType.toLowerCase().includes('application/octet-stream')) &&
-    contentLengthHeader > 0 &&
-    contentLengthHeader < 512 * 1024;
+    !explicitlyVideoOrAudio &&
+    (contentLengthHeader === 0 || contentLengthHeader < 1024 * 1024);
 
   if (mightBeDisguisedManifest) {
-    const rawBytes = new Uint8Array(await response.arrayBuffer());
-    if (startsWithExtM3uBytes(rawBytes)) {
-      const textCandidate = new TextDecoder('utf-8').decode(rawBytes);
+    const MAX_MANIFEST_BYTES = 1536 * 1024;
+    if (!response.body) {
+      const rawBytes = new Uint8Array(await response.arrayBuffer());
+      if (startsWithExtM3uBytes(rawBytes)) {
+        const textCandidate = new TextDecoder('utf-8').decode(rawBytes);
+        const rewritten = rewriteM3u8Manifest(
+          textCandidate,
+          finalUrl,
+          referer || undefined,
+          params.preferredAudio
+        );
+        return {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
+            'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
+            'Cache-Control': 'no-store',
+          },
+          manifestBody: rewritten,
+        };
+      }
+      return {
+        status: response.status,
+        headers: {
+          'Content-Type': inferContentType(finalUrl, upstreamContentType),
+          'X-Content-Type-Options': 'nosniff',
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
+          'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
+          'Cache-Control': 'public, max-age=300',
+        },
+        binaryBody: rawBytes,
+      };
+    }
+
+    const reader = response.body.getReader();
+    const headChunks: Uint8Array[] = [];
+    let headTotal = 0;
+    let streamDone = false;
+
+    while (headTotal < 128) {
+      const { done, value } = await reader.read();
+      if (done) {
+        streamDone = true;
+        break;
+      }
+      if (value && value.byteLength > 0) {
+        headChunks.push(value);
+        headTotal += value.byteLength;
+      }
+    }
+
+    const headBytes = new Uint8Array(headTotal);
+    let headOffset = 0;
+    for (const chunk of headChunks) {
+      headBytes.set(chunk, headOffset);
+      headOffset += chunk.byteLength;
+    }
+
+    if (startsWithExtM3uBytes(headBytes)) {
+      const allChunks: Uint8Array[] = [headBytes];
+      let totalBytes = headBytes.byteLength;
+      while (!streamDone && totalBytes < MAX_MANIFEST_BYTES) {
+        const { done, value } = await reader.read();
+        if (done) {
+          streamDone = true;
+          break;
+        }
+        if (value && value.byteLength > 0) {
+          allChunks.push(value);
+          totalBytes += value.byteLength;
+        }
+      }
+      if (!streamDone) {
+        await reader.cancel().catch(() => {});
+      }
+      const fullBytes = new Uint8Array(totalBytes);
+      let fullOffset = 0;
+      for (const chunk of allChunks) {
+        fullBytes.set(chunk, fullOffset);
+        fullOffset += chunk.byteLength;
+      }
+      const textCandidate = new TextDecoder('utf-8').decode(fullBytes);
       const rewritten = rewriteM3u8Manifest(
         textCandidate,
         finalUrl,
@@ -537,17 +622,62 @@ export async function fetchAndProxyStream(params: {
       };
     }
 
+    if (streamDone) {
+      return {
+        status: response.status,
+        headers: {
+          'Content-Type': inferContentType(finalUrl, upstreamContentType),
+          'X-Content-Type-Options': 'nosniff',
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
+          'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
+          'Cache-Control': 'public, max-age=300',
+        },
+        binaryBody: headBytes,
+      };
+    }
+
+    let headSent = false;
+    const replayStream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (!headSent) {
+          headSent = true;
+          if (headBytes.byteLength > 0) {
+            controller.enqueue(headBytes);
+            return;
+          }
+        }
+        const { done, value } = await reader.read();
+        if (done) {
+          controller.close();
+          return;
+        }
+        if (value && value.byteLength > 0) {
+          controller.enqueue(value);
+        }
+      },
+      cancel() {
+        return reader.cancel().catch(() => {});
+      },
+    });
+
+    const passthroughHeaders: Record<string, string> = {
+      'Content-Type': inferContentType(finalUrl, upstreamContentType),
+      'X-Content-Type-Options': 'nosniff',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
+      'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
+      'Cache-Control': 'public, max-age=300',
+    };
+    const contentLength = response.headers.get('content-length');
+    if (contentLength) passthroughHeaders['Content-Length'] = contentLength;
+    const acceptRanges = response.headers.get('accept-ranges');
+    if (acceptRanges) passthroughHeaders['Accept-Ranges'] = acceptRanges;
+
     return {
       status: response.status,
-      headers: {
-        'Content-Type': inferContentType(finalUrl, upstreamContentType),
-        'X-Content-Type-Options': 'nosniff',
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
-        'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
-        'Cache-Control': 'public, max-age=300',
-      },
-      binaryBody: rawBytes,
+      headers: passthroughHeaders,
+      upstreamResponse: new Response(replayStream, { status: response.status }),
     };
   }
 

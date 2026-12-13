@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   assertSafeRemoteUrl,
   inferContentType,
+  isM3u8Manifest,
   isPrivateOrReservedIp,
   resolveSafeImageContentType,
   rewriteM3u8Manifest,
@@ -72,6 +73,20 @@ test('rewriteM3u8Manifest rewrites relative segments, nested playlists, and tag 
   assert.match(
     rewritten,
     /^\/api\/proxy\?url=https%3A%2F%2Fcdn\.example\.net%2Fmedia%2Fseg-002\.ts&referer=https%3A%2F%2Fprovider\.example\.org%2F$/m
+  );
+
+  assert.equal(
+    isM3u8Manifest('https://cdn.example.com/stream?token=123', 'application/octet-stream', '  \n#EXTM3U\n#EXT-X-TARGETDURATION:6'),
+    true
+  );
+  const extless = rewriteM3u8Manifest(
+    '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=1280x720\nvariant?token=abc',
+    'https://cdn.example.com/hls/master?id=42',
+    'https://provider.example.org/'
+  );
+  assert.match(
+    extless,
+    /^\/api\/proxy\?url=https%3A%2F%2Fcdn\.example\.com%2Fhls%2Fvariant%3Ftoken%3Dabc&referer=https%3A%2F%2Fprovider\.example\.org%2F$/m
   );
 });
 

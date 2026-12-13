@@ -21,6 +21,10 @@ import {
   sanitizeDisplayName,
 } from './src/utils/watchPartyLogic.ts';
 import {
+  generateQrShareCode,
+  normalizeQrShareCode,
+} from './src/utils/qrVideoShareLogic.ts';
+import {
   buildMangaSpreadSvg,
   fetchAniListMediaById,
   resolveLicensedStreamQuery,
@@ -206,6 +210,48 @@ function createUniqueCode(): string {
     if (!rooms.has(code)) return code;
   }
   return generatePartyCode(8);
+}
+
+interface ShareSession {
+  code: string;
+  senderSocket: WebSocket;
+  receiverSocket: WebSocket | null;
+  createdAt: number;
+  cleanupTimer: ReturnType<typeof setTimeout> | null;
+}
+
+const shareSessions = new Map<string, ShareSession>();
+const shareSocketMeta = new WeakMap<
+  WebSocket,
+  { code: string; role: 'sender' | 'receiver' }
+>();
+
+function createUniqueShareCode(): string {
+  for (let i = 0; i < 16; i += 1) {
+    const code = generateQrShareCode(6);
+    if (!shareSessions.has(code)) return code;
+  }
+  return generateQrShareCode(8);
+}
+
+function cleanupShareSocket(ws: WebSocket): void {
+  const meta = shareSocketMeta.get(ws);
+  if (!meta) return;
+  shareSocketMeta.delete(ws);
+  const session = shareSessions.get(meta.code);
+  if (!session) return;
+  if (meta.role === 'sender' && session.senderSocket === ws) {
+    if (session.cleanupTimer) clearTimeout(session.cleanupTimer);
+    if (session.receiverSocket && session.receiverSocket.readyState === WebSocket.OPEN) {
+      sendJson(session.receiverSocket, { type: 'share:peer_left', role: 'sender' });
+    }
+    shareSessions.delete(meta.code);
+  } else if (meta.role === 'receiver' && session.receiverSocket === ws) {
+    session.receiverSocket = null;
+    if (session.senderSocket.readyState === WebSocket.OPEN) {
+      sendJson(session.senderSocket, { type: 'share:peer_left', role: 'receiver' });
+    }
+  }
 }
 
 
@@ -957,6 +1003,8 @@ async function startServer() {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
+  const shareWss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 });
+
   server.on('upgrade', (request, socket, head) => {
     try {
       const pathname = new URL(request.url || '/', 'http://localhost').pathname;
@@ -964,10 +1012,121 @@ async function startServer() {
         wss.handleUpgrade(request, socket, head, (ws) => {
           wss.emit('connection', ws, request);
         });
+        return;
+      }
+      if (pathname === '/ws/share') {
+        shareWss.handleUpgrade(request, socket, head, (ws) => {
+          shareWss.emit('connection', ws, request);
+        });
       }
     } catch {
       // Leave non-party upgrades untouched so Vite HMR can handle them
     }
+  });
+
+  shareWss.on('connection', (ws) => {
+    ws.on('message', (raw, isBinary) => {
+      if (isBinary) {
+        const meta = shareSocketMeta.get(ws);
+        if (!meta) return;
+        const session = shareSessions.get(meta.code);
+        if (!session) return;
+        const target =
+          meta.role === 'sender' ? session.receiverSocket : session.senderSocket;
+        if (target && target.readyState === WebSocket.OPEN) {
+          target.send(raw, { binary: true });
+        }
+        return;
+      }
+
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(raw.toString()) as Record<string, unknown>;
+      } catch {
+        sendJson(ws, { type: 'share:error', message: 'Malformed share packet.' });
+        return;
+      }
+
+      const type = String(msg.type || '');
+
+      if (type === 'share:create') {
+        cleanupShareSocket(ws);
+        const code = createUniqueShareCode();
+        const session: ShareSession = {
+          code,
+          senderSocket: ws,
+          receiverSocket: null,
+          createdAt: Date.now(),
+          cleanupTimer: null,
+        };
+        session.cleanupTimer = setTimeout(() => {
+          const cur = shareSessions.get(code);
+          if (cur && cur.senderSocket === ws) {
+            shareSessions.delete(code);
+          }
+        }, 30 * 60 * 1000);
+        shareSessions.set(code, session);
+        shareSocketMeta.set(ws, { code, role: 'sender' });
+        sendJson(ws, { type: 'share:created', code });
+        return;
+      }
+
+      if (type === 'share:join') {
+        cleanupShareSocket(ws);
+        const code = normalizeQrShareCode(String(msg.code || ''));
+        if (!code) {
+          sendJson(ws, { type: 'share:error', message: 'Invalid QR share code.' });
+          return;
+        }
+        const session = shareSessions.get(code);
+        if (!session || session.senderSocket.readyState !== WebSocket.OPEN) {
+          sendJson(ws, {
+            type: 'share:error',
+            message: 'Share session expired or sender closed the QR screen.',
+          });
+          return;
+        }
+        if (session.receiverSocket && session.receiverSocket.readyState === WebSocket.OPEN) {
+          sendJson(ws, {
+            type: 'share:error',
+            message: 'Another device is already receiving from this QR code.',
+          });
+          return;
+        }
+        session.receiverSocket = ws;
+        shareSocketMeta.set(ws, { code, role: 'receiver' });
+        sendJson(ws, { type: 'share:joined', code });
+        sendJson(session.senderSocket, { type: 'share:peer_joined', code });
+        return;
+      }
+
+      const meta = shareSocketMeta.get(ws);
+      if (!meta) return;
+      const session = shareSessions.get(meta.code);
+      if (!session) return;
+      const target = meta.role === 'sender' ? session.receiverSocket : session.senderSocket;
+
+      if (
+        type === 'share:signal' ||
+        type === 'share:meta' ||
+        type === 'share:ack' ||
+        type === 'share:complete' ||
+        type === 'share:error'
+      ) {
+        if (target && target.readyState === WebSocket.OPEN) {
+          target.send(JSON.stringify(msg));
+        }
+        return;
+      }
+
+      if (type === 'share:leave') {
+        cleanupShareSocket(ws);
+      }
+    });
+
+    ws.on('close', () => {
+      cleanupShareSocket(ws);
+    });
   });
 
   wss.on('connection', (ws) => {

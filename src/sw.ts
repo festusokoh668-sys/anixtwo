@@ -36,10 +36,12 @@ import {
   buildOfflineChapterKey,
   buildOfflineEpisodeKey,
   buildSegmentStorageKey,
+  ensureProxiedMediaUrl,
   isMasterHlsPlaylist,
   parseMasterHlsVariants,
   pickPreferredMasterVariant,
   rewriteMediaPlaylistForOffline,
+  unwrapProxyTargetUrl,
 } from './utils/offlineManifestLogic';
 import {
   buildBgFetchId,
@@ -348,10 +350,11 @@ async function resolveEpisodeStreamPlanInSw(
     const entryRes = await fetchWithTimeout(entryUrl, { timeoutMs: 16_000 });
     if (!entryRes.ok) throw new Error('Unable to load episode playlist for background download.');
     let mediaManifestText = await entryRes.text();
+    let mediaBaseUrl = unwrapProxyTargetUrl(source.url);
     let resolvedQuality = source.quality || effectiveQuality;
 
     if (isMasterHlsPlaylist(mediaManifestText)) {
-      const variants = parseMasterHlsVariants(mediaManifestText);
+      const variants = parseMasterHlsVariants(mediaManifestText, mediaBaseUrl);
       const picked = pickPreferredMasterVariant(variants, effectiveQuality);
       if (!picked) {
         throw new Error('No playable stream quality found for background download.');
@@ -359,12 +362,14 @@ async function resolveEpisodeStreamPlanInSw(
       if (picked.height > 0) {
         resolvedQuality = `${picked.height}p`;
       }
-      const variantRes = await fetchWithTimeout(picked.url, { timeoutMs: 16_000 });
+      mediaBaseUrl = unwrapProxyTargetUrl(picked.url);
+      const variantProxyUrl = ensureProxiedMediaUrl(picked.url, referer);
+      const variantRes = await fetchWithTimeout(variantProxyUrl, { timeoutMs: 16_000 });
       if (!variantRes.ok) throw new Error('Unable to load episode stream variant.');
       mediaManifestText = await variantRes.text();
     }
 
-    const extracted = rewriteMediaPlaylistForOffline(mediaManifestText);
+    const extracted = rewriteMediaPlaylistForOffline(mediaManifestText, mediaBaseUrl);
     if (extracted.segmentUrls.length === 0) {
       throw new Error('No video segments found in episode stream.');
     }
@@ -375,9 +380,9 @@ async function resolveEpisodeStreamPlanInSw(
       resolvedQuality,
       subtitles,
       manifestText: extracted.offlineManifest,
-      keyUrls: extracted.keyUrls,
-      mapUrls: extracted.mapUrls,
-      segmentUrls: extracted.segmentUrls,
+      keyUrls: extracted.keyUrls.map((u) => ensureProxiedMediaUrl(u, referer)),
+      mapUrls: extracted.mapUrls.map((u) => ensureProxiedMediaUrl(u, referer)),
+      segmentUrls: extracted.segmentUrls.map((u) => ensureProxiedMediaUrl(u, referer)),
     };
   };
 
@@ -561,7 +566,7 @@ async function tryStartEpisodeBgFetchInSw(
     queueJobId: job.id,
     phase: 'background',
     bgFetchId,
-    progress: Math.max(5, job.progress || 5),
+    progress: job.progress || 0,
     estimatedTotalBytes: downloadTotal,
     totalSegments: plan.isHls ? plan.segmentUrls.length : 1,
   });
@@ -704,6 +709,7 @@ async function downloadEpisodeDirectInSw(
   const controller = new AbortController();
   let stoppedForForegroundOrCancel = false;
   let lastProgressAt = 0;
+  let progressUpdateInFlight = false;
 
   const poolResult = await runAdaptiveSegmentPool<StoredVideoSegment>({
     indices: missingSegIndices,
@@ -744,7 +750,7 @@ async function downloadEpisodeDirectInSw(
       completedSegments = currentCompleted;
 
       const now = Date.now();
-      if (poolProg.completedMissing < poolProg.totalMissing && now - lastProgressAt < 180) {
+      if (poolProg.completedMissing < poolProg.totalMissing && now - lastProgressAt < 250) {
         return;
       }
       lastProgressAt = now;
@@ -755,38 +761,46 @@ async function downloadEpisodeDirectInSw(
         estTotal && estTotal > currentBytes ? estTotal - currentBytes : undefined;
       const etaSeconds = computeEtaSeconds(remainingBytes, poolProg.speedBytesPerSec);
 
-      void getDownloadQueueJob(job.id).then((stillQueued) => {
-        if (!stillQueued) {
-          controller.abort();
-          return;
-        }
-        const updatedJob: PersistedDownloadJob = {
-          ...stillQueued,
-          phase: 'downloading',
-          progress: computed.progress,
-          receivedBytes: currentBytes,
-          estimatedTotalBytes: estTotal,
-          completedSegments: currentCompleted,
-          totalSegments,
-          errorMessage: undefined,
-          updatedAt: Date.now(),
-        };
-        return upsertDownloadQueueJob(updatedJob).then(() => {
-          broadcastDownloadEvent({
-            type: 'sw_download_progress',
-            queueJobId: job.id,
+      broadcastDownloadEvent({
+        type: 'sw_download_progress',
+        queueJobId: job.id,
+        phase: 'downloading',
+        progress: computed.progress,
+        receivedBytes: currentBytes,
+        estimatedTotalBytes: estTotal,
+        completedSegments: currentCompleted,
+        totalSegments,
+        speedBytesPerSec: poolProg.speedBytesPerSec,
+        etaSeconds,
+        networkLabel: poolProg.profile.label,
+      });
+
+      if (progressUpdateInFlight) return;
+      progressUpdateInFlight = true;
+      void getDownloadQueueJob(job.id)
+        .then((stillQueued) => {
+          if (!stillQueued) {
+            stoppedForForegroundOrCancel = true;
+            controller.abort();
+            return;
+          }
+          const updatedJob: PersistedDownloadJob = {
+            ...stillQueued,
             phase: 'downloading',
             progress: computed.progress,
             receivedBytes: currentBytes,
             estimatedTotalBytes: estTotal,
             completedSegments: currentCompleted,
             totalSegments,
-            speedBytesPerSec: poolProg.speedBytesPerSec,
-            etaSeconds,
-            networkLabel: poolProg.profile.label,
-          });
+            errorMessage: undefined,
+            updatedAt: Date.now(),
+          };
+          return upsertDownloadQueueJob(updatedJob);
+        })
+        .catch(() => {})
+        .finally(() => {
+          progressUpdateInFlight = false;
         });
-      });
     },
   }).catch((err) => {
     if (stoppedForForegroundOrCancel) return null;
@@ -896,7 +910,7 @@ async function downloadMangaDirectInSw(
     await putMangaPagesBatch(batchRecords);
 
     doneCount += batchRecords.length;
-    const pct = Math.min(97, Math.max(5, Math.round((doneCount / total) * 95)));
+    const pct = doneCount > 0 ? Math.min(97, Math.max(1, Math.round((doneCount / total) * 95))) : 0;
     await upsertDownloadQueueJob({
       ...stillQueued,
       phase: 'downloading',
@@ -973,6 +987,12 @@ async function pumpDownloadQueueInSw(): Promise<void> {
       const episodeQueueBlocked = hasBlockingSwTakeoverEpisode(episodeJobs);
 
       for (const job of jobs) {
+        if (job.pausedByUser) {
+          if (job.kind === 'episode') {
+            break;
+          }
+          continue;
+        }
         if (job.kind === 'episode') {
           if (episodeQueueBlocked || job.phase === 'failed') {
             // Strict 1->10 sequential ordering: never skip past a failed or BackgroundFetch-active episode

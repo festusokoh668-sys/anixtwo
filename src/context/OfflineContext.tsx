@@ -34,6 +34,7 @@ import {
   listOfflineMangaChapters,
   listOfflineNovelChapters,
   removeDownloadQueueJob,
+  requestPersistentStorage,
   triggerServiceWorkerDownloadPump,
   tryStartMangaBackgroundFetch,
   upsertDownloadQueueJob,
@@ -46,6 +47,7 @@ import {
   type SaveOfflineMangaChapterParams,
   type SaveOfflineNovelChapterParams,
 } from '../lib/offlineStorage';
+import { settleAll } from '../lib/portableFetch';
 import type { Anime } from '../types/anime';
 import type { LightNovel } from '../types/novel';
 import type { NovelChapterMeta } from '../lib/novels/types';
@@ -57,21 +59,27 @@ import {
   buildOfflineNovelChapterKey,
 } from '../utils/offlineManifestLogic';
 import {
+  buildSafeLocalStorageQueueMirror,
+  computePerEpisodeSegmentCap,
   computeResumedProgress,
+  getAutoRequeueDelayMs,
   hasBlockingActiveEpisode,
   hasEarlierPausedEpisode,
   isRetryableEpisodeDownloadError,
   isTransientBackgroundSuspensionError,
   mergeRestoredDownloadJobs,
+  parseMultiDownloadPreference,
   parseQueueJobsMirror,
-  serializeQueueJobsMirror,
+  resolveMultiDownloadConcurrencyLimit,
   shouldDeferAutoReloadForDownloads,
   sortEpisodeQueueItems,
   type DownloadQueuePhase,
+  type MultiDownloadPreference,
 } from '../utils/offlineDownloadResumeLogic';
 import {
   computeEtaSeconds,
   computeNetworkFlowProfile,
+  readNavigatorConnection,
   subscribeToNetworkFlowChanges,
 } from '../utils/adaptiveNetworkDownloader';
 
@@ -89,6 +97,7 @@ export interface ActiveOfflineDownload {
   progress: number;
   phase: DownloadQueuePhase;
   errorMessage?: string;
+  pausedByUser?: boolean;
   bgFetchId?: string;
   receivedBytes?: number;
   estimatedTotalBytes?: number;
@@ -161,8 +170,16 @@ interface OfflineContextValue {
 
   // Batch episode download modal state
   batchModalAnime: Anime | null;
+  isBatchModalMinimized: boolean;
   openBatchDownloader: (anime: Anime) => void;
+  minimizeBatchDownloader: () => void;
+  restoreBatchDownloader: () => void;
   closeBatchDownloader: () => void;
+
+  // Multi-download concurrency control
+  multiDownloadPreference: MultiDownloadPreference;
+  effectiveMaxConcurrent: number;
+  setMultiDownloadPreference: (pref: MultiDownloadPreference) => void;
 
   // Actions
   saveEpisodeOffline: (params: Omit<SaveOfflineEpisodeParams, 'signal' | 'onProgress'>) => Promise<void>;
@@ -170,6 +187,8 @@ interface OfflineContextValue {
     episodes: Array<Omit<SaveOfflineEpisodeParams, 'signal' | 'onProgress'>>
   ) => void;
   retryOfflineDownload: (id: string) => void;
+  pauseOfflineDownload: (id: string) => void;
+  pauseAllActiveDownloads: () => void;
   resumeAllPausedDownloads: () => void;
   cancelAllActiveDownloads: () => void;
   saveChapterOffline: (params: Omit<SaveOfflineMangaChapterParams, 'signal' | 'onProgress'>) => Promise<void>;
@@ -224,11 +243,79 @@ function toPersistedJob(
     completedSegments: dl.completedSegments,
     totalSegments: dl.totalSegments,
     errorMessage: dl.errorMessage,
+    pausedByUser: dl.pausedByUser ? true : undefined,
     bgFetchId: dl.bgFetchId,
     payload,
     createdAt,
     updatedAt: Date.now(),
   };
+}
+
+const MULTI_DL_PREF_KEY = 'sora_multi_download_limit';
+const SAVED_CATALOG_MIRROR_KEY = 'sora_offline_saved_catalog_v1';
+
+interface SavedCatalogMirror {
+  episodes: OfflineEpisodeRecord[];
+  chapters: OfflineMangaChapterRecord[];
+  novels: OfflineNovelChapterRecord[];
+}
+
+function loadInitialSavedCatalogMirror(): SavedCatalogMirror {
+  const empty: SavedCatalogMirror = { episodes: [], chapters: [], novels: [] };
+  try {
+    if (typeof localStorage === 'undefined') return empty;
+    const raw = localStorage.getItem(SAVED_CATALOG_MIRROR_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<SavedCatalogMirror> | null;
+    if (!parsed || typeof parsed !== 'object') return empty;
+    return {
+      episodes: Array.isArray(parsed.episodes) ? parsed.episodes : [],
+      chapters: Array.isArray(parsed.chapters) ? parsed.chapters : [],
+      novels: Array.isArray(parsed.novels) ? parsed.novels : [],
+    };
+  } catch {
+    return empty;
+  }
+}
+
+function persistSavedCatalogMirror(
+  episodes: readonly OfflineEpisodeRecord[],
+  chapters: readonly OfflineMangaChapterRecord[],
+  novels: readonly OfflineNovelChapterRecord[]
+): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (episodes.length === 0 && chapters.length === 0 && novels.length === 0) {
+      localStorage.removeItem(SAVED_CATALOG_MIRROR_KEY);
+      return;
+    }
+    const slimEpisodes: OfflineEpisodeRecord[] = episodes.map((ep) => ({
+      ...ep,
+      manifestText: undefined,
+      subtitles: [],
+    }));
+    const slimNovels: OfflineNovelChapterRecord[] = novels.map((nv) => ({
+      ...nv,
+      paragraphs: [],
+      contentText: '',
+    }));
+    localStorage.setItem(
+      SAVED_CATALOG_MIRROR_KEY,
+      JSON.stringify({
+        episodes: slimEpisodes,
+        chapters,
+        novels: slimNovels,
+      })
+    );
+  } catch {
+    // Non-fatal
+  }
+}
+
+function getDeviceMemoryGb(): number | undefined {
+  if (typeof navigator === 'undefined') return undefined;
+  const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  return typeof mem === 'number' && Number.isFinite(mem) && mem > 0 ? mem : undefined;
 }
 
 interface InitialMirrorSnapshot {
@@ -239,6 +326,7 @@ interface InitialMirrorSnapshot {
   novelBatchParams: Map<string, SaveNovelBatchParams>;
   episodeQueuedAt: Map<string, number>;
   episodeQueue: string[];
+  userPausedIds: Set<string>;
 }
 
 function loadInitialMirrorSnapshot(): InitialMirrorSnapshot {
@@ -250,6 +338,7 @@ function loadInitialMirrorSnapshot(): InitialMirrorSnapshot {
     novelBatchParams: new Map(),
     episodeQueuedAt: new Map(),
     episodeQueue: [],
+    userPausedIds: new Set(),
   };
   try {
     if (typeof localStorage === 'undefined') return snapshot;
@@ -280,12 +369,18 @@ function loadInitialMirrorSnapshot(): InitialMirrorSnapshot {
               abortedByUser: false,
             }));
 
-      const recoveredPhase: DownloadQueuePhase =
-        job.phase === 'failed' && !wasTransientFailure
-          ? 'failed'
-          : onlineNow
-          ? 'queued'
-          : 'paused';
+      const pausedByUser = Boolean(job.pausedByUser);
+      const recoveredPhase: DownloadQueuePhase = pausedByUser
+        ? 'paused'
+        : job.phase === 'failed' && !wasTransientFailure
+        ? 'failed'
+        : onlineNow
+        ? 'queued'
+        : 'paused';
+
+      if (pausedByUser) {
+        snapshot.userPausedIds.add(job.id);
+      }
 
       snapshot.downloads[job.id] = {
         id: job.id,
@@ -300,15 +395,18 @@ function loadInitialMirrorSnapshot(): InitialMirrorSnapshot {
         subtitle: job.subtitle,
         progress: job.progress,
         phase: recoveredPhase,
+        pausedByUser: pausedByUser || undefined,
         receivedBytes: job.receivedBytes,
         estimatedTotalBytes: job.estimatedTotalBytes,
         completedSegments: job.completedSegments,
         totalSegments: job.totalSegments,
         errorMessage:
-          recoveredPhase === 'failed'
+          pausedByUser
+            ? 'Paused'
+            : recoveredPhase === 'failed'
             ? job.errorMessage
             : recoveredPhase === 'paused'
-            ? 'Paused while offline — will auto-resume.'
+            ? 'Paused'
             : undefined,
         startedAt: job.createdAt,
       };
@@ -372,15 +470,30 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   }
   const initialMirror = initialMirrorRef.current;
 
-  const [offlineEpisodes, setOfflineEpisodes] = useState<OfflineEpisodeRecord[]>([]);
-  const [offlineChapters, setOfflineChapters] = useState<OfflineMangaChapterRecord[]>([]);
-  const [offlineNovelChapters, setOfflineNovelChapters] = useState<OfflineNovelChapterRecord[]>([]);
+  const initialCatalogRef = useRef<SavedCatalogMirror | null>(null);
+  if (!initialCatalogRef.current) {
+    initialCatalogRef.current = loadInitialSavedCatalogMirror();
+  }
+  const initialCatalog = initialCatalogRef.current;
+
+  const [offlineEpisodes, setOfflineEpisodes] = useState<OfflineEpisodeRecord[]>(
+    () => initialCatalog.episodes
+  );
+  const [offlineChapters, setOfflineChapters] = useState<OfflineMangaChapterRecord[]>(
+    () => initialCatalog.chapters
+  );
+  const [offlineNovelChapters, setOfflineNovelChapters] = useState<OfflineNovelChapterRecord[]>(
+    () => initialCatalog.novels
+  );
   const [storageSummary, setStorageSummary] = useState<OfflineStorageSummary>(EMPTY_SUMMARY);
   const [loadingOfflineIndex, setLoadingOfflineIndex] = useState<boolean>(true);
   const [activeDownloads, setActiveDownloads] = useState<Record<string, ActiveOfflineDownload>>(
     () => ({ ...initialMirror.downloads })
   );
   const [batchModalAnime, setBatchModalAnime] = useState<Anime | null>(null);
+  const [isBatchModalMinimized, setIsBatchModalMinimized] = useState<boolean>(false);
+  const batchModalAnimeRef = useRef<Anime | null>(null);
+  const isBatchModalMinimizedRef = useRef<boolean>(false);
 
   const [pwaGate, setPwaGate] = useState<PWAGateState>({
     open: false,
@@ -391,6 +504,11 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   const pendingActionRef = useRef<(() => void) | null>(null);
   const abortControllersRef = useRef<Map<string, AbortController>>(new Map());
   const userCancelledIdsRef = useRef<Set<string>>(new Set());
+  const userPausedIdsRef = useRef<Set<string>>(new Set(initialMirror.userPausedIds));
+  const autoRetryCountByIdRef = useRef<Map<string, number>>(new Map());
+  const retryTimersRef = useRef<Map<string, number>>(new Map());
+  const pumpEpisodeQueueRef = useRef<(suppressToast?: boolean) => void>(() => {});
+  const handingOffToSwRef = useRef<boolean>(false);
   const episodeParamsByIdRef = useRef<
     Map<string, Omit<SaveOfflineEpisodeParams, 'signal' | 'onProgress'>>
   >(new Map(initialMirror.episodeParams));
@@ -418,6 +536,35 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   const isOnlineRef = useRef<boolean>(isOnline);
   isOnlineRef.current = isOnline;
   const latestThroughputRef = useRef<number>(0);
+  const latestCatalogRef = useRef<SavedCatalogMirror>(initialCatalog);
+
+  const [multiDownloadPreference, setMultiDownloadPrefState] = useState<MultiDownloadPreference>(() => {
+    try {
+      return parseMultiDownloadPreference(
+        typeof localStorage !== 'undefined' ? localStorage.getItem(MULTI_DL_PREF_KEY) : null
+      );
+    } catch {
+      return 'auto';
+    }
+  });
+  const multiDownloadPrefRef = useRef<MultiDownloadPreference>(multiDownloadPreference);
+  multiDownloadPrefRef.current = multiDownloadPreference;
+
+  const getEffectiveMaxConcurrent = useCallback(() => {
+    const conn = readNavigatorConnection();
+    const profile = computeNetworkFlowProfile({
+      observedBytesPerSec:
+        latestThroughputRef.current > 0 ? latestThroughputRef.current : undefined,
+      connection: conn,
+    });
+    return resolveMultiDownloadConcurrencyLimit(multiDownloadPrefRef.current, {
+      online: isOnlineRef.current,
+      profileEpisodeConcurrency: profile.episodeConcurrency,
+      saveData: conn.saveData,
+      effectiveMbps: profile.effectiveMbps,
+      deviceMemoryGb: getDeviceMemoryGb(),
+    });
+  }, []);
 
   const lastMirrorFlushAtRef = useRef<number>(0);
   const lastMirrorSignatureRef = useRef<string>('');
@@ -456,7 +603,10 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           }
           return toPersistedJob(dl, payload, dl.startedAt || now);
         });
-        localStorage.setItem('sora_offline_queue_jobs_v1', serializeQueueJobsMirror(jobs));
+        localStorage.setItem(
+          'sora_offline_queue_jobs_v1',
+          buildSafeLocalStorageQueueMirror(jobs)
+        );
         localStorage.removeItem('sora_offline_active_backup');
         lastMirrorSignatureRef.current = signature;
         lastMirrorFlushAtRef.current = now;
@@ -480,22 +630,65 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     [flushQueueMirrorToLocalStorage]
   );
 
-  const refreshOfflineIndex = useCallback(async () => {
-    if (!isIndexedDBAvailable()) {
-      setLoadingOfflineIndex(false);
-      return;
-    }
+  const indexRetryTimerRef = useRef<number | null>(null);
+  const refreshOfflineIndex = useCallback(async (retryAttempt = 0) => {
     try {
-      const [episodes, chapters, novelChapters, summary] = await Promise.all([
+      const results = await settleAll([
         listOfflineEpisodes(),
         listOfflineMangaChapters(),
         listOfflineNovelChapters(),
         getOfflineStorageSummary(),
       ]);
-      setOfflineEpisodes(episodes);
-      setOfflineChapters(chapters);
-      setOfflineNovelChapters(novelChapters);
-      setStorageSummary(summary);
+
+      let hadFailure = false;
+      let nextEps = latestCatalogRef.current.episodes;
+      let nextChs = latestCatalogRef.current.chapters;
+      let nextNovels = latestCatalogRef.current.novels;
+
+      if (results[0].status === 'fulfilled') {
+        nextEps = results[0].value;
+        setOfflineEpisodes(nextEps);
+      } else {
+        hadFailure = true;
+      }
+
+      if (results[1].status === 'fulfilled') {
+        nextChs = results[1].value;
+        setOfflineChapters(nextChs);
+      } else {
+        hadFailure = true;
+      }
+
+      if (results[2].status === 'fulfilled') {
+        nextNovels = results[2].value;
+        setOfflineNovelChapters(nextNovels);
+      } else {
+        hadFailure = true;
+      }
+
+      latestCatalogRef.current = {
+        episodes: nextEps,
+        chapters: nextChs,
+        novels: nextNovels,
+      };
+      persistSavedCatalogMirror(nextEps, nextChs, nextNovels);
+
+      if (results[3].status === 'fulfilled') {
+        setStorageSummary(results[3].value);
+      } else {
+        hadFailure = true;
+      }
+
+      if (hadFailure && retryAttempt < 2 && typeof window !== 'undefined') {
+        if (indexRetryTimerRef.current !== null) {
+          window.clearTimeout(indexRetryTimerRef.current);
+        }
+        const delayMs = retryAttempt === 0 ? 1000 : 2600;
+        indexRetryTimerRef.current = window.setTimeout(() => {
+          indexRetryTimerRef.current = null;
+          void refreshOfflineIndex(retryAttempt + 1);
+        }, delayMs);
+      }
     } catch {
       // Ignore transient storage errors
     } finally {
@@ -504,7 +697,13 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void refreshOfflineIndex();
+    void requestPersistentStorage();
+    void refreshOfflineIndex(0);
+    return () => {
+      if (indexRetryTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(indexRetryTimerRef.current);
+      }
+    };
   }, [refreshOfflineIndex]);
 
   // Synchronize global auto-reload deferral flag + screen Wake Lock while foreground downloads run
@@ -544,9 +743,12 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     void acquireWakeLock();
   }, [activeDownloads]);
 
-  // Warn gently if closing tab mid-download (browser native behavior) and cleanup controllers on unmount
   useEffect(() => {
     return () => {
+      for (const timer of retryTimersRef.current.values()) {
+        window.clearTimeout(timer);
+      }
+      retryTimersRef.current.clear();
       for (const ctrl of abortControllersRef.current.values()) {
         ctrl.abort();
       }
@@ -559,7 +761,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const persistJobSnapshot = useCallback((dl: ActiveOfflineDownload, payload: unknown) => {
-    if (!payload || !isIndexedDBAvailable()) return;
+    if (!payload) return;
     void upsertDownloadQueueJob(toPersistedJob(dl, payload, dl.startedAt || Date.now())).catch(() => {});
   }, []);
 
@@ -857,15 +1059,119 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     [activeDownloads]
   );
 
-  const openBatchDownloader = useCallback((anime: Anime) => {
-    setBatchModalAnime(anime);
+  useEffect(() => {
+    batchModalAnimeRef.current = batchModalAnime;
+    isBatchModalMinimizedRef.current = isBatchModalMinimized;
+  }, [batchModalAnime, isBatchModalMinimized]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      if (batchModalAnimeRef.current && !isBatchModalMinimizedRef.current) {
+        isBatchModalMinimizedRef.current = true;
+        setIsBatchModalMinimized(true);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  const pushModalHistoryMarker = useCallback((slug: string) => {
+    if (typeof window === 'undefined' || typeof window.history?.pushState !== 'function') return;
+    try {
+      const currentState =
+        window.history.state && typeof window.history.state === 'object'
+          ? (window.history.state as Record<string, unknown>)
+          : {};
+      if (currentState.soraBatchModal) {
+        window.history.replaceState(
+          { ...currentState, soraBatchModal: slug },
+          '',
+          window.location.href
+        );
+      } else {
+        window.history.pushState(
+          { ...currentState, soraBatchModal: slug },
+          '',
+          window.location.href
+        );
+      }
+    } catch {
+      // ignore history errors
+    }
+  }, []);
+
+  const popModalHistoryMarker = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const currentState =
+        window.history.state && typeof window.history.state === 'object'
+          ? (window.history.state as Record<string, unknown>)
+          : {};
+      if (currentState.soraBatchModal && typeof window.history.back === 'function') {
+        window.history.back();
+      }
+    } catch {
+      // ignore history errors
+    }
+  }, []);
+
+  const openBatchDownloader = useCallback(
+    (anime: Anime) => {
+      batchModalAnimeRef.current = anime;
+      isBatchModalMinimizedRef.current = false;
+      setBatchModalAnime(anime);
+      setIsBatchModalMinimized(false);
+      pushModalHistoryMarker(anime.slug);
+    },
+    [pushModalHistoryMarker]
+  );
+
+  const minimizeBatchDownloader = useCallback(() => {
+    if (!batchModalAnimeRef.current) return;
+    isBatchModalMinimizedRef.current = true;
+    setIsBatchModalMinimized(true);
+    popModalHistoryMarker();
+  }, [popModalHistoryMarker]);
+
+  const restoreBatchDownloader = useCallback(() => {
+    if (!batchModalAnimeRef.current) return;
+    isBatchModalMinimizedRef.current = false;
+    setIsBatchModalMinimized(false);
+    pushModalHistoryMarker(batchModalAnimeRef.current.slug);
+  }, [pushModalHistoryMarker]);
+
   const closeBatchDownloader = useCallback(() => {
+    const wasMaximized = Boolean(batchModalAnimeRef.current && !isBatchModalMinimizedRef.current);
+    batchModalAnimeRef.current = null;
+    isBatchModalMinimizedRef.current = false;
     setBatchModalAnime(null);
+    setIsBatchModalMinimized(false);
+    if (wasMaximized) {
+      popModalHistoryMarker();
+    }
+  }, [popModalHistoryMarker]);
+
+  const clearRetryTimerForId = useCallback((id: string) => {
+    const existing = retryTimersRef.current.get(id);
+    if (existing !== undefined && typeof window !== 'undefined') {
+      window.clearTimeout(existing);
+      retryTimersRef.current.delete(id);
+    }
+  }, []);
+
+  const getPayloadForJobId = useCallback((kind: ActiveOfflineDownload['kind'], id: string): unknown => {
+    if (kind === 'episode') return episodeParamsByIdRef.current.get(id) ?? null;
+    if (kind === 'manga') return mangaParamsByIdRef.current.get(id) ?? null;
+    if (kind === 'novel') return novelParamsByIdRef.current.get(id) ?? null;
+    if (kind === 'novel_batch') return novelBatchParamsByIdRef.current.get(id) ?? null;
+    return null;
   }, []);
 
   const cancelOfflineDownload = useCallback((id: string) => {
+    clearRetryTimerForId(id);
+    autoRetryCountByIdRef.current.delete(id);
+    userPausedIdsRef.current.delete(id);
     userCancelledIdsRef.current.add(id);
     episodeQueueRef.current = episodeQueueRef.current.filter((queuedId) => queuedId !== id);
     episodeParamsByIdRef.current.delete(id);
@@ -897,9 +1203,15 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       return next;
     });
     void removeDownloadQueueJob(id).catch(() => {});
-  }, [refreshOfflineIndex, updateActiveDownloadsSync]);
+  }, [clearRetryTimerForId, refreshOfflineIndex, updateActiveDownloadsSync]);
 
   const cancelAllActiveDownloads = useCallback(() => {
+    for (const timer of retryTimersRef.current.values()) {
+      if (typeof window !== 'undefined') window.clearTimeout(timer);
+    }
+    retryTimersRef.current.clear();
+    autoRetryCountByIdRef.current.clear();
+    userPausedIdsRef.current.clear();
     for (const id of Object.keys(activeDownloadsRef.current)) {
       userCancelledIdsRef.current.add(id);
     }
@@ -930,11 +1242,109 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     notify('info', 'Cancelled all active and queued downloads.');
   }, [notify, refreshOfflineIndex, updateActiveDownloadsSync]);
 
+  const pauseOfflineDownload = useCallback(
+    (id: string) => {
+      clearRetryTimerForId(id);
+      autoRetryCountByIdRef.current.delete(id);
+      userPausedIdsRef.current.add(id);
+      episodeQueueRef.current = episodeQueueRef.current.filter((queuedId) => queuedId !== id);
+
+      const ctrl = abortControllersRef.current.get(id);
+      if (ctrl) {
+        ctrl.abort();
+        abortControllersRef.current.delete(id);
+      }
+
+      updateActiveDownloadsSync((prev) => {
+        const existing = prev[id];
+        if (!existing) return prev;
+        if (existing.bgFetchId) {
+          void cancelBackgroundFetchById(existing.bgFetchId);
+        }
+        const pausedItem: ActiveOfflineDownload = {
+          ...existing,
+          phase: 'paused',
+          pausedByUser: true,
+          bgFetchId: undefined,
+          speedBytesPerSec: undefined,
+          etaSeconds: undefined,
+          errorMessage: 'Paused',
+        };
+        const payload = getPayloadForJobId(existing.kind, id);
+        if (payload) {
+          persistJobSnapshot(pausedItem, payload);
+        }
+        return { ...prev, [id]: pausedItem };
+      });
+    },
+    [clearRetryTimerForId, getPayloadForJobId, persistJobSnapshot, updateActiveDownloadsSync]
+  );
+
+  const pauseAllActiveDownloads = useCallback(() => {
+    for (const timer of retryTimersRef.current.values()) {
+      if (typeof window !== 'undefined') window.clearTimeout(timer);
+    }
+    retryTimersRef.current.clear();
+    autoRetryCountByIdRef.current.clear();
+    episodeQueueRef.current = [];
+    runningEpisodesCountRef.current = 0;
+
+    const currentItems = Object.values(activeDownloadsRef.current);
+    for (const dl of currentItems) {
+      if (dl.phase === 'failed') continue;
+      userPausedIdsRef.current.add(dl.id);
+      if (dl.bgFetchId) {
+        void cancelBackgroundFetchById(dl.bgFetchId);
+      }
+      const ctrl = abortControllersRef.current.get(dl.id);
+      if (ctrl) {
+        ctrl.abort();
+        abortControllersRef.current.delete(dl.id);
+      }
+    }
+
+    updateActiveDownloadsSync((prev) => {
+      let changed = false;
+      const next: Record<string, ActiveOfflineDownload> = { ...prev };
+      for (const [id, existing] of Object.entries(prev)) {
+        if (existing.phase === 'failed') continue;
+        if (
+          existing.phase === 'paused' &&
+          existing.pausedByUser &&
+          existing.errorMessage === 'Paused'
+        ) {
+          continue;
+        }
+        changed = true;
+        const pausedItem: ActiveOfflineDownload = {
+          ...existing,
+          phase: 'paused',
+          pausedByUser: true,
+          bgFetchId: undefined,
+          speedBytesPerSec: undefined,
+          etaSeconds: undefined,
+          errorMessage: 'Paused',
+        };
+        next[id] = pausedItem;
+        const payload = getPayloadForJobId(existing.kind, id);
+        if (payload) {
+          persistJobSnapshot(pausedItem, payload);
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [getPayloadForJobId, persistJobSnapshot, updateActiveDownloadsSync]);
+
   const executeQueuedEpisode = useCallback(
     async (id: string, suppressIndividualToast = false) => {
       const params = episodeParamsByIdRef.current.get(id);
       if (!params) return;
+      clearRetryTimerForId(id);
       userCancelledIdsRef.current.delete(id);
+
+      if (userPausedIdsRef.current.has(id)) {
+        return;
+      }
 
       if (!isOnlineRef.current) {
         updateActiveDownloadsSync((prev) => {
@@ -943,7 +1353,9 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           const paused: ActiveOfflineDownload = {
             ...existing,
             phase: 'paused',
-            errorMessage: 'Waiting for internet connection — will resume automatically.',
+            speedBytesPerSec: undefined,
+            etaSeconds: undefined,
+            errorMessage: 'Waiting for internet connection',
           };
           persistJobSnapshot(paused, params);
           return { ...prev, [id]: paused };
@@ -954,13 +1366,16 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       const audioTrack = params.audioTrack || 'sub';
       const controller = new AbortController();
       abortControllersRef.current.set(id, controller);
-      const startedAt = Date.now();
+      const startedAt = activeDownloadsRef.current[id]?.startedAt || Date.now();
       const initialEstBytes =
         params.estimatedTotalBytes ||
         estimateEpisodeDownloadBytes(
           { durationSeconds: params.durationSeconds },
           params.quality || '720p'
         );
+
+      const prevProgress = activeDownloadsRef.current[id]?.progress ?? 0;
+      const baselineCompletedSegments = activeDownloadsRef.current[id]?.completedSegments ?? 0;
 
       const preparingSnapshot: ActiveOfflineDownload = {
         id,
@@ -973,8 +1388,9 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         quality: params.quality || '720p',
         title: params.animeTitle,
         subtitle: `S${params.seasonNumber} · Ep ${params.episodeNumber} (${audioTrack.toUpperCase()})`,
-        progress: 2,
+        progress: prevProgress > 0 ? prevProgress : 0,
         phase: 'preparing',
+        pausedByUser: false,
         estimatedTotalBytes: initialEstBytes,
         startedAt,
         errorMessage: undefined,
@@ -984,9 +1400,8 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         [id]: {
           ...(prev[id] || preparingSnapshot),
           ...preparingSnapshot,
-          estimatedTotalBytes:
-            prev[id]?.estimatedTotalBytes || initialEstBytes,
-          progress: Math.max(2, prev[id]?.progress || 2),
+          estimatedTotalBytes: prev[id]?.estimatedTotalBytes || initialEstBytes,
+          progress: prev[id]?.progress && prev[id].progress > 0 ? prev[id].progress : 0,
         },
       }));
       persistJobSnapshot(preparingSnapshot, {
@@ -995,9 +1410,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       });
 
       try {
-        // Run resumable in-app adaptive downloader directly so queue concurrency advances
-        // deterministically without stalling extra episodes in browser BackgroundFetch limits.
-        const maxTransientInlineRetries = 3;
+        const maxTransientInlineRetries = 1;
         for (let attempt = 0; attempt <= maxTransientInlineRetries; attempt += 1) {
           try {
             await downloadEpisodeForOffline({
@@ -1005,14 +1418,33 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
               audioTrack,
               initialSpeedBytesPerSec:
                 latestThroughputRef.current > 0 ? latestThroughputRef.current : undefined,
+              getSegmentConcurrencyCap: () => {
+                const activeCount = Math.max(1, runningEpisodesCountRef.current);
+                const profile = computeNetworkFlowProfile({
+                  observedBytesPerSec:
+                    latestThroughputRef.current > 0 ? latestThroughputRef.current : undefined,
+                });
+                return computePerEpisodeSegmentCap(
+                  activeCount,
+                  profile.segmentConcurrency,
+                  getDeviceMemoryGb()
+                );
+              },
               signal: controller.signal,
               onProgress: (percent, phase, details) => {
+                if (userPausedIdsRef.current.has(id) || userCancelledIdsRef.current.has(id)) {
+                  return;
+                }
                 if (details?.speedBytesPerSec && details.speedBytesPerSec > 0) {
                   latestThroughputRef.current = details.speedBytesPerSec;
                 }
+                const segsNow = details?.completedSegments ?? 0;
+                if (segsNow >= baselineCompletedSegments + 4) {
+                  autoRetryCountByIdRef.current.delete(id);
+                }
                 updateActiveDownloadsSync((prev) => {
                   const existing = prev[id];
-                  if (!existing) return prev;
+                  if (!existing || existing.phase === 'paused') return prev;
                   const receivedBytes = details?.receivedBytes ?? existing.receivedBytes;
                   const estTotal = details?.estimatedTotalBytes ?? existing.estimatedTotalBytes;
                   const speedBytesPerSec =
@@ -1029,10 +1461,16 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
                     details?.networkLabel ||
                     computeNetworkFlowProfile({ observedBytesPerSec: speedBytesPerSec }).label;
 
+                  const monotonicProgress =
+                    phase === 'preparing'
+                      ? existing.progress || 0
+                      : Math.max(existing.progress || 0, percent);
+
                   const updated: ActiveOfflineDownload = {
                     ...existing,
-                    progress: percent,
+                    progress: monotonicProgress,
                     phase,
+                    pausedByUser: false,
                     receivedBytes,
                     estimatedTotalBytes: estTotal,
                     completedSegments: details?.completedSegments ?? existing.completedSegments,
@@ -1042,8 +1480,8 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
                     networkLabel,
                   };
                   const lastPct = lastSavedPctRef.current.get(id) ?? -10;
-                  if (percent - lastPct >= 10 || phase === 'saving') {
-                    lastSavedPctRef.current.set(id, percent);
+                  if (monotonicProgress - lastPct >= 10 || phase === 'saving') {
+                    lastSavedPctRef.current.set(id, monotonicProgress);
                     persistJobSnapshot(updated, params);
                   }
                   return { ...prev, [id]: updated };
@@ -1052,7 +1490,11 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             });
             break;
           } catch (attemptErr) {
-            if (userCancelledIdsRef.current.has(id) || controller.signal.aborted) {
+            if (
+              userCancelledIdsRef.current.has(id) ||
+              userPausedIdsRef.current.has(id) ||
+              controller.signal.aborted
+            ) {
               throw attemptErr;
             }
             const isHidden =
@@ -1070,14 +1512,13 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
               throw attemptErr;
             }
             await new Promise<void>((resolve, reject) => {
-              const delayMs = 1200 * (attempt + 1);
               const timer = window.setTimeout(() => {
                 controller.signal.removeEventListener('abort', onAbort);
                 resolve();
-              }, delayMs);
+              }, 1400);
               const onAbort = () => {
                 window.clearTimeout(timer);
-                reject(new Error('Download cancelled.'));
+                reject(new Error('Download paused.'));
               };
               controller.signal.addEventListener('abort', onAbort, { once: true });
             });
@@ -1086,6 +1527,8 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
 
         // Remove completed episode synchronously BEFORE refreshing index or returning
         // so the .finally() queue pump starts the next episode instantaneously.
+        autoRetryCountByIdRef.current.delete(id);
+        userPausedIdsRef.current.delete(id);
         episodeParamsByIdRef.current.delete(id);
         episodeQueuedAtRef.current.delete(id);
         lastSavedPctRef.current.delete(id);
@@ -1107,6 +1550,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         const userAborted = userCancelledIdsRef.current.has(id);
         if (userAborted) {
+          autoRetryCountByIdRef.current.delete(id);
           userCancelledIdsRef.current.delete(id);
           episodeParamsByIdRef.current.delete(id);
           episodeQueuedAtRef.current.delete(id);
@@ -1121,42 +1565,91 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
+        if (userPausedIdsRef.current.has(id)) {
+          updateActiveDownloadsSync((prev) => {
+            const existing = prev[id];
+            if (!existing) return prev;
+            const paused: ActiveOfflineDownload = {
+              ...existing,
+              phase: 'paused',
+              pausedByUser: true,
+              speedBytesPerSec: undefined,
+              etaSeconds: undefined,
+              errorMessage: 'Paused',
+            };
+            persistJobSnapshot(paused, params);
+            return { ...prev, [id]: paused };
+          });
+          return;
+        }
+
         const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+        const isHandingOff = handingOffToSwRef.current;
         const transient = isTransientBackgroundSuspensionError(err, {
-          isHidden,
+          isHidden: isHidden || isHandingOff,
           isOnline: isOnlineRef.current,
           abortedByUser: false,
         });
 
         if (transient) {
-          // If Chrome's suspended socket rejected right AFTER foreground visibility returned,
-          // re-queue immediately instead of leaving the episode paused in limbo.
-          const canResumeImmediately = !isHidden && isOnlineRef.current;
-          if (canResumeImmediately) {
-            if (!episodeQueueRef.current.includes(id)) {
-              episodeQueueRef.current.unshift(id);
-            }
+          const canResumeImmediately = !isHidden && !isHandingOff && isOnlineRef.current;
+          const retryAttempt = autoRetryCountByIdRef.current.get(id) ?? 0;
+          const retryDelayMs = canResumeImmediately ? getAutoRequeueDelayMs(retryAttempt) : null;
+
+          if (canResumeImmediately && retryDelayMs !== null) {
+            autoRetryCountByIdRef.current.set(id, retryAttempt + 1);
             updateActiveDownloadsSync((prev) => {
               const existing = prev[id];
               if (!existing) return prev;
               const requeued: ActiveOfflineDownload = {
                 ...existing,
                 phase: 'queued',
+                speedBytesPerSec: undefined,
+                etaSeconds: undefined,
                 errorMessage: undefined,
               };
               persistJobSnapshot(requeued, params);
               return { ...prev, [id]: requeued };
             });
+
+            if (typeof window !== 'undefined') {
+              clearRetryTimerForId(id);
+              const timer = window.setTimeout(() => {
+                retryTimersRef.current.delete(id);
+                if (
+                  userCancelledIdsRef.current.has(id) ||
+                  userPausedIdsRef.current.has(id) ||
+                  !isOnlineRef.current
+                ) {
+                  return;
+                }
+                if (!episodeQueueRef.current.includes(id)) {
+                  episodeQueueRef.current.unshift(id);
+                }
+                pumpEpisodeQueueRef.current(suppressIndividualToast);
+              }, retryDelayMs);
+              retryTimersRef.current.set(id, timer);
+            }
           } else {
+            const fallbackMsg =
+              canResumeImmediately && err instanceof Error
+                ? err.message
+                : canResumeImmediately
+                ? 'Connection interrupted. Tap Resume to continue.'
+                : 'Paused';
             updateActiveDownloadsSync((prev) => {
               const existing = prev[id];
               if (!existing) return prev;
               const paused: ActiveOfflineDownload = {
                 ...existing,
                 phase: 'paused',
-                errorMessage: 'Paused while away — will auto-resume when you return.',
+                speedBytesPerSec: undefined,
+                etaSeconds: undefined,
+                errorMessage: fallbackMsg,
               };
-              persistJobSnapshot(paused, params);
+              if (!isHandingOff) {
+                persistJobSnapshot(paused, params);
+              }
               return { ...prev, [id]: paused };
             });
           }
@@ -1171,6 +1664,8 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             const failed: ActiveOfflineDownload = {
               ...existing,
               phase: 'failed',
+              speedBytesPerSec: undefined,
+              etaSeconds: undefined,
               errorMessage: message,
             };
             persistJobSnapshot(failed, params);
@@ -1184,7 +1679,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         abortControllersRef.current.delete(id);
       }
     },
-    [notify, persistJobSnapshot, refreshOfflineIndex, updateActiveDownloadsSync]
+    [clearRetryTimerForId, notify, persistJobSnapshot, refreshOfflineIndex, updateActiveDownloadsSync]
   );
 
   const sortPendingEpisodeQueue = useCallback(() => {
@@ -1211,28 +1706,40 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
 
   const pumpEpisodeQueue = useCallback(
     (suppressIndividualToast = false) => {
-      if (!isOnlineRef.current) return;
+      if (
+        !isOnlineRef.current ||
+        handingOffToSwRef.current ||
+        (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+      ) {
+        return;
+      }
       sortPendingEpisodeQueue();
-      // Always execute 1 episode at a time strictly sequentially (1 -> 2 -> ... -> 10)
-      // while adaptive HLS segment concurrency inside that episode uses full network speed.
-      const maxConcurrent = 1;
-      const activeEpisodeList = Object.values(activeDownloadsRef.current).filter(
-        (d) => d.kind === 'episode'
-      );
-      if (hasBlockingActiveEpisode(activeEpisodeList)) {
+      const maxConcurrent = Math.max(1, getEffectiveMaxConcurrent());
+      const activeEpisodeList = Object.values(activeDownloadsRef.current)
+        .filter((d) => d.kind === 'episode')
+        .map((d) => ({ ...d }));
+
+      if (hasBlockingActiveEpisode(activeEpisodeList, maxConcurrent)) {
         return;
       }
 
+      // Launch episodes strictly in ascending order (1 -> 2 -> ... -> 10) up to maxConcurrent.
+      // Never skip past a paused/failed episode within the same anime series, while still
+      // running unblocked episodes concurrently across multi-download slots.
+      let cursor = 0;
       while (
         runningEpisodesCountRef.current < maxConcurrent &&
-        episodeQueueRef.current.length > 0
+        cursor < episodeQueueRef.current.length
       ) {
-        const nextId = episodeQueueRef.current[0];
-        if (!nextId) break;
+        const nextId = episodeQueueRef.current[cursor];
+        if (!nextId) {
+          cursor += 1;
+          continue;
+        }
         const candidateDl = activeDownloadsRef.current[nextId];
         const candidateParams = episodeParamsByIdRef.current.get(nextId);
-        if (!candidateParams) {
-          episodeQueueRef.current.shift();
+        if (!candidateParams || abortControllersRef.current.has(nextId)) {
+          episodeQueueRef.current.splice(cursor, 1);
           continue;
         }
         const candidateMeta = {
@@ -1242,12 +1749,32 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           episodeNumber: candidateParams.episodeNumber,
           phase: (candidateDl?.phase || 'queued') as DownloadQueuePhase,
         };
-        if (hasEarlierPausedEpisode(candidateMeta, activeEpisodeList)) {
-          // Never skip ahead to Ep 5 while Ep 1..4 is still paused — wait for head episode to resume
-          break;
+        if (hasEarlierPausedEpisode(candidateMeta, activeEpisodeList, maxConcurrent > 1)) {
+          // Wait for blocked/paused/failed head in this anime, but check other queued anime
+          cursor += 1;
+          continue;
         }
-        episodeQueueRef.current.shift();
+
+        episodeQueueRef.current.splice(cursor, 1);
         runningEpisodesCountRef.current += 1;
+
+        const existingIdx = activeEpisodeList.findIndex((item) => item.id === nextId);
+        if (existingIdx >= 0) {
+          activeEpisodeList[existingIdx] = {
+            ...activeEpisodeList[existingIdx],
+            phase: 'preparing',
+          };
+        } else {
+          activeEpisodeList.push({
+            ...candidateMeta,
+            title: candidateParams.animeTitle,
+            subtitle: `S${candidateParams.seasonNumber} · Ep ${candidateParams.episodeNumber}`,
+            kind: 'episode',
+            progress: candidateDl?.progress || 0,
+            phase: 'preparing',
+          });
+        }
+
         const suppressNextToast = suppressIndividualToast || episodeQueueRef.current.length > 0;
         void executeQueuedEpisode(nextId, suppressNextToast).finally(() => {
           runningEpisodesCountRef.current = Math.max(0, runningEpisodesCountRef.current - 1);
@@ -1255,19 +1782,39 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         });
       }
     },
-    [executeQueuedEpisode, sortPendingEpisodeQueue]
+    [executeQueuedEpisode, getEffectiveMaxConcurrent, sortPendingEpisodeQueue]
+  );
+  pumpEpisodeQueueRef.current = pumpEpisodeQueue;
+
+  const setMultiDownloadPreference = useCallback(
+    (pref: MultiDownloadPreference) => {
+      multiDownloadPrefRef.current = pref;
+      setMultiDownloadPrefState(pref);
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(MULTI_DL_PREF_KEY, String(pref));
+        }
+      } catch {
+        // Ignore storage error
+      }
+      if (isOnlineRef.current && episodeQueueRef.current.length > 0) {
+        pumpEpisodeQueue(episodeQueueRef.current.length > 1);
+      }
+    },
+    [pumpEpisodeQueue]
   );
 
-  // Safety watcher: if a running episode completes via any path and queued episodes remain, start immediately
+  // Safety watcher: if capacity opens or queued episodes remain, start immediately
   useEffect(() => {
+    const maxConcurrent = getEffectiveMaxConcurrent();
     if (
       isOnlineRef.current &&
-      runningEpisodesCountRef.current === 0 &&
+      runningEpisodesCountRef.current < maxConcurrent &&
       episodeQueueRef.current.length > 0
     ) {
       pumpEpisodeQueue(episodeQueueRef.current.length > 1);
     }
-  }, [activeDownloads, pumpEpisodeQueue]);
+  }, [activeDownloads, getEffectiveMaxConcurrent, multiDownloadPreference, pumpEpisodeQueue]);
 
   // React to live network bandwidth / online transitions and widen or resume queue immediately
   useEffect(() => {
@@ -1283,6 +1830,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       const id = buildOfflineChapterKey(params.manga.slug, params.chapter.id);
       mangaParamsByIdRef.current.set(id, params);
       userCancelledIdsRef.current.delete(id);
+      userPausedIdsRef.current.delete(id);
 
       if (!isOnlineRef.current) {
         const paused: ActiveOfflineDownload = {
@@ -1293,7 +1841,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           posterImage: params.manga.coverImage,
           progress: 0,
           phase: 'paused',
-          errorMessage: 'Waiting for internet connection — will resume automatically.',
+          errorMessage: 'Waiting for internet connection',
         };
         updateActiveDownloadsSync((prev) => ({ ...prev, [id]: paused }));
         persistJobSnapshot(paused, params);
@@ -1310,9 +1858,10 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         title: params.manga.title,
         subtitle: `Chapter ${params.chapter.chapterNumber}`,
         posterImage: params.manga.coverImage,
-        progress: 2,
+        progress: activeDownloadsRef.current[id]?.progress ?? 0,
         phase: 'preparing',
-        startedAt: Date.now(),
+        pausedByUser: false,
+        startedAt: activeDownloadsRef.current[id]?.startedAt || Date.now(),
       };
       updateActiveDownloadsSync((prev) => ({ ...prev, [id]: preparing }));
       persistJobSnapshot(preparing, params);
@@ -1331,7 +1880,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
               phase: 'background',
               bgFetchId: bgStarted.bgFetchId,
               totalSegments: bgStarted.totalPages,
-              progress: 5,
+              progress: preparing.progress || 0,
             };
             updateActiveDownloadsSync((prev) => ({ ...prev, [id]: bgDl }));
             persistJobSnapshot(bgDl, params);
@@ -1344,13 +1893,15 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           ...params,
           signal: controller.signal,
           onProgress: (percent, phase) => {
+            if (userPausedIdsRef.current.has(id) || userCancelledIdsRef.current.has(id)) return;
             updateActiveDownloadsSync((prev) => {
               const existing = prev[id];
-              if (!existing) return prev;
-              const updated = { ...existing, progress: percent, phase };
+              if (!existing || existing.phase === 'paused') return prev;
+              const monotonicPct = Math.max(existing.progress || 0, percent);
+              const updated = { ...existing, progress: monotonicPct, phase };
               const lastPct = lastSavedPctRef.current.get(id) ?? -10;
-              if (percent - lastPct >= 15 || phase === 'saving') {
-                lastSavedPctRef.current.set(id, percent);
+              if (monotonicPct - lastPct >= 15 || phase === 'saving') {
+                lastSavedPctRef.current.set(id, monotonicPct);
                 persistJobSnapshot(updated, params);
               }
               return { ...prev, [id]: updated };
@@ -1358,6 +1909,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           },
         });
         await refreshOfflineIndex();
+        userPausedIdsRef.current.delete(id);
         mangaParamsByIdRef.current.delete(id);
         lastSavedPctRef.current.delete(id);
         void removeDownloadQueueJob(id).catch(() => {});
@@ -1387,10 +1939,27 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
+        if (userPausedIdsRef.current.has(id)) {
+          updateActiveDownloadsSync((prev) => {
+            const existing = prev[id];
+            if (!existing) return prev;
+            const paused: ActiveOfflineDownload = {
+              ...existing,
+              phase: 'paused',
+              pausedByUser: true,
+              errorMessage: 'Paused',
+            };
+            persistJobSnapshot(paused, params);
+            return { ...prev, [id]: paused };
+          });
+          return;
+        }
+
         const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+        const isHandingOff = handingOffToSwRef.current;
         if (
           isTransientBackgroundSuspensionError(err, {
-            isHidden,
+            isHidden: isHidden || isHandingOff,
             isOnline: isOnlineRef.current,
             abortedByUser: false,
           })
@@ -1401,9 +1970,11 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             const paused: ActiveOfflineDownload = {
               ...existing,
               phase: 'paused',
-              errorMessage: 'Paused while away — will auto-resume when you return.',
+              errorMessage: 'Paused',
             };
-            persistJobSnapshot(paused, params);
+            if (!isHandingOff) {
+              persistJobSnapshot(paused, params);
+            }
             return { ...prev, [id]: paused };
           });
         } else {
@@ -1443,6 +2014,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       const id = buildOfflineNovelChapterKey(params.novel.slug, params.chapter.id);
       novelParamsByIdRef.current.set(id, params);
       userCancelledIdsRef.current.delete(id);
+      userPausedIdsRef.current.delete(id);
 
       if (!isOnlineRef.current) {
         const paused: ActiveOfflineDownload = {
@@ -1453,7 +2025,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           posterImage: params.novel.coverUrl,
           progress: 0,
           phase: 'paused',
-          errorMessage: 'Waiting for internet connection — will resume automatically.',
+          errorMessage: 'Waiting for internet connection',
         };
         updateActiveDownloadsSync((prev) => ({ ...prev, [id]: paused }));
         persistJobSnapshot(paused, params);
@@ -1470,8 +2042,9 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         title: params.novel.title,
         subtitle: `Chapter ${params.chapter.number}`,
         posterImage: params.novel.coverUrl,
-        progress: 15,
+        progress: 0,
         phase: 'downloading',
+        pausedByUser: false,
         startedAt: Date.now(),
       };
       updateActiveDownloadsSync((prev) => ({ ...prev, [id]: initial }));
@@ -1510,10 +2083,27 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
+        if (userPausedIdsRef.current.has(id)) {
+          updateActiveDownloadsSync((prev) => {
+            const existing = prev[id];
+            if (!existing) return prev;
+            const paused: ActiveOfflineDownload = {
+              ...existing,
+              phase: 'paused',
+              pausedByUser: true,
+              errorMessage: 'Paused',
+            };
+            persistJobSnapshot(paused, params);
+            return { ...prev, [id]: paused };
+          });
+          return;
+        }
+
         const isHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+        const isHandingOff = handingOffToSwRef.current;
         if (
           isTransientBackgroundSuspensionError(err, {
-            isHidden,
+            isHidden: isHidden || isHandingOff,
             isOnline: isOnlineRef.current,
             abortedByUser: false,
           })
@@ -1524,9 +2114,11 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             const paused: ActiveOfflineDownload = {
               ...existing,
               phase: 'paused',
-              errorMessage: 'Paused while away — will auto-resume when you return.',
+              errorMessage: 'Paused',
             };
-            persistJobSnapshot(paused, params);
+            if (!isHandingOff) {
+              persistJobSnapshot(paused, params);
+            }
             return { ...prev, [id]: paused };
           });
         } else {
@@ -1558,6 +2150,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       const batchKey = buildNovelBatchDownloadKey(params.novel.slug, params.batchIndex);
       novelBatchParamsByIdRef.current.set(batchKey, params);
       userCancelledIdsRef.current.delete(batchKey);
+      userPausedIdsRef.current.delete(batchKey);
 
       if (!isOnlineRef.current) {
         const paused: ActiveOfflineDownload = {
@@ -1568,7 +2161,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           posterImage: params.novel.coverUrl,
           progress: 0,
           phase: 'paused',
-          errorMessage: 'Waiting for internet connection — will resume automatically.',
+          errorMessage: 'Waiting for internet connection',
         };
         updateActiveDownloadsSync((prev) => ({ ...prev, [batchKey]: paused }));
         persistJobSnapshot(paused, params);
@@ -1586,8 +2179,9 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         title: params.novel.title,
         subtitle: `${params.label} (0/${total})`,
         posterImage: params.novel.coverUrl,
-        progress: 2,
+        progress: 0,
         phase: 'preparing',
+        pausedByUser: false,
         startedAt: Date.now(),
       };
       updateActiveDownloadsSync((prev) => ({ ...prev, [batchKey]: initial }));
@@ -1600,14 +2194,14 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       let cursor = 0;
 
       const updateBatchProgress = () => {
-        const pct = Math.min(99, Math.max(2, Math.round((completed / total) * 100)));
+        const pct = Math.min(99, Math.round((completed / total) * 100));
         updateActiveDownloadsSync((prev) => {
           const existing = prev[batchKey];
-          if (!existing) return prev;
+          if (!existing || existing.phase === 'paused') return prev;
           const updated: ActiveOfflineDownload = {
             ...existing,
             subtitle: `${params.label} (${completed}/${total})`,
-            progress: pct,
+            progress: Math.max(existing.progress || 0, pct),
             phase: 'downloading',
           };
           if (completed % 5 === 0) {
@@ -1653,7 +2247,9 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             }
           } finally {
             completed += 1;
-            updateBatchProgress();
+            if (!controller.signal.aborted && !userPausedIdsRef.current.has(batchKey)) {
+              updateBatchProgress();
+            }
             if (completed % 5 === 0) {
               void refreshOfflineIndex();
             }
@@ -1678,16 +2274,35 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        if (transientInterrupted) {
+        if (userPausedIdsRef.current.has(batchKey)) {
           updateActiveDownloadsSync((prev) => {
             const existing = prev[batchKey];
             if (!existing) return prev;
             const paused: ActiveOfflineDownload = {
               ...existing,
               phase: 'paused',
-              errorMessage: 'Paused while away — remaining chapters will auto-resume.',
+              pausedByUser: true,
+              errorMessage: 'Paused',
             };
             persistJobSnapshot(paused, params);
+            return { ...prev, [batchKey]: paused };
+          });
+          return;
+        }
+
+        if (transientInterrupted) {
+          const isHandingOff = handingOffToSwRef.current;
+          updateActiveDownloadsSync((prev) => {
+            const existing = prev[batchKey];
+            if (!existing) return prev;
+            const paused: ActiveOfflineDownload = {
+              ...existing,
+              phase: 'paused',
+              errorMessage: 'Paused',
+            };
+            if (!isHandingOff) {
+              persistJobSnapshot(paused, params);
+            }
             return { ...prev, [batchKey]: paused };
           });
           return;
@@ -1724,6 +2339,10 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
 
   const retryOfflineDownload = useCallback(
     (id: string) => {
+      clearRetryTimerForId(id);
+      autoRetryCountByIdRef.current.delete(id);
+      userPausedIdsRef.current.delete(id);
+
       if (episodeParamsByIdRef.current.has(id)) {
         if (episodeQueueRef.current.includes(id) || abortControllersRef.current.has(id)) return;
         episodeQueueRef.current.push(id);
@@ -1733,6 +2352,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           const queued: ActiveOfflineDownload = {
             ...existing,
             phase: 'queued',
+            pausedByUser: false,
             errorMessage: undefined,
           };
           persistJobSnapshot(queued, episodeParamsByIdRef.current.get(id));
@@ -1760,6 +2380,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [
+      clearRetryTimerForId,
       persistJobSnapshot,
       pumpEpisodeQueue,
       runChapterDownload,
@@ -1769,72 +2390,90 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
-  const resumeAllPausedDownloads = useCallback(() => {
-    if (!isOnlineRef.current) return;
+  const resumePausedDownloadsInternal = useCallback(
+    (includeUserPaused: boolean) => {
+      if (!isOnlineRef.current) return;
 
-    const currentItems = Object.values(activeDownloadsRef.current);
-    let resumedAnyEpisode = false;
+      const currentItems = Object.values(activeDownloadsRef.current);
+      let resumedAnyEpisode = false;
 
-    for (const item of currentItems) {
-      const canRetryFailedEpisode =
-        item.kind === 'episode' &&
-        item.phase === 'failed' &&
-        isRetryableEpisodeDownloadError(item.errorMessage || '', {
-          isHidden: false,
-          isOnline: isOnlineRef.current,
-          abortedByUser: false,
-        });
-      if (item.phase !== 'paused' && item.phase !== 'queued' && !canRetryFailedEpisode) continue;
-      if (item.kind === 'episode' && episodeParamsByIdRef.current.has(item.id)) {
-        if (
-          !episodeQueueRef.current.includes(item.id) &&
-          !abortControllersRef.current.has(item.id)
-        ) {
-          episodeQueueRef.current.push(item.id);
-          resumedAnyEpisode = true;
-          updateActiveDownloadsSync((prev) => {
-            const existing = prev[item.id];
-            if (!existing) return prev;
-            return {
-              ...prev,
-              [item.id]: {
+      for (const item of currentItems) {
+        if (!includeUserPaused && (item.pausedByUser || userPausedIdsRef.current.has(item.id))) {
+          continue;
+        }
+        const canRetryFailedEpisode =
+          item.kind === 'episode' &&
+          item.phase === 'failed' &&
+          includeUserPaused &&
+          isRetryableEpisodeDownloadError(item.errorMessage || '', {
+            isHidden: false,
+            isOnline: isOnlineRef.current,
+            abortedByUser: false,
+          });
+        if (item.phase !== 'paused' && item.phase !== 'queued' && !canRetryFailedEpisode) continue;
+
+        if (includeUserPaused) {
+          userPausedIdsRef.current.delete(item.id);
+          autoRetryCountByIdRef.current.delete(item.id);
+        }
+
+        if (item.kind === 'episode' && episodeParamsByIdRef.current.has(item.id)) {
+          if (
+            !episodeQueueRef.current.includes(item.id) &&
+            !abortControllersRef.current.has(item.id)
+          ) {
+            episodeQueueRef.current.push(item.id);
+            resumedAnyEpisode = true;
+            updateActiveDownloadsSync((prev) => {
+              const existing = prev[item.id];
+              if (!existing) return prev;
+              const nextItem: ActiveOfflineDownload = {
                 ...existing,
                 phase: 'queued',
+                pausedByUser: false,
                 errorMessage: undefined,
-              },
-            };
-          });
-        }
-      } else if (item.kind === 'manga' && item.phase === 'paused') {
-        const params = mangaParamsByIdRef.current.get(item.id);
-        if (params && !abortControllersRef.current.has(item.id)) {
-          void runChapterDownload(params);
-        }
-      } else if (item.kind === 'novel' && item.phase === 'paused') {
-        const params = novelParamsByIdRef.current.get(item.id);
-        if (params && !abortControllersRef.current.has(item.id)) {
-          void runNovelChapterDownload(params);
-        }
-      } else if (item.kind === 'novel_batch' && item.phase === 'paused') {
-        const params = novelBatchParamsByIdRef.current.get(item.id);
-        if (params && !abortControllersRef.current.has(item.id)) {
-          void runNovelBatchDownload(params);
+              };
+              persistJobSnapshot(nextItem, episodeParamsByIdRef.current.get(item.id));
+              return { ...prev, [item.id]: nextItem };
+            });
+          }
+        } else if (item.kind === 'manga' && item.phase === 'paused') {
+          const params = mangaParamsByIdRef.current.get(item.id);
+          if (params && !abortControllersRef.current.has(item.id)) {
+            void runChapterDownload(params);
+          }
+        } else if (item.kind === 'novel' && item.phase === 'paused') {
+          const params = novelParamsByIdRef.current.get(item.id);
+          if (params && !abortControllersRef.current.has(item.id)) {
+            void runNovelChapterDownload(params);
+          }
+        } else if (item.kind === 'novel_batch' && item.phase === 'paused') {
+          const params = novelBatchParamsByIdRef.current.get(item.id);
+          if (params && !abortControllersRef.current.has(item.id)) {
+            void runNovelBatchDownload(params);
+          }
         }
       }
-    }
 
-    if (resumedAnyEpisode || episodeQueueRef.current.length > 0) {
-      sortPendingEpisodeQueue();
-      pumpEpisodeQueue(episodeQueueRef.current.length > 1);
-    }
-  }, [
-    pumpEpisodeQueue,
-    runChapterDownload,
-    runNovelBatchDownload,
-    runNovelChapterDownload,
-    sortPendingEpisodeQueue,
-    updateActiveDownloadsSync,
-  ]);
+      if (resumedAnyEpisode || episodeQueueRef.current.length > 0) {
+        sortPendingEpisodeQueue();
+        pumpEpisodeQueue(episodeQueueRef.current.length > 1);
+      }
+    },
+    [
+      persistJobSnapshot,
+      pumpEpisodeQueue,
+      runChapterDownload,
+      runNovelBatchDownload,
+      runNovelChapterDownload,
+      sortPendingEpisodeQueue,
+      updateActiveDownloadsSync,
+    ]
+  );
+
+  const resumeAllPausedDownloads = useCallback(() => {
+    resumePausedDownloadsInternal(true);
+  }, [resumePausedDownloadsInternal]);
 
   // Hydrate persisted download queue from IndexedDB + localStorage mirror on initial app mount
   useEffect(() => {
@@ -1885,7 +2524,10 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             Object.keys(activeDownloadsRef.current).length === 0
           ) {
             flushQueueMirrorToLocalStorage({});
-          } else if (episodeQueueRef.current.length > 0 && runningEpisodesCountRef.current === 0) {
+          } else if (
+            episodeQueueRef.current.length > 0 &&
+            runningEpisodesCountRef.current < getEffectiveMaxConcurrent()
+          ) {
             sortPendingEpisodeQueue();
             pumpEpisodeQueue(episodeQueueRef.current.length > 1);
           }
@@ -1957,13 +2599,19 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
                   abortedByUser: false,
                 }));
 
-          // Any job interrupted mid-run or paused/queued becomes queued/paused to resume cleanly
-          const recoveredPhase: DownloadQueuePhase =
-            job.phase === 'failed' && !wasTransientFailure
-              ? 'failed'
-              : isOnlineRef.current
-              ? 'queued'
-              : 'paused';
+          const pausedByUser = Boolean(job.pausedByUser);
+          if (pausedByUser) {
+            userPausedIdsRef.current.add(job.id);
+          }
+
+          // User-paused jobs always remain paused on reload; interrupted jobs resume cleanly
+          const recoveredPhase: DownloadQueuePhase = pausedByUser
+            ? 'paused'
+            : job.phase === 'failed' && !wasTransientFailure
+            ? 'failed'
+            : isOnlineRef.current
+            ? 'queued'
+            : 'paused';
 
           restoredMap[job.id] = {
             id: job.id,
@@ -1978,16 +2626,18 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             subtitle: job.subtitle,
             progress: recoveredProgress,
             phase: recoveredPhase,
+            pausedByUser: pausedByUser || undefined,
             receivedBytes: recoveredBytes,
             estimatedTotalBytes: recoveredEstBytes,
             completedSegments: recoveredCompletedSegs,
             totalSegments: recoveredTotalSegs,
-            errorMessage:
-              recoveredPhase === 'failed'
-                ? job.errorMessage
-                : recoveredPhase === 'paused'
-                ? 'Paused while offline — will auto-resume.'
-                : undefined,
+            errorMessage: pausedByUser
+              ? 'Paused'
+              : recoveredPhase === 'failed'
+              ? job.errorMessage
+              : recoveredPhase === 'paused'
+              ? 'Paused'
+              : undefined,
             startedAt: job.createdAt,
           };
 
@@ -2074,7 +2724,10 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         ) {
           flushQueueMirrorToLocalStorage({});
         }
-        if (episodeQueueRef.current.length > 0 && runningEpisodesCountRef.current === 0) {
+        if (
+          episodeQueueRef.current.length > 0 &&
+          runningEpisodesCountRef.current < getEffectiveMaxConcurrent()
+        ) {
           sortPendingEpisodeQueue();
           pumpEpisodeQueue(episodeQueueRef.current.length > 1 || episodesToPump.length > 1);
         }
@@ -2087,6 +2740,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   }, [
     attachBgFetchProgressTracker,
     flushQueueMirrorToLocalStorage,
+    getEffectiveMaxConcurrent,
     pumpEpisodeQueue,
     runChapterDownload,
     runNovelBatchDownload,
@@ -2095,17 +2749,50 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     updateActiveDownloadsSync,
   ]);
 
-  // Automatically resume paused downloads & reconcile completed Background Fetch jobs when returning to Sora
+  // Automatically resume paused downloads & reconcile completed Background Fetch / SW jobs when returning to Sora
   useEffect(() => {
     const syncAndResumeOnReturn = async () => {
-      if (document.visibilityState === 'hidden' || !isOnlineRef.current) return;
+      if (document.visibilityState === 'hidden') return;
+      handingOffToSwRef.current = false;
       await refreshOfflineIndex();
+      if (!isOnlineRef.current) return;
 
-      // Reconcile any BackgroundFetch jobs that completed while away; recover stalled ones into queue
-      const freshEpisodes = await listOfflineEpisodes().catch(() => []);
+      const [freshEpisodes, freshChapters, persistedJobs] = await Promise.all([
+        listOfflineEpisodes().catch(() => [] as OfflineEpisodeRecord[]),
+        listOfflineMangaChapters().catch(() => [] as OfflineMangaChapterRecord[]),
+        listDownloadQueueJobs().catch(() => [] as PersistedDownloadJob[]),
+      ]);
       const savedEpisodeKeys = new Set(freshEpisodes.map((e) => e.id));
+      const savedChapterKeys = new Set(freshChapters.map((c) => c.id));
+      const persistedById = new Map(persistedJobs.map((j) => [j.id, j]));
+
+      // Reconcile any downloads completed or progressed by Service Worker while away
       const items = Object.values(activeDownloadsRef.current);
       for (const dl of items) {
+        if (dl.kind === 'episode' && savedEpisodeKeys.has(dl.id)) {
+          episodeParamsByIdRef.current.delete(dl.id);
+          episodeQueuedAtRef.current.delete(dl.id);
+          await removeDownloadQueueJob(dl.id).catch(() => {});
+          updateActiveDownloadsSync((prev) => {
+            if (!prev[dl.id]) return prev;
+            const next = { ...prev };
+            delete next[dl.id];
+            return next;
+          });
+          continue;
+        }
+        if (dl.kind === 'manga' && savedChapterKeys.has(dl.id)) {
+          mangaParamsByIdRef.current.delete(dl.id);
+          await removeDownloadQueueJob(dl.id).catch(() => {});
+          updateActiveDownloadsSync((prev) => {
+            if (!prev[dl.id]) return prev;
+            const next = { ...prev };
+            delete next[dl.id];
+            return next;
+          });
+          continue;
+        }
+
         if (dl.phase === 'background') {
           const bgReg = dl.bgFetchId
             ? await getActiveBackgroundFetchRegistration(dl.bgFetchId)
@@ -2134,16 +2821,41 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
               };
             });
           }
+          continue;
+        }
+
+        const swJob = persistedById.get(dl.id);
+        if (swJob && (swJob.progress > dl.progress || (swJob.receivedBytes || 0) > (dl.receivedBytes || 0))) {
+          updateActiveDownloadsSync((prev) => {
+            const existing = prev[dl.id];
+            if (!existing) return prev;
+            return {
+              ...prev,
+              [dl.id]: {
+                ...existing,
+                progress: Math.max(existing.progress || 0, swJob.progress || 0),
+                receivedBytes:
+                  Math.max(existing.receivedBytes || 0, swJob.receivedBytes || 0) ||
+                  existing.receivedBytes,
+                estimatedTotalBytes: swJob.estimatedTotalBytes || existing.estimatedTotalBytes,
+                completedSegments:
+                  Math.max(existing.completedSegments || 0, swJob.completedSegments || 0) ||
+                  existing.completedSegments,
+                totalSegments: swJob.totalSegments || existing.totalSegments,
+              },
+            };
+          });
         }
       }
 
-      resumeAllPausedDownloads();
+      resumePausedDownloadsInternal(false);
     };
 
     const handoffToServiceWorker = () => {
       const items = Object.values(activeDownloadsRef.current);
       if (items.length === 0) return;
 
+      handingOffToSwRef.current = true;
       flushQueueMirrorToLocalStorage(activeDownloadsRef.current, true);
 
       for (const dl of items) {
@@ -2162,6 +2874,12 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           if (payload) persistJobSnapshot(dl, payload);
         }
       }
+
+      // Abort in-page writers immediately so Page and Service Worker never contend on the same storage
+      for (const ctrl of abortControllersRef.current.values()) {
+        ctrl.abort();
+      }
+
       void triggerServiceWorkerDownloadPump();
     };
 
@@ -2198,7 +2916,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     flushQueueMirrorToLocalStorage,
     persistJobSnapshot,
     refreshOfflineIndex,
-    resumeAllPausedDownloads,
+    resumePausedDownloadsInternal,
     updateActiveDownloadsSync,
   ]);
 
@@ -2243,6 +2961,9 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           );
         const fullParams = { ...params, audioTrack, estimatedTotalBytes: estBytes };
         const startedAt = baseCreatedAt + idx;
+        userPausedIdsRef.current.delete(id);
+        autoRetryCountByIdRef.current.delete(id);
+        clearRetryTimerForId(id);
         episodeParamsByIdRef.current.set(id, fullParams);
         episodeQueuedAtRef.current.set(id, startedAt);
         episodeQueueRef.current.push(id);
@@ -2260,6 +2981,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           subtitle: `S${params.seasonNumber} · Ep ${params.episodeNumber} (${audioTrack.toUpperCase()})`,
           progress: 0,
           phase: 'queued',
+          pausedByUser: false,
           estimatedTotalBytes: estBytes,
           startedAt,
         };
@@ -2283,6 +3005,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       pumpEpisodeQueue(addedIds.length > 1);
     },
     [
+      clearRetryTimerForId,
       isOnline,
       notify,
       offlineEpisodes,
@@ -2317,6 +3040,9 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         );
       const fullParams = { ...params, audioTrack, estimatedTotalBytes: estBytes };
       const startedAt = Date.now();
+      userPausedIdsRef.current.delete(id);
+      autoRetryCountByIdRef.current.delete(id);
+      clearRetryTimerForId(id);
       episodeParamsByIdRef.current.set(id, fullParams);
       episodeQueuedAtRef.current.set(id, startedAt);
       episodeQueueRef.current.push(id);
@@ -2331,8 +3057,9 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         quality: params.quality || '720p',
         title: params.animeTitle,
         subtitle: `S${params.seasonNumber} · Ep ${params.episodeNumber} (${audioTrack.toUpperCase()})`,
-        progress: 1,
+        progress: 0,
         phase: 'queued',
+        pausedByUser: false,
         estimatedTotalBytes: estBytes,
         startedAt,
       };
@@ -2342,6 +3069,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       pumpEpisodeQueue(false);
     },
     [
+      clearRetryTimerForId,
       isOnline,
       notify,
       persistJobSnapshot,
@@ -2451,6 +3179,12 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   );
 
   const clearAllOfflineDownloads = useCallback(async () => {
+    for (const timer of retryTimersRef.current.values()) {
+      if (typeof window !== 'undefined') window.clearTimeout(timer);
+    }
+    retryTimersRef.current.clear();
+    autoRetryCountByIdRef.current.clear();
+    userPausedIdsRef.current.clear();
     for (const id of Object.keys(activeDownloadsRef.current)) {
       userCancelledIdsRef.current.add(id);
     }
@@ -2470,11 +3204,18 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     novelBatchParamsByIdRef.current.clear();
     lastSavedPctRef.current.clear();
     updateActiveDownloadsSync(() => ({}));
+    persistSavedCatalogMirror([], [], []);
+    latestCatalogRef.current = { episodes: [], chapters: [], novels: [] };
     await clearDownloadQueueJobs().catch(() => {});
     await clearAllOfflineMedia();
     await refreshOfflineIndex();
     notify('info', 'Cleared all offline downloads from this device.');
   }, [notify, refreshOfflineIndex, updateActiveDownloadsSync]);
+
+  const effectiveMaxConcurrent = useMemo(
+    () => getEffectiveMaxConcurrent(),
+    [getEffectiveMaxConcurrent, isOnline, multiDownloadPreference, activeDownloads]
+  );
 
   const value = useMemo<OfflineContextValue>(
     () => ({
@@ -2499,16 +3240,24 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       activeDownloads,
       loadingOfflineIndex,
       batchModalAnime,
+      isBatchModalMinimized,
       openBatchDownloader,
+      minimizeBatchDownloader,
+      restoreBatchDownloader,
       closeBatchDownloader,
       getSavedEpisode,
       getSavedChapter,
       getSavedNovelChapter,
       getSavedNovelChaptersForSlug,
       getActiveDownload,
+      multiDownloadPreference,
+      effectiveMaxConcurrent,
+      setMultiDownloadPreference,
       saveEpisodeOffline,
       queueEpisodeBatchOffline,
       retryOfflineDownload,
+      pauseOfflineDownload,
+      pauseAllActiveDownloads,
       resumeAllPausedDownloads,
       cancelAllActiveDownloads,
       saveChapterOffline,
@@ -2544,16 +3293,24 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       activeDownloads,
       loadingOfflineIndex,
       batchModalAnime,
+      isBatchModalMinimized,
       openBatchDownloader,
+      minimizeBatchDownloader,
+      restoreBatchDownloader,
       closeBatchDownloader,
       getSavedEpisode,
       getSavedChapter,
       getSavedNovelChapter,
       getSavedNovelChaptersForSlug,
       getActiveDownload,
+      multiDownloadPreference,
+      effectiveMaxConcurrent,
+      setMultiDownloadPreference,
       saveEpisodeOffline,
       queueEpisodeBatchOffline,
       retryOfflineDownload,
+      pauseOfflineDownload,
+      pauseAllActiveDownloads,
       resumeAllPausedDownloads,
       cancelAllActiveDownloads,
       saveChapterOffline,

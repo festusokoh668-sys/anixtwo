@@ -43,8 +43,8 @@ export function PWAInstallButton({ compact = false, className = '' }: PWAInstall
       onClick={() => void handleClick()}
       aria-label="Install Sora Two App"
       title="Install Sora Two App for offline viewing"
-      className={`inline-flex items-center gap-1.5 rounded-md border border-madder-500/45 bg-madder-600/15 hover:bg-madder-600/30 text-madder-200 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-        compact ? 'px-2.5 py-1.5 text-xs font-semibold' : 'px-3 py-1.5 text-xs font-semibold'
+      className={`inline-flex items-center gap-1.5 bg-transparent border-0 text-madder-300 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+        compact ? 'px-1 py-1 text-xs font-semibold' : 'px-1.5 py-1 text-xs font-semibold'
       } ${className}`}
     >
       <Smartphone className="w-3.5 h-3.5 text-madder-400 shrink-0" />
@@ -111,15 +111,14 @@ export function PWAInstallGateModal() {
           <p className="text-sm text-slate-300 leading-relaxed">{pwaGate.reason}</p>
 
           {isInAppBrowser ? (
-            <div className="rounded-lg bg-[#121B16]/75 border border-emerald-400/20 p-3.5 space-y-2 text-xs text-slate-200">
+            <div className="border-t border-emerald-400/15 pt-3 space-y-2 text-xs text-slate-200">
               <p className="font-semibold text-white flex items-center gap-1.5">
                 <ExternalLink className="w-3.5 h-3.5 text-madder-400" />
-                <span>Open in Chrome or Safari First</span>
+                <span>Open in Chrome or Safari</span>
               </p>
               <p className="text-slate-300 leading-relaxed">
-                You opened Sora Two inside an in-app browser, which cannot add real apps to your Home Screen. Tap the top-right menu (⋮ or Share) and choose{' '}
-                <strong className="text-white">Open in Chrome</strong> (Android) or{' '}
-                <strong className="text-white">Open in Safari</strong> (iPhone), then install from there.
+                Tap the top-right menu and choose <strong className="text-white">Open in Chrome</strong> or{' '}
+                <strong className="text-white">Open in Safari</strong>, then install.
               </p>
             </div>
           ) : isInstallable ? (
@@ -132,76 +131,57 @@ export function PWAInstallGateModal() {
               <span>{pwaGate.actionLabel}</span>
             </button>
           ) : isIOS ? (
-            <div className="rounded-lg bg-[#121B16]/75 border border-emerald-400/20 p-3.5 space-y-2 text-xs text-slate-200">
+            <div className="border-t border-emerald-400/15 pt-3 space-y-2 text-xs text-slate-200">
               <p className="font-semibold text-white flex items-center gap-1.5">
                 <Share className="w-3.5 h-3.5 text-madder-400" />
                 <span>Install on iPhone / iPad (Safari)</span>
               </p>
               <ol className="list-decimal list-inside space-y-1 text-slate-300 leading-relaxed">
                 <li>
-                  Tap the <strong className="text-white">Share</strong> button in Safari&apos;s toolbar.
+                  Tap <strong className="text-white">Share</strong> in Safari.
                 </li>
                 <li>
-                  Scroll down and tap <strong className="text-white">Add to Home Screen</strong>, then tap <strong className="text-white">Add</strong>.
-                </li>
-                <li>
-                  Swipe to the last Home Screen page or App Library to open <strong className="text-white">Sora</strong>.
+                  Tap <strong className="text-white">Add to Home Screen</strong>, then <strong className="text-white">Add</strong>.
                 </li>
               </ol>
             </div>
           ) : isAndroid ? (
-            <div className="rounded-lg bg-[#121B16]/75 border border-emerald-400/20 p-3.5 space-y-2.5 text-xs text-slate-200">
+            <div className="border-t border-emerald-400/15 pt-3 space-y-2 text-xs text-slate-200">
               <p className="font-semibold text-white flex items-center gap-1.5">
                 <Smartphone className="w-3.5 h-3.5 text-madder-400" />
-                <span>Phone says &ldquo;Added&rdquo; but icon is missing?</span>
+                <span>Install on Android</span>
               </p>
               <ol className="list-decimal list-inside space-y-1.5 text-slate-300 leading-relaxed">
                 <li>
-                  <strong className="text-white">Check your App Drawer:</strong> Swipe up on your Home Screen and search for <strong className="text-white">Sora</strong> (some Android launchers add new web apps there instead of Page 1). Press &amp; drag it to your Home Screen.
+                  Tap Chrome&apos;s <strong className="text-white">⋮</strong> menu and choose <strong className="text-white">Install app</strong> or <strong className="text-white">Add to Home screen</strong>.
                 </li>
                 <li>
-                  <strong className="text-white">Allow Home Screen Shortcuts:</strong> On Xiaomi, Tecno, Infinix, Oppo, or Vivo phones, go to <strong className="text-white">Settings → Apps → Chrome → Permissions → Home screen shortcuts → Always allow</strong>.
-                </li>
-                <li>
-                  <strong className="text-white">Or pin a direct shortcut:</strong> Tap Chrome&apos;s <strong className="text-white">⋮</strong> menu → <strong className="text-white">Add to Home screen</strong> → <strong className="text-white">Create shortcut</strong>.
+                  Check your <strong className="text-white">App Drawer</strong> if the icon is not on Page 1.
                 </li>
               </ol>
             </div>
           ) : (
-            <div className="rounded-lg bg-[#121B16]/75 border border-emerald-400/20 p-3.5 space-y-2 text-xs text-slate-200">
+            <div className="border-t border-emerald-400/15 pt-3 space-y-2 text-xs text-slate-200">
               <p className="font-semibold text-white flex items-center gap-1.5">
                 <HardDriveDownload className="w-3.5 h-3.5 text-madder-400" />
-                <span>How to Install Sora Two</span>
+                <span>Install Sora Two</span>
               </p>
-              <ol className="list-decimal list-inside space-y-1 text-slate-300 leading-relaxed">
-                <li>
-                  Open Sora Two directly in Chrome, Edge, or Brave (outside an embedded preview if applicable).
-                </li>
-                <li>
-                  Click the <strong className="text-white">Install</strong> icon in your browser&apos;s address bar or browser menu (<strong className="text-white">Install Sora Two</strong> / <strong className="text-white">Add to Home Screen</strong>).
-                </li>
-                <li>
-                  Launch the installed Sora Two app to download and play episodes &amp; manga offline.
-                </li>
-              </ol>
+              <p className="text-slate-300 leading-relaxed">
+                Use the Install icon in your browser address bar or menu to install Sora Two for offline playback.
+              </p>
             </div>
           )}
 
           {isAndroid && isInstallable && !isInAppBrowser && (
-            <div className="rounded-lg bg-[#121B16]/55 border border-emerald-400/15 p-3 space-y-1.5 text-[11px] text-slate-300">
-              <p className="font-semibold text-emerald-200">
-                If your phone says &ldquo;Added&rdquo; but no icon shows:
-              </p>
-              <p className="leading-relaxed">
-                Swipe up to open your <strong className="text-white">App Drawer</strong> for <strong className="text-white">Sora</strong>, or enable <strong className="text-white">Home screen shortcuts</strong> under <strong className="text-white">Settings → Apps → Chrome → Permissions</strong>.
-              </p>
-            </div>
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Check your <strong className="text-white">App Drawer</strong> for <strong className="text-white">Sora</strong> if the Home Screen shortcut does not appear immediately.
+            </p>
           )}
 
           <button
             type="button"
             onClick={closePWAGate}
-            className="w-full rounded-lg border border-emerald-400/20 bg-transparent hover:bg-[#121B16]/75 py-2 text-xs font-medium text-slate-300 hover:text-white transition-colors cursor-pointer"
+            className="w-full bg-transparent border-0 py-2 text-xs font-medium text-slate-400 hover:text-white transition-colors cursor-pointer"
           >
             {installAcceptedPending ? 'Done' : 'Not Now'}
           </button>
@@ -225,7 +205,7 @@ export function OfflineIndicator({ onNavigate }: { onNavigate: (path: string) =>
   return (
     <div
       role="status"
-      className="fixed bottom-16 lg:bottom-4 left-3 right-3 sm:right-auto sm:left-4 z-[60] flex items-center justify-between sm:justify-start gap-3 rounded-lg bg-[#121B16]/95 border border-madder-500/45 backdrop-blur-md px-3.5 py-2 text-xs text-slate-100 shadow-2xl"
+      className="fixed bottom-16 lg:bottom-4 left-3 right-3 sm:right-auto sm:left-4 z-[60] flex items-center justify-between sm:justify-start gap-3 bg-[#050706]/95 border-t border-madder-500/45 backdrop-blur-md px-3.5 py-2 text-xs text-slate-100 shadow-2xl"
     >
       <div className="flex items-center gap-2 min-w-0">
         <WifiOff className="w-3.5 h-3.5 text-madder-400 shrink-0" />
@@ -236,7 +216,7 @@ export function OfflineIndicator({ onNavigate }: { onNavigate: (path: string) =>
       <button
         type="button"
         onClick={() => onNavigate('/downloads')}
-        className="px-2.5 py-1 rounded bg-madder-600 hover:bg-madder-500 text-[11px] font-semibold text-white shrink-0 cursor-pointer"
+        className="p-0 bg-transparent border-0 text-[11px] font-semibold text-madder-400 hover:text-madder-300 shrink-0 cursor-pointer"
       >
         Downloads
       </button>

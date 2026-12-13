@@ -29,6 +29,16 @@ import {
   updateUserProfileData,
 } from '../lib/firestoreService';
 import { settleAll } from '../lib/portableFetch';
+import {
+  buildRestoredSessionUser,
+  clearSyncPersistedAuthSession,
+  clearVaultPersistedAuthSession,
+  readSyncPersistedAuthSession,
+  readVaultPersistedAuthSession,
+  writeSyncPersistedAuthSession,
+  writeVaultPersistedAuthSession,
+  type PersistedAuthSession,
+} from '../utils/authSessionPersistence';
 import type {
   StudentVerificationRequest,
   StudentVerificationStatus,
@@ -265,12 +275,18 @@ export function formatFirebaseAuthError(err: unknown): {
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const initialMirrorSession = useMemo(() => readSyncPersistedAuthSession(), []);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(() => {
+    if (!initialMirrorSession) return null;
+    return buildRestoredSessionUser<User>(initialMirrorSession);
+  });
+  const [profile, setProfile] = useState<UserProfile | null>(
+    () => initialMirrorSession?.profile || null
+  );
   const [hasVerifiedStudentDoc, setHasVerifiedStudentDoc] = useState(false);
   const [studentVerificationRequest, setStudentVerificationRequest] =
     useState<StudentVerificationRequest | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => !initialMirrorSession);
   const [redirectAuthError, setRedirectAuthError] = useState<unknown | null>(null);
   const [signInGate, setSignInGate] = useState<SignInGateState>({
     open: false,
@@ -405,34 +421,121 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
     window.addEventListener('twintails:student-verification-updated', onStudentVerificationUpdated);
 
+    const persistSessionMirror = (
+      user: User,
+      nextProfile: UserProfile | null,
+      isLocalFallback: boolean
+    ) => {
+      const existing = readSyncPersistedAuthSession();
+      const snapshot: PersistedAuthSession = {
+        uid: user.uid,
+        email: user.email || nextProfile?.email || '',
+        displayName:
+          nextProfile?.displayName || user.displayName || user.email?.split('@')[0] || 'Sora Member',
+        photoURL: nextProfile?.photoURL || user.photoURL || '',
+        emailVerified: Boolean(user.emailVerified),
+        isLocalFallback,
+        profile: nextProfile,
+        signedInAt: existing?.uid === user.uid ? existing.signedInAt : Date.now(),
+        updatedAt: Date.now(),
+      };
+      writeSyncPersistedAuthSession(snapshot);
+      void writeVaultPersistedAuthSession(snapshot);
+    };
+
+    const requestDurableStorageForAuth = () => {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+          void navigator.storage.persist().catch(() => {});
+        }
+      } catch {
+        // ignore
+      }
+    };
+
     void getRedirectResult(auth).catch((err) => {
       if (!disposed) {
         setRedirectAuthError(err);
       }
     });
 
+    const restoreSessionIfMissing = async (): Promise<PersistedAuthSession | null> => {
+      const syncMirror = readSyncPersistedAuthSession();
+      if (syncMirror) return syncMirror;
+      const vaultMirror = await readVaultPersistedAuthSession();
+      if (vaultMirror) {
+        writeSyncPersistedAuthSession(vaultMirror);
+        return vaultMirror;
+      }
+      return null;
+    };
+
+    const waitAuthReady = async () => {
+      try {
+        const authWithReady = auth as typeof auth & { authStateReady?: () => Promise<void> };
+        if (typeof authWithReady.authStateReady === 'function') {
+          await authWithReady.authStateReady();
+        }
+      } catch {
+        // ignore
+      }
+    };
+
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       cleanupPendingListener();
-      activeUser = user;
-      setFirebaseUser(user);
+      if (disposed) return;
+
       if (user) {
+        activeUser = user;
+        setFirebaseUser(user);
         setRedirectAuthError(null);
         setSignInGate((prev) => (prev.open ? { ...prev, open: false } : prev));
+        requestDurableStorageForAuth();
         void loadRoleStatuses(user);
 
         try {
           const loaded = await ensureUserProfile(user);
-          if (!disposed) setProfile(loaded);
-        } catch {
           if (!disposed) {
-            setProfile(buildFallbackProfile(user));
+            setProfile(loaded);
+            persistSessionMirror(user, loaded, false);
+          }
+        } catch {
+          const fallback = buildFallbackProfile(user);
+          if (!disposed) {
+            setProfile(fallback);
+            persistSessionMirror(user, fallback, false);
           }
         }
-      } else {
-        setProfile(null);
-        setHasVerifiedStudentDoc(false);
-        setStudentVerificationRequest(null);
+        if (!disposed) setLoading(false);
+        return;
       }
+
+      // If Firebase emitted null (e.g. cold boot before authStateReady or local-only fallback or
+      // Android OS cleared IndexedDB auth store while localStorage/Vault session still exists),
+      // restore the persisted session instead of signing the user out unexpectedly.
+      await waitAuthReady();
+      if (disposed) return;
+      if (auth.currentUser) {
+        return;
+      }
+
+      const persisted = await restoreSessionIfMissing();
+      if (disposed) return;
+
+      if (persisted) {
+        const restoredUser = buildRestoredSessionUser<User>(persisted);
+        activeUser = restoredUser;
+        setFirebaseUser(restoredUser);
+        setProfile(persisted.profile || buildFallbackProfile(restoredUser, persisted.displayName));
+        if (!disposed) setLoading(false);
+        return;
+      }
+
+      activeUser = null;
+      setFirebaseUser(null);
+      setProfile(null);
+      setHasVerifiedStudentDoc(false);
+      setStudentVerificationRequest(null);
       if (!disposed) setLoading(false);
     });
 
@@ -467,15 +570,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setProfile(buildFallbackProfile(cred.user, fallbackName));
         }
       } catch {
-        const mockUser = {
-          uid: `local-${btoa(cleanEmail).slice(0, 16)}`,
+        const fallbackUid = `local-${btoa(cleanEmail).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16) || 'member'}`;
+        const localProfile: UserProfile = {
+          uid: fallbackUid,
+          displayName: fallbackName,
+          email: cleanEmail,
+          photoURL: '',
+          bio: '',
+          preferredQuality: '1080p',
+          autoPlayNext: true,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        const sessionSnapshot: PersistedAuthSession = {
+          uid: fallbackUid,
           email: cleanEmail,
           displayName: fallbackName,
           photoURL: '',
           emailVerified: true,
-        } as unknown as User;
+          isLocalFallback: true,
+          profile: localProfile,
+          signedInAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        writeSyncPersistedAuthSession(sessionSnapshot);
+        void writeVaultPersistedAuthSession(sessionSnapshot);
+        const mockUser = buildRestoredSessionUser<User>(sessionSnapshot);
         setFirebaseUser(mockUser);
-        setProfile(buildFallbackProfile(mockUser, fallbackName));
+        setProfile(localProfile);
       }
     }
   }, []);
@@ -498,15 +620,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setProfile(buildFallbackProfile(cred.user, cleanName));
       }
     } catch {
-      const mockUser = {
-        uid: `local-${btoa(cleanEmail).slice(0, 16)}`,
+      const fallbackUid = `local-${btoa(cleanEmail).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16) || 'member'}`;
+      const localProfile: UserProfile = {
+        uid: fallbackUid,
+        displayName: cleanName,
+        email: cleanEmail,
+        photoURL: '',
+        bio: '',
+        preferredQuality: '1080p',
+        autoPlayNext: true,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      const sessionSnapshot: PersistedAuthSession = {
+        uid: fallbackUid,
         email: cleanEmail,
         displayName: cleanName,
         photoURL: '',
         emailVerified: true,
-      } as unknown as User;
+        isLocalFallback: true,
+        profile: localProfile,
+        signedInAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      writeSyncPersistedAuthSession(sessionSnapshot);
+      void writeVaultPersistedAuthSession(sessionSnapshot);
+      const mockUser = buildRestoredSessionUser<User>(sessionSnapshot);
       setFirebaseUser(mockUser);
-      setProfile(buildFallbackProfile(mockUser, cleanName));
+      setProfile(localProfile);
     }
   }, []);
 
@@ -555,14 +696,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    const uid = auth.currentUser?.uid;
+    const uid = auth.currentUser?.uid || firebaseUser?.uid;
     clearRoleCache(uid);
     clearUserProfileCache(uid);
-    await signOut(auth);
+    clearSyncPersistedAuthSession();
+    await clearVaultPersistedAuthSession();
+    await signOut(auth).catch(() => {});
+    setFirebaseUser(null);
     setProfile(null);
     setHasVerifiedStudentDoc(false);
     setStudentVerificationRequest(null);
-  }, []);
+  }, [firebaseUser?.uid]);
 
   const updateAccountProfile = useCallback(
     async (updates: {
@@ -574,7 +718,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }) => {
       if (!firebaseUser) throw new Error('You must be signed in to update your profile.');
 
-      if (updates.displayName || updates.photoURL !== undefined) {
+      const isLocalOnly = firebaseUser.uid.startsWith('local-') || !auth.currentUser;
+
+      if (!isLocalOnly && (updates.displayName || updates.photoURL !== undefined)) {
         await updateProfile(firebaseUser, {
           displayName: updates.displayName ?? firebaseUser.displayName ?? undefined,
           // Firebase Auth photoURL has a shorter limit than Firestore for data URLs; only set HTTP URLs on Auth
@@ -582,19 +728,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             updates.photoURL && !updates.photoURL.startsWith('data:')
               ? updates.photoURL
               : firebaseUser.photoURL ?? undefined,
-        });
+        }).catch(() => {});
       }
 
-      await updateUserProfileData(firebaseUser.uid, updates);
-      setProfile((prev) =>
-        prev
+      if (!isLocalOnly) {
+        await updateUserProfileData(firebaseUser.uid, updates).catch(() => {});
+      }
+
+      setProfile((prev) => {
+        const nextProfile = prev
           ? {
               ...prev,
               ...updates,
               updatedAt: Date.now(),
             }
-          : prev
-      );
+          : buildFallbackProfile(firebaseUser, updates.displayName);
+        const existing = readSyncPersistedAuthSession();
+        if (existing) {
+          const updatedSession: PersistedAuthSession = {
+            ...existing,
+            displayName: nextProfile.displayName,
+            photoURL: nextProfile.photoURL,
+            profile: nextProfile,
+            updatedAt: Date.now(),
+          };
+          writeSyncPersistedAuthSession(updatedSession);
+          void writeVaultPersistedAuthSession(updatedSession);
+        }
+        return nextProfile;
+      });
     },
     [firebaseUser]
   );

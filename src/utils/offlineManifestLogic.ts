@@ -127,15 +127,51 @@ export function parseIdbMediaUri(uri: string): ParsedIdbMediaUri | null {
   };
 }
 
+export function unwrapProxyTargetUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed.startsWith('/api/proxy')) return trimmed;
+  try {
+    const parsed = new URL(trimmed, 'https://sora.local');
+    return parsed.searchParams.get('url') || trimmed;
+  } catch {
+    return trimmed;
+  }
+}
+
+export function ensureProxiedMediaUrl(rawUrl: string, referer?: string): string {
+  const trimmed = rawUrl.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith('/api/') ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith(IDB_MEDIA_SCHEME)
+  ) {
+    return trimmed;
+  }
+  const cleanReferer = referer ? referer.trim() : '';
+  return `/api/proxy?url=${encodeURIComponent(trimmed)}${
+    cleanReferer ? `&referer=${encodeURIComponent(cleanReferer)}` : ''
+  }`;
+}
+
 function resolvePlaylistUrl(rawUrl: string, baseUrl?: string): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';
-  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) {
+  if (
+    /^https?:\/\//i.test(trimmed) ||
+    trimmed.startsWith('/api/proxy') ||
+    trimmed.startsWith('/api/') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith(IDB_MEDIA_SCHEME)
+  ) {
     return trimmed;
   }
-  if (!baseUrl) return trimmed;
+  const upstreamBase = baseUrl ? unwrapProxyTargetUrl(baseUrl) : '';
+  if (!upstreamBase) return trimmed;
   try {
-    return new URL(trimmed, baseUrl).toString();
+    return new URL(trimmed, upstreamBase).toString();
   } catch {
     return trimmed;
   }

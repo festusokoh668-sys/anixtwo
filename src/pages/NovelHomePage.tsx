@@ -122,18 +122,18 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
       {/* Featured Novel Hero */}
       {featuredNovel && (
         <section className="max-w-7xl mx-auto px-4 sm:px-8 mb-10">
-          <div className="relative rounded-3xl overflow-hidden border border-emerald-400/20 bg-[#0A0F0D] shadow-2xl">
+          <div className="relative overflow-hidden border-b border-emerald-400/15 pb-8">
             <img
               src={featuredNovel.bannerUrl || featuredNovel.coverUrl}
               alt={featuredNovel.title}
-              className="absolute inset-0 w-full h-full object-cover opacity-35"
+              className="absolute inset-0 w-full h-full object-cover opacity-20"
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#0A0F0D] via-black/45 to-transparent" />
-            <div className="relative p-6 sm:p-10 flex flex-col md:flex-row items-start md:items-center gap-6 md:gap-8">
+            <div className="absolute inset-0 bg-gradient-to-r from-[#050706] via-[#050706]/80 to-transparent" />
+            <div className="relative py-4 flex flex-col md:flex-row items-start md:items-center gap-6 md:gap-8">
               <img
                 src={featuredNovel.coverUrl}
                 alt={featuredNovel.title}
-                className="w-32 sm:w-40 aspect-[2/3] object-cover rounded-2xl border border-emerald-400/20 shadow-2xl shrink-0"
+                className="w-32 sm:w-40 aspect-[2/3] object-cover rounded-xl shadow-2xl shrink-0"
               />
               <div className="space-y-4 max-w-2xl">
                 <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-madder-400">
@@ -163,11 +163,11 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                   {featuredNovel.synopsis}
                 </p>
 
-                <div className="flex flex-wrap items-center gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-4 pt-1">
                   <button
                     type="button"
                     onClick={() => onNavigate(`/novel/${featuredNovel.slug}`)}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-madder-600 hover:bg-madder-500 text-white text-sm font-semibold shadow-lg shadow-madder-600/25 transition-all"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-madder-600 hover:bg-madder-500 text-white text-sm font-semibold shadow-lg shadow-madder-600/25 transition-all cursor-pointer"
                   >
                     <BookOpen className="w-4 h-4" />
                     Read Chapters
@@ -176,7 +176,7 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                     <button
                       type="button"
                       onClick={() => onNavigate(`/anime/${featuredNovel.linkedAnimeSlug}`)}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#121B16]/75 hover:bg-white/10 border border-emerald-400/20 text-sm font-medium text-slate-200 transition-colors"
+                      className="inline-flex items-center gap-2 p-0 bg-transparent border-0 text-sm font-medium text-slate-200 hover:text-white transition-colors cursor-pointer"
                     >
                       <Play className="w-4 h-4" />
                       Anime Adaptation
@@ -205,12 +205,12 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                 key={novel.id}
                 type="button"
                 onClick={() => onNavigate(`/read-novel/${novel.slug}/${progress.chapterId}`)}
-                className="group w-72 sm:w-80 shrink-0 text-left rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] hover:border-madder-500/40 p-3.5 flex items-center gap-3.5 transition-all"
+                className="group w-72 sm:w-80 shrink-0 text-left bg-transparent border-0 pb-2 border-b border-white/[0.06] hover:border-madder-500/40 flex items-center gap-3.5 transition-all cursor-pointer"
               >
                 <img
                   src={novel.coverUrl}
                   alt={novel.title}
-                  className="w-16 h-24 rounded-xl object-cover border border-emerald-400/20 shrink-0"
+                  className="w-16 h-24 rounded-lg object-cover shrink-0"
                 />
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <p className="text-sm font-semibold text-white truncate group-hover:text-madder-300 transition-colors">
@@ -237,27 +237,27 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
 
       {/* Search & Filter Toolbar */}
       <section className="max-w-7xl mx-auto px-4 sm:px-8 mb-8">
-        <div className="rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] p-4 space-y-4">
-          <div className="flex flex-col md:flex-row gap-3">
+        <div className="border-b border-emerald-400/15 pb-4">
+          <div className="flex flex-col md:flex-row gap-4">
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-0 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={filters.query}
                 onChange={(e) => setFilters((prev) => ({ ...prev, query: e.target.value }))}
-                placeholder="Search novels by title, author, or keyword..."
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-madder-500"
+                placeholder="Search novels by title or author..."
+                className="w-full pl-6 pr-4 py-2 rounded-none bg-transparent border-0 text-sm text-white placeholder-slate-500 focus:outline-none"
               />
             </div>
 
-            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-4">
               <div className="flex items-center gap-2">
                 <Filter className="w-4 h-4 text-slate-400 shrink-0" />
                 <select
                   aria-label="Filter by genre"
                   value={filters.genre}
                   onChange={(e) => setFilters((prev) => ({ ...prev, genre: e.target.value }))}
-                  className="px-3 py-2.5 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-xs font-medium text-slate-200 focus:outline-none focus:border-madder-500"
+                  className="px-0 py-1.5 rounded-none bg-transparent border-0 text-xs font-medium text-slate-200 focus:outline-none cursor-pointer"
                 >
                   <option value="All" className="bg-[#0A0F0D]">
                     All Genres
@@ -279,7 +279,7 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                     status: e.target.value as 'All' | NovelPublicationStatus,
                   }))
                 }
-                className="px-3 py-2.5 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-xs font-medium text-slate-200 focus:outline-none focus:border-madder-500"
+                className="px-0 py-1.5 rounded-none bg-transparent border-0 text-xs font-medium text-slate-200 focus:outline-none cursor-pointer"
               >
                 <option value="All" className="bg-[#0A0F0D]">
                   All Status
@@ -301,7 +301,7 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                 onChange={(e) =>
                   setFilters((prev) => ({ ...prev, sortBy: e.target.value as NovelSortOption }))
                 }
-                className="px-3 py-2.5 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-xs font-medium text-slate-200 focus:outline-none focus:border-madder-500"
+                className="px-0 py-1.5 rounded-none bg-transparent border-0 text-xs font-medium text-slate-200 focus:outline-none cursor-pointer"
               >
                 <option value="popularity" className="bg-[#0A0F0D]">
                   Most Popular
@@ -340,18 +340,15 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
         </div>
 
         {filteredNovels.length === 0 ? (
-          <div className="rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] p-12 text-center space-y-3">
+          <div className="py-12 text-center space-y-3">
             <BookText className="w-10 h-10 text-slate-500 mx-auto" />
             <p className="text-base font-semibold text-white">No novels match your filter</p>
-            <p className="text-sm text-slate-400">
-              Try clearing your search query or selecting a broader genre.
-            </p>
             <button
               type="button"
               onClick={() =>
                 setFilters({ query: '', genre: 'All', status: 'All', sortBy: 'popularity' })
               }
-              className="mt-2 px-4 py-2 rounded-xl bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white transition-colors"
+              className="mt-2 px-4 py-2 rounded-xl bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white transition-colors cursor-pointer"
             >
               Reset Filters
             </button>
@@ -365,9 +362,9 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                   key={novel.id}
                   type="button"
                   onClick={() => onNavigate(`/novel/${novel.slug}`)}
-                  className="group text-left flex flex-col rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] overflow-hidden hover:border-madder-500/45 hover:-translate-y-1 transition-all duration-200"
+                  className="group text-left flex flex-col bg-transparent border-0 p-0 cursor-pointer transition-transform duration-200 hover:-translate-y-1"
                 >
-                  <div className="relative aspect-[2/3] w-full overflow-hidden bg-[#121B16]/75">
+                  <div className="relative aspect-[2/3] w-full rounded-xl overflow-hidden bg-[#121B16]/75">
                     <img
                       src={novel.coverUrl}
                       alt={novel.title}
@@ -375,10 +372,10 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
-                    <div className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-[#020303]/80 backdrop-blur-sm text-[10px] font-mono uppercase text-slate-200 border border-emerald-400/20">
+                    <div className="absolute top-2.5 left-2.5 text-[10px] font-mono uppercase text-slate-100 font-semibold drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
                       {novel.status}
                     </div>
-                    <div className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-[#020303]/80 backdrop-blur-sm text-[11px] font-mono text-amber-400 inline-flex items-center gap-1 border border-emerald-400/20">
+                    <div className="absolute top-2.5 right-2.5 text-[11px] font-mono text-amber-400 inline-flex items-center gap-1 font-semibold drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
                       <Star className="w-3 h-3 fill-amber-400" />
                       {novel.rating.toFixed(1)}
                     </div>
@@ -390,7 +387,7 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                       </span>
                     </div>
                   </div>
-                  <div className="p-3.5 space-y-1.5 flex-1 flex flex-col justify-between">
+                  <div className="pt-2.5 space-y-1 flex-1 flex flex-col justify-between">
                     <div>
                       <h3 className="font-display text-sm font-bold text-white line-clamp-2 group-hover:text-madder-300 transition-colors">
                         {novel.title}

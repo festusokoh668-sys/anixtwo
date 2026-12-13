@@ -675,14 +675,14 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
             <div className="flex flex-wrap items-center gap-3">
               {/* Chapter search */}
               <div className="relative flex-1 sm:flex-none sm:w-56">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
+                <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
                 <input
                   type="text"
                   value={chapterQuery}
                   onChange={(e) => setChapterQuery(e.target.value)}
                   placeholder="Search chapter # or title..."
                   aria-label="Search manga chapters"
-                  className="w-full pl-9 pr-3 py-1.5 rounded-lg bg-[#121B16] border border-emerald-400/20 focus:border-madder-500/70 focus:outline-none text-xs text-white placeholder-slate-500"
+                  className="w-full pl-7 pr-3 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 focus:border-madder-500/70 focus:outline-none text-xs text-white placeholder-slate-500"
                 />
               </div>
 
@@ -690,7 +690,7 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
               <button
                 type="button"
                 onClick={() => setChapterOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#121B16] border border-emerald-400/20 hover:border-madder-500/60 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
               >
                 <ArrowUpDown className="w-3.5 h-3.5 text-madder-400" />
                 <span>{chapterOrder === 'asc' ? 'Lowest → Highest' : 'Highest → Lowest'}</span>

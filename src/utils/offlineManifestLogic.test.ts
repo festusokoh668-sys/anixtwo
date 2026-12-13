@@ -11,6 +11,7 @@ import {
   buildOfflineEpisodeKey,
   buildOfflineNovelChapterKey,
   buildSegmentStorageKey,
+  ensureProxiedMediaUrl,
   formatOfflineBytes,
   isGuestChapterAllowedOnline,
   isMasterHlsPlaylist,
@@ -19,6 +20,7 @@ import {
   pickPreferredMasterVariant,
   rewriteMediaPlaylistForOffline,
   shouldRequireGuestWatchSignIn,
+  unwrapProxyTargetUrl,
 } from './offlineManifestLogic';
 
 describe('offlineManifestLogic', () => {
@@ -199,6 +201,28 @@ describe('offlineManifestLogic', () => {
     assert.deepEqual(parseIdbMediaUri('twintails-idb://key/0'), { kind: 'key', index: 0 });
     assert.deepEqual(parseIdbMediaUri('twintails-idb://map/2'), { kind: 'map', index: 2 });
     assert.equal(parseIdbMediaUri('https://example.com/seg.ts'), null);
+  });
+
+  it('unwraps and ensures proxied media URLs while resolving relative playlist entries against proxy bases', () => {
+    const target = 'https://cdn.example.com/hls/720p/index.m3u8';
+    const proxied = ensureProxiedMediaUrl(target, 'https://embed.example.com/');
+    assert.equal(
+      proxied,
+      `/api/proxy?url=${encodeURIComponent(target)}&referer=${encodeURIComponent('https://embed.example.com/')}`
+    );
+    assert.equal(unwrapProxyTargetUrl(proxied), target);
+    assert.equal(ensureProxiedMediaUrl(proxied), proxied);
+    assert.equal(ensureProxiedMediaUrl('twintails-idb://seg/0'), 'twintails-idb://seg/0');
+
+    const unproxiedMedia = [
+      '#EXTM3U',
+      '#EXT-X-KEY:METHOD=AES-128,URI="../keys/enc.key"',
+      '#EXTINF:6.0,',
+      'seg-0.ts',
+    ].join('\n');
+    const resolved = rewriteMediaPlaylistForOffline(unproxiedMedia, proxied);
+    assert.deepEqual(resolved.keyUrls, ['https://cdn.example.com/hls/keys/enc.key']);
+    assert.deepEqual(resolved.segmentUrls, ['https://cdn.example.com/hls/720p/seg-0.ts']);
   });
 
   it('formats byte sizes for human-readable storage display', () => {

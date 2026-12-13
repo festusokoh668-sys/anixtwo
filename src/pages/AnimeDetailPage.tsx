@@ -579,7 +579,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                   <button
                     type="button"
                     onClick={() => openBatchDownloader(anime)}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#121B16] hover:bg-madder-600/30 border border-emerald-400/30 hover:border-madder-500/60 px-3 py-1.5 text-sm font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-sm font-semibold text-emerald-300 hover:text-white transition-colors cursor-pointer"
                   >
                     {activeForAnime.length > 0 ? (
                       <>
@@ -729,7 +729,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                     onChange={(e) => setEpisodeSearch(e.target.value)}
                     placeholder="Search episode # or title..."
                     aria-label="Search episodes"
-                    className="w-full pl-9 pr-8 py-1.5 rounded-lg bg-[#121B16] border border-emerald-400/20 focus:border-madder-500/70 focus:outline-none text-xs text-white placeholder:text-slate-500"
+                    className="w-full pl-9 pr-8 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 focus:border-madder-500/70 focus:outline-none text-xs text-white placeholder:text-slate-500"
                   />
                   {episodeSearch && (
                     <button
@@ -746,7 +746,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                 <button
                   type="button"
                   onClick={() => setEpisodeSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#121B16] border border-emerald-400/20 hover:border-madder-500/60 text-xs font-medium text-slate-200 hover:text-white transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-1 py-1.5 bg-transparent border-0 text-xs font-medium text-slate-200 hover:text-white transition-colors cursor-pointer"
                 >
                   {episodeSortOrder === 'asc' ? (
                     <>
@@ -794,17 +794,17 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
 
             {/* 50-Episode Pack Tabs */}
             {episodeRanges.length > 0 && (
-              <div className="flex items-center gap-2 overflow-x-auto pt-1 pb-0.5 no-scrollbar">
-                <span className="text-[11px] font-mono text-slate-500 shrink-0 mr-1">Packs:</span>
+              <div className="flex items-center gap-4 overflow-x-auto pt-1 pb-0.5 no-scrollbar">
+                <span className="text-[11px] font-mono text-slate-500 shrink-0">Packs:</span>
                 {episodeRanges.map((r, idx) => (
                   <button
                     key={r.label}
                     type="button"
                     onClick={() => setEpisodeRangeIndex(idx)}
-                    className={`shrink-0 px-3 py-1 rounded-lg text-xs font-mono font-semibold transition-colors cursor-pointer border ${
+                    className={`shrink-0 px-0.5 py-1 bg-transparent border-0 border-b-2 text-xs font-mono font-semibold transition-colors cursor-pointer ${
                       idx === episodeRangeIndex
-                        ? 'bg-madder-600 border-madder-400 text-white'
-                        : 'bg-[#121B16] border-emerald-400/20 text-slate-300 hover:border-madder-500/50 hover:text-white'
+                        ? 'border-madder-500 text-madder-400'
+                        : 'border-transparent text-slate-400 hover:text-white'
                     }`}
                   >
                     {r.label}

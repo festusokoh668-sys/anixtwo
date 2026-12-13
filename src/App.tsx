@@ -264,7 +264,7 @@ function AppShell() {
       return <MyListPage onNavigate={navigate} />;
     }
     if (pathname === '/downloads') {
-      return <DownloadsPage onNavigate={navigate} />;
+      return <DownloadsPage onNavigate={navigate} initialSearch={search} />;
     }
     if (pathname === '/login') {
       return <AuthPage mode="login" onNavigate={navigate} />;
