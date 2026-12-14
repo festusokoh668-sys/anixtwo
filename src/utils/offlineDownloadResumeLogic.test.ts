@@ -89,6 +89,12 @@ test('offlineDownloadResumeLogic', async (t) => {
     assert.equal(res.progress, 49);
     assert.equal(res.estimatedTotalBytes, 50_000_000);
 
+    const stabilized = computeResumedProgress(10, 100, 15_000_000, 140_000_000);
+    assert.equal(stabilized.estimatedTotalBytes, 140_000_000);
+
+    const exceeded = computeResumedProgress(95, 100, 155_000_000, 140_000_000);
+    assert.ok((exceeded.estimatedTotalBytes ?? 0) >= 155_000_000);
+
     const empty = computeResumedProgress(0, 100, 0);
     assert.equal(empty.progress, 0);
     assert.equal(empty.estimatedTotalBytes, undefined);

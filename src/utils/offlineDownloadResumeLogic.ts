@@ -155,16 +155,33 @@ export function getAutoRequeueDelayMs(attemptIndex: number): number | null {
 export function computeResumedProgress(
   completedCount: number,
   totalCount: number,
-  accumulatedBytes: number
+  accumulatedBytes: number,
+  baselineTotalBytes?: number
 ): { progress: number; estimatedTotalBytes?: number } {
+  const hasValidBaseline =
+    typeof baselineTotalBytes === 'number' &&
+    Number.isFinite(baselineTotalBytes) &&
+    baselineTotalBytes > 0;
   if (totalCount <= 0) {
-    return { progress: 0 };
+    return {
+      progress: 0,
+      ...(hasValidBaseline ? { estimatedTotalBytes: Math.round(baselineTotalBytes!) } : {}),
+    };
   }
   const clampedDone = Math.max(0, Math.min(completedCount, totalCount));
   if (clampedDone === 0) {
-    return { progress: 0 };
+    return {
+      progress: 0,
+      ...(hasValidBaseline ? { estimatedTotalBytes: Math.round(baselineTotalBytes!) } : {}),
+    };
   }
   const progress = Math.min(97, Math.max(1, Math.round((clampedDone / totalCount) * 97)));
+  if (hasValidBaseline) {
+    const safeBaseline = Math.round(baselineTotalBytes!);
+    const estimatedTotalBytes =
+      accumulatedBytes > safeBaseline ? Math.max(safeBaseline, accumulatedBytes) : safeBaseline;
+    return { progress, estimatedTotalBytes };
+  }
   const avgPerUnit = clampedDone > 0 && accumulatedBytes > 0 ? accumulatedBytes / clampedDone : 0;
   const estimatedTotalBytes = avgPerUnit > 0 ? Math.round(avgPerUnit * totalCount) : undefined;
   return { progress, estimatedTotalBytes };

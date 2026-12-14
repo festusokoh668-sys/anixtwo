@@ -40,7 +40,7 @@ interface BatchDownloadModalProps {
   onNavigate: (path: string) => void;
 }
 
-const QUALITY_OPTIONS = ['auto', '1080p', '720p', '480p', '360p'] as const;
+const QUALITY_OPTIONS = ['1080p', '720p', '480p', '360p'] as const;
 
 export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
   const {
@@ -66,7 +66,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
   const [selectedSeason, setSelectedSeason] = useState(1);
   const [rangeIndex, setRangeIndex] = useState(0);
   const [audioTrack, setAudioTrack] = useState<'sub' | 'dub'>('sub');
-  const [quality, setQuality] = useState<string>('auto');
+  const [quality, setQuality] = useState<string>('720p');
   const [networkTick, setNetworkTick] = useState(0);
   const [selectedEpisodeIds, setSelectedEpisodeIds] = useState<Set<string>>(new Set());
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
@@ -80,7 +80,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
 
   const networkProfile = useMemo(() => computeNetworkFlowProfile(), [networkTick]);
   const effectiveQuality = useMemo(
-    () => (quality === 'auto' ? networkProfile.recommendedQuality : resolveNetworkAdaptiveQuality(quality)),
+    () => resolveNetworkAdaptiveQuality(quality || networkProfile.recommendedQuality),
     [quality, networkProfile]
   );
 
@@ -284,7 +284,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     return () => controller.abort();
   }, [anime?.id, anime?.slug, anime?.title, anime?.anilistId, allSeasonEpisodes, audioTrack, effectiveQuality, selectedEpisodeIds, hasActiveDownloadForAnime]);
 
-  const { resolvedBytesById, observedResolvedQuality } = useMemo(() => {
+  const { resolvedBytesById } = useMemo(() => {
     const map = new Map<string, number>();
     const observedProbes: ProbedEpisodeSize[] = [];
     const qualityCounts = new Map<string, number>();
@@ -350,8 +350,6 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
 
     return {
       resolvedBytesById: map,
-      observedResolvedQuality:
-        dominantQuality && dominantQuality !== effectiveQuality ? dominantQuality : null,
     };
   }, [allSeasonEpisodes, audioTrack, probedByKey, effectiveQuality]);
 
@@ -462,13 +460,15 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
   const activeForThisAnime = Object.values(activeDownloads).filter(
     (dl) => dl.animeSlug === anime.slug
   );
-  const activeForThisAnimeBytes = activeForThisAnime.reduce(
-    (sum, dl) =>
+  const activeForThisAnimeBytes = activeForThisAnime.reduce((sum, dl) => {
+    const probedBytes = dl.episodeId ? resolvedBytesById.get(dl.episodeId) : undefined;
+    return (
       sum +
-      (dl.estimatedTotalBytes ||
-        estimateEpisodeDownloadBytes(undefined, dl.quality || effectiveQuality)),
-    0
-  );
+      (probedBytes ||
+        dl.estimatedTotalBytes ||
+        estimateEpisodeDownloadBytes(undefined, dl.quality || effectiveQuality))
+    );
+  }, 0);
   const activeAvgProgress =
     activeForThisAnime.length > 0
       ? Math.round(
@@ -562,8 +562,8 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
         className="my-auto w-full max-w-2xl rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] shadow-2xl flex flex-col max-h-[calc(100dvh-1.25rem)] sm:max-h-[88dvh]"
       >
         {/* Pinned Header */}
-        <div className="shrink-0 px-4 sm:px-5 pt-4 pb-3.5 border-b border-emerald-400/15 flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="shrink-0 px-3.5 sm:px-4 pt-3 pb-2.5 border-b border-emerald-400/15 flex items-start justify-between gap-2.5">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={minimizeBatchDownloader}
@@ -573,7 +573,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
-            <div className="w-11 h-16 rounded-lg overflow-hidden bg-[#121B16] border border-emerald-400/20 shrink-0">
+            <div className="w-10 h-14 rounded-lg overflow-hidden bg-[#121B16] border border-emerald-400/20 shrink-0">
               {anime.posterImage || anime.coverImage ? (
                 <img
                   src={anime.posterImage || anime.coverImage}
@@ -629,7 +629,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
         </div>
 
         {/* Scrollable Selection Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] p-4 sm:p-5 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] p-3 sm:p-4 space-y-3">
           {/* Season Tabs (when multiple seasons exist) */}
           {anime.seasons.length > 1 && (
             <div className="flex items-center gap-4 overflow-x-auto pb-1 border-b border-emerald-400/15 no-scrollbar">
@@ -651,7 +651,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
           )}
 
           {/* Quality & Audio Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 py-1 border-b border-emerald-400/15">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 py-1 border-b border-emerald-400/15">
             <div className="flex items-center gap-2.5 flex-wrap">
               <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
                 Quality
@@ -668,15 +668,10 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                         : 'border-transparent text-slate-400 hover:text-white'
                     }`}
                   >
-                    {q === 'auto' ? 'Auto' : q}
+                    {q}
                   </button>
                 ))}
               </div>
-              {quality === 'auto' && (
-                <span className="text-[10px] font-mono text-emerald-300/90">
-                  {observedResolvedQuality || effectiveQuality}
-                </span>
-              )}
             </div>
 
             {anime.hasDub && (
@@ -913,7 +908,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
         </div>
 
         {/* Pinned Download Area & Device Storage Remaining */}
-        <div className="shrink-0 px-4 sm:px-5 py-3.5 border-t border-emerald-400/15 bg-[#061A12] space-y-2.5">
+        <div className="shrink-0 px-3.5 sm:px-4 py-2.5 border-t border-emerald-400/15 bg-[#061A12] space-y-2">
           {/* Device Storage Remaining Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
             <span className="inline-flex items-center gap-1.5 text-slate-300">
@@ -947,7 +942,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
               {selectedEpisodeIds.size > 0 ? (
                 <p className="text-xs text-slate-200 font-medium">
                   {selectedEpisodeIds.size} ep{selectedEpisodeIds.size === 1 ? '' : 's'} ·{' '}
-                  {quality === 'auto' ? effectiveQuality : quality}{' '}
+                  {quality}{' '}
                   {audioTrack.toUpperCase()}
                 </p>
               ) : activeForThisAnime.length > 0 ? (

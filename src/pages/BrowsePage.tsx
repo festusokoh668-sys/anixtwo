@@ -284,8 +284,8 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
   };
 
   return (
-    <main className="min-h-screen bg-[#050706] pt-20 sm:pt-24 pb-20 lg:pb-16">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 space-y-6 sm:space-y-8">
+    <main className="min-h-screen bg-[#050706] pt-16 sm:pt-20 pb-12 lg:pb-10">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 space-y-4 sm:space-y-5">
         {/* Content Switcher & View Controls */}
         <div className="flex flex-wrap items-center justify-between gap-4">
           <MediaCategorySwitcher active="anime" onNavigate={onNavigate} />
@@ -471,7 +471,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
             </button>
           </div>
         ) : viewMode === 'grid' ? (
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-5">
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2 sm:gap-3.5">
             {paginated.map((anime) => (
               <AnimePosterCard
                 key={anime.id}
@@ -486,7 +486,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
             {paginated.map((anime) => (
               <article
                 key={anime.id}
-                className="flex flex-col sm:flex-row items-start sm:items-center gap-4 py-4"
+                className="flex flex-col sm:flex-row items-start sm:items-center gap-3.5 py-3"
               >
                 <img
                   src={anime.posterImage || anime.fallbackPosterImage || ''}
@@ -500,7 +500,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
                       img.style.visibility = 'hidden';
                     }
                   }}
-                  className="w-20 h-28 rounded-lg object-cover shrink-0 bg-[#121B16]"
+                  className="w-16 h-22 rounded-lg object-cover shrink-0 bg-[#121B16]"
                 />
                 <div className="flex-1 min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">

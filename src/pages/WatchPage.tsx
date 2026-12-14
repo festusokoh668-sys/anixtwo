@@ -469,8 +469,12 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
   } | null>(null);
   const [swipeHudVisible, setSwipeHudVisible] = useState(false);
 
-  const [quality, setQuality] = useState<VideoQuality>(profile?.preferredQuality || '1080p');
-  const [streamQuality, setStreamQuality] = useState<string>('auto');
+  const [quality, setQuality] = useState<VideoQuality>(
+    profile?.preferredQuality && profile.preferredQuality !== 'auto'
+      ? profile.preferredQuality
+      : '720p'
+  );
+  const [streamQuality, setStreamQuality] = useState<string>('720p');
   const [streamQualityOptions, setStreamQualityOptions] = useState<QualityLevelOption[]>([]);
   const [streamSubtitleText, setStreamSubtitleText] = useState<string>('');
   const [audioTrack, setAudioTrack] = useState<AudioTrack>(() => {
@@ -4274,12 +4278,12 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                                 </p>
                                 <div className="flex flex-wrap gap-1.5">
                                   {(isLiveExtractedStream
-                                    ? ['auto', ...streamQualityOptions.map((o) => o.label)]
-                                    : availableMp4Qualities.length > 1
-                                      ? ['auto', ...availableMp4Qualities]
-                                      : availableMp4Qualities.length > 0
-                                        ? availableMp4Qualities
-                                        : ['auto']
+                                    ? streamQualityOptions.length > 0
+                                      ? streamQualityOptions.map((o) => o.label)
+                                      : ['1080p', '720p', '480p']
+                                    : availableMp4Qualities.length > 0
+                                      ? availableMp4Qualities
+                                      : ['720p']
                                   ).map((qOpt) => {
                                     const currentVal = isLiveExtractedStream
                                       ? streamQuality
@@ -4296,7 +4300,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                                             : 'border-emerald-400/20 bg-[#121B16]/75 text-slate-300'
                                         }`}
                                       >
-                                        {qOpt === 'auto' ? 'Auto' : qOpt}
+                                        {qOpt}
                                       </button>
                                     );
                                   })}
@@ -4404,12 +4408,18 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           {effectiveSource.sourceType === 'unavailable' || videoLoadFailed ? (
                             <select
                               id="player-quality"
-                              value={streamQuality}
+                              value={
+                                streamQualityOptions.some((o) => o.label === streamQuality)
+                                  ? streamQuality
+                                  : streamQualityOptions[0]?.label || '720p'
+                              }
                               onChange={(e) => handleQualityChange(e.target.value)}
                               className="bg-transparent border-0 p-0 text-xs font-mono text-white focus:outline-none cursor-pointer"
                             >
-                              <option value="auto" className="bg-[#121B16]">Auto</option>
-                              {streamQualityOptions.map((o) => (
+                              {(streamQualityOptions.length > 0
+                                ? streamQualityOptions
+                                : [{ label: '1080p' }, { label: '720p' }, { label: '480p' }]
+                              ).map((o) => (
                                 <option key={o.label} value={o.label} className="bg-[#121B16]">
                                   {o.label}
                                 </option>
@@ -4419,16 +4429,13 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                             <select
                               id="player-quality"
                               value={
-                                quality === 'auto' || availableMp4Qualities.includes(quality as any)
+                                availableMp4Qualities.includes(quality as any)
                                   ? quality
-                                  : availableMp4Qualities[0] || 'auto'
+                                  : availableMp4Qualities[0] || '720p'
                               }
                               onChange={(e) => handleQualityChange(e.target.value)}
                               className="bg-transparent border-0 p-0 text-xs font-mono text-white focus:outline-none cursor-pointer"
                             >
-                              {availableMp4Qualities.length > 1 && (
-                                <option value="auto" className="bg-[#121B16]">Auto</option>
-                              )}
                               {availableMp4Qualities.map((label) => (
                                 <option key={label} value={label} className="bg-[#121B16]">
                                   {label}

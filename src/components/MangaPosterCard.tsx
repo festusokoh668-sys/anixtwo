@@ -41,7 +41,7 @@ export function MangaPosterCard({
   return (
     <article
       className={`group flex flex-col shrink-0 ${
-        compact ? 'w-[114px] sm:w-[184px] lg:w-[208px]' : 'w-full'
+        compact ? 'w-[104px] sm:w-[152px] lg:w-[172px]' : 'w-full'
       }`}
     >
       <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#121B16] border border-emerald-400/15 shadow-lg transition-transform duration-200 lg:group-hover:-translate-y-1 lg:group-hover:border-madder-500/40">

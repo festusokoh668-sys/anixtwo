@@ -37,8 +37,10 @@ export interface QrVideoShareModalProps {
   open: boolean;
   mode: 'send' | 'receive';
   episode?: OfflineEpisodeRecord | null;
+  availableEpisodes?: OfflineEpisodeRecord[];
   initialCode?: string | null;
   onClose: () => void;
+  onSelectEpisode?: (episode: OfflineEpisodeRecord) => void;
   onReceiveComplete: (episode?: OfflineEpisodeRecord) => Promise<void> | void;
   onWatchOffline?: (episode: OfflineEpisodeRecord) => void;
 }
@@ -47,8 +49,10 @@ export function QrVideoShareModal({
   open,
   mode,
   episode,
+  availableEpisodes = [],
   initialCode,
   onClose,
+  onSelectEpisode,
   onReceiveComplete,
   onWatchOffline,
 }: QrVideoShareModalProps) {
@@ -399,7 +403,56 @@ export function QrVideoShareModal({
           )}
 
           {/* SENDER VIEW */}
-          {mode === 'send' && (
+          {mode === 'send' && !episode && (
+            <div className="space-y-3">
+              {availableEpisodes.length === 0 ? (
+                <div className="py-8 text-center space-y-2">
+                  <Film className="w-8 h-8 text-slate-500 mx-auto" />
+                  <p className="text-sm font-medium text-white">No downloaded episodes yet</p>
+                  <p className="text-xs text-slate-400">
+                    Download an episode first, then share it here.
+                  </p>
+                </div>
+              ) : (
+                <div className="divide-y divide-white/[0.06] max-h-72 overflow-y-auto">
+                  {availableEpisodes.map((ep) => (
+                    <button
+                      key={ep.id}
+                      type="button"
+                      onClick={() => onSelectEpisode?.(ep)}
+                      className="w-full py-2.5 flex items-center justify-between gap-3 text-left bg-transparent border-0 hover:text-emerald-300 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-12 rounded overflow-hidden bg-[#121B16] shrink-0">
+                          {ep.posterImage ? (
+                            <img
+                              src={ep.posterImage}
+                              alt={ep.animeTitle}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-slate-500">
+                              <Film className="w-4 h-4" />
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-white truncate">{ep.animeTitle}</p>
+                          <p className="text-[11px] font-mono text-slate-400 truncate">
+                            S{ep.seasonNumber} · Ep {ep.episodeNumber} · {formatOfflineBytes(ep.totalBytes)}
+                          </p>
+                        </div>
+                      </div>
+                      <QrCode className="w-4 h-4 text-emerald-400 shrink-0" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {mode === 'send' && episode && (
             <div className="space-y-4">
               {(!progress || progress.stage === 'connecting' || progress.stage === 'waiting_peer') && (
                 <>
@@ -419,12 +472,9 @@ export function QrVideoShareModal({
                     )}
 
                     {progress?.code && (
-                      <div className="text-center space-y-1">
-                        <p className="text-xs text-slate-400">Share Code</p>
-                        <p className="text-2xl font-mono font-bold tracking-[0.25em] text-white">
-                          {progress.code}
-                        </p>
-                      </div>
+                      <p className="text-2xl font-mono font-bold tracking-[0.25em] text-white">
+                        {progress.code}
+                      </p>
                     )}
                   </div>
 
@@ -446,11 +496,8 @@ export function QrVideoShareModal({
                         ) : (
                           <Copy className="w-4 h-4" />
                         )}
-                        <span>{copied ? 'Link Copied' : 'Copy Share Link'}</span>
+                        <span>{copied ? 'Link Copied' : 'Copy Link'}</span>
                       </button>
-                      <p className="text-xs text-slate-400 text-center">
-                        Scan with the other phone’s Sora app or camera to transfer offline.
-                      </p>
                     </div>
                   )}
                 </>

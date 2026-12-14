@@ -17,14 +17,18 @@ export const STORE_DOWNLOAD_QUEUE = 'downloadQueue';
 export const STORE_BG_FETCH_JOBS = 'bgFetchJobs';
 
 export const VIDEO_SEGMENTS_CACHE_NAME = 'sora-video-segments-v1';
+export const VIDEO_BLOBS_CACHE_NAME = 'sora-video-blobs-v1';
 export const MANGA_PAGES_CACHE_NAME = 'sora-manga-pages-v1';
 export const OFFLINE_VAULT_CACHE_NAME = 'sora-offline-vault-v1';
 
 const CACHE_SEG_ORIGIN = 'https://sora.local/__sora_seg/';
+const CACHE_BLOB_ORIGIN = 'https://sora.local/__sora_blob/';
 const CACHE_PAGE_ORIGIN = 'https://sora.local/__sora_page/';
 const CACHE_VAULT_ORIGIN = 'https://sora.local/__sora_vault/';
 
-export type VaultCollectionKey = 'episodes' | 'manga' | 'novels' | 'queue';
+const DEDUPE_MIN_BYTES = 8 * 1024;
+
+export type VaultCollectionKey = 'episodes' | 'manga' | 'novels' | 'queue' | 'shared_segs';
 
 export interface OfflineSubtitleTrack {
   lang: string;
@@ -47,10 +51,15 @@ export interface OfflineEpisodeRecord {
   manifestText?: string;
   directMimeType?: string;
   segmentCount: number;
+  completedSegments?: number;
+  entryUrl?: string;
+  keyUrls?: string[];
+  mapUrls?: string[];
+  segmentUrls?: string[];
   subtitles: OfflineSubtitleTrack[];
   totalBytes: number;
   downloadedAt: number;
-  status: 'complete';
+  status: 'partial' | 'complete';
 }
 
 export interface StoredVideoSegment {
@@ -60,6 +69,7 @@ export interface StoredVideoSegment {
   index: number;
   data: ArrayBuffer;
   mimeType: string;
+  blobHash?: string;
 }
 
 export interface OfflineMangaChapterRecord {
@@ -198,6 +208,37 @@ function buildSegmentCacheUrl(
   index: number
 ): string {
   return `${buildEpisodeCachePrefix(episodeKey)}${kind}/${index}`;
+}
+
+function buildBlobCacheUrl(hash: string): string {
+  return `${CACHE_BLOB_ORIGIN}${encodeURIComponent(hash)}`;
+}
+
+async function computeVideoPayloadHash(data: ArrayBuffer): Promise<string> {
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle && typeof crypto.subtle.digest === 'function') {
+      const digest = await crypto.subtle.digest('SHA-256', data);
+      const bytes = new Uint8Array(digest);
+      let hex = '';
+      for (let i = 0; i < bytes.length; i += 1) {
+        hex += bytes[i].toString(16).padStart(2, '0');
+      }
+      return `sha256_${hex}_${data.byteLength}`;
+    }
+  } catch {
+    // Fallback for non-secure contexts
+  }
+  const view = new Uint8Array(data);
+  let h1 = 2166136261;
+  let h2 = 0x9e3779b9;
+  const step = Math.max(1, Math.floor(view.length / 4096));
+  for (let i = 0; i < view.length; i += step) {
+    h1 ^= view[i];
+    h1 = Math.imul(h1, 16777619);
+    h2 ^= view[view.length - 1 - i];
+    h2 = Math.imul(h2, 2246822507);
+  }
+  return `fnv_${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}_${data.byteLength}`;
 }
 
 function parseSegmentCacheUrl(
@@ -402,6 +443,7 @@ export async function clearAllOfflineCachesAndVault(): Promise<void> {
   if (!isCacheStorageAvailable()) return;
   await settleAll([
     caches.delete(VIDEO_SEGMENTS_CACHE_NAME),
+    caches.delete(VIDEO_BLOBS_CACHE_NAME),
     caches.delete(MANGA_PAGES_CACHE_NAME),
     caches.delete(OFFLINE_VAULT_CACHE_NAME),
   ]).catch(() => {});
@@ -530,32 +572,67 @@ export function txDone(tx: IDBTransaction): Promise<void> {
 }
 
 /**
- * Persists video segments atomically into SimpleCache (`CacheStorage`) so large
- * binary writes never contend with IndexedDB's LevelDB lock when the OS suspends
- * or kills the app on older Android phones. Falls back to IndexedDB if CacheStorage
- * is unavailable (e.g. non-HTTPS localhost contexts).
+ * Persists video segments atomically into SimpleCache (`CacheStorage`) with SHA-256
+ * content-addressed blob deduplication (`sora-video-blobs-v1`) so repeated video parts
+ * such as shared intros/outros across episodes are stored once on disk and only linked.
  */
 export async function putVideoSegmentsBatch(segments: StoredVideoSegment[]): Promise<void> {
   if (segments.length === 0) return;
 
   if (isCacheStorageAvailable()) {
-    const cache = await caches.open(VIDEO_SEGMENTS_CACHE_NAME);
+    const [segCache, blobCache] = await Promise.all([
+      caches.open(VIDEO_SEGMENTS_CACHE_NAME),
+      caches.open(VIDEO_BLOBS_CACHE_NAME),
+    ]);
     const maxChunk = 6;
     for (let start = 0; start < segments.length; start += maxChunk) {
       const chunk = segments.slice(start, start + maxChunk);
       await Promise.all(
-        chunk.map((seg) =>
-          cache.put(
+        chunk.map(async (seg) => {
+          const byteLen = seg.data.byteLength;
+          const mimeType = seg.mimeType || 'application/octet-stream';
+          if (byteLen >= DEDUPE_MIN_BYTES) {
+            const hash = seg.blobHash || (await computeVideoPayloadHash(seg.data));
+            seg.blobHash = hash;
+            const blobUrl = buildBlobCacheUrl(hash);
+            const existingBlob = await blobCache.match(blobUrl);
+            if (!existingBlob) {
+              await blobCache.put(
+                blobUrl,
+                new Response(seg.data, {
+                  status: 200,
+                  headers: {
+                    'Content-Type': mimeType,
+                    'X-Sora-Byte-Length': String(byteLen),
+                  },
+                })
+              );
+            }
+            await segCache.put(
+              buildSegmentCacheUrl(seg.episodeKey, seg.kind, seg.index),
+              new Response(null, {
+                status: 200,
+                headers: {
+                  'Content-Type': mimeType,
+                  'X-Sora-Byte-Length': String(byteLen),
+                  'X-Sora-Blob-Hash': hash,
+                },
+              })
+            );
+            return;
+          }
+
+          await segCache.put(
             buildSegmentCacheUrl(seg.episodeKey, seg.kind, seg.index),
             new Response(seg.data, {
               status: 200,
               headers: {
-                'Content-Type': seg.mimeType || 'application/octet-stream',
-                'X-Sora-Byte-Length': String(seg.data.byteLength),
+                'Content-Type': mimeType,
+                'X-Sora-Byte-Length': String(byteLen),
               },
             })
-          )
-        )
+          );
+        })
       );
     }
     return;
@@ -574,6 +651,39 @@ export async function putVideoSegmentsBatch(segments: StoredVideoSegment[]): Pro
   }
 }
 
+export async function linkSharedVideoSegmentBlob(params: {
+  episodeKey: string;
+  kind: 'seg' | 'key' | 'map' | 'direct';
+  index: number;
+  blobHash: string;
+  byteLength: number;
+  mimeType: string;
+}): Promise<boolean> {
+  if (!isCacheStorageAvailable() || !params.blobHash) return false;
+  try {
+    const [segCache, blobCache] = await Promise.all([
+      caches.open(VIDEO_SEGMENTS_CACHE_NAME),
+      caches.open(VIDEO_BLOBS_CACHE_NAME),
+    ]);
+    const existingBlob = await blobCache.match(buildBlobCacheUrl(params.blobHash));
+    if (!existingBlob) return false;
+    await segCache.put(
+      buildSegmentCacheUrl(params.episodeKey, params.kind, params.index),
+      new Response(null, {
+        status: 200,
+        headers: {
+          'Content-Type': params.mimeType || 'application/octet-stream',
+          'X-Sora-Byte-Length': String(params.byteLength),
+          'X-Sora-Blob-Hash': params.blobHash,
+        },
+      })
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function getVideoSegmentRecord(
   episodeKey: string,
   kind: 'seg' | 'key' | 'map' | 'direct',
@@ -584,15 +694,27 @@ export async function getVideoSegmentRecord(
       const cache = await caches.open(VIDEO_SEGMENTS_CACHE_NAME);
       const cachedRes = await cache.match(buildSegmentCacheUrl(episodeKey, kind, index));
       if (cachedRes) {
-        const data = await cachedRes.arrayBuffer();
-        if (data.byteLength > 0) {
+        const mimeType = cachedRes.headers.get('content-type') || 'application/octet-stream';
+        const blobHash = cachedRes.headers.get('X-Sora-Blob-Hash') || undefined;
+        let data: ArrayBuffer | null = null;
+        if (blobHash) {
+          const blobCache = await caches.open(VIDEO_BLOBS_CACHE_NAME);
+          const blobRes = await blobCache.match(buildBlobCacheUrl(blobHash));
+          if (blobRes) {
+            data = await blobRes.arrayBuffer();
+          }
+        } else {
+          data = await cachedRes.arrayBuffer();
+        }
+        if (data && data.byteLength > 0) {
           return {
             key: buildSegmentStorageKey(episodeKey, kind, index),
             episodeKey,
             kind,
             index,
             data,
-            mimeType: cachedRes.headers.get('content-type') || 'application/octet-stream',
+            mimeType,
+            blobHash,
           };
         }
       }
@@ -609,18 +731,43 @@ export async function getVideoSegmentRecord(
   return (record as StoredVideoSegment) || null;
 }
 
+export async function getPartialDirectEpisodeBlob(
+  episodeKey: string,
+  mimeType = 'video/mp4'
+): Promise<Blob | null> {
+  const summary = await getExistingEpisodeSegmentSummary(episodeKey);
+  const sortedIndices = Array.from(summary.directIndices).sort((a, b) => a - b);
+  if (sortedIndices.length === 0) return null;
+
+  const contiguous: ArrayBuffer[] = [];
+  let expected = 0;
+  for (const idx of sortedIndices) {
+    if (idx !== expected) break;
+    const rec = await getVideoSegmentRecord(episodeKey, 'direct', idx);
+    if (!rec || rec.data.byteLength <= 0) break;
+    contiguous.push(rec.data);
+    expected += 1;
+  }
+  if (contiguous.length === 0) return null;
+  return new Blob(contiguous, { type: mimeType || 'video/mp4' });
+}
+
 export async function getExistingEpisodeSegmentSummary(episodeKey: string): Promise<{
   segIndices: Set<number>;
   keyIndices: Set<number>;
   mapIndices: Set<number>;
+  directIndices: Set<number>;
   hasDirect: boolean;
+  directBytes: number;
   totalBytes: number;
 }> {
   const segIndices = new Set<number>();
   const keyIndices = new Set<number>();
   const mapIndices = new Set<number>();
+  const directIndices = new Set<number>();
   const seenKeys = new Set<string>();
   let hasDirect = false;
+  let directBytes = 0;
   let totalBytes = 0;
 
   if (isCacheStorageAvailable()) {
@@ -649,12 +796,17 @@ export async function getExistingEpisodeSegmentSummary(episodeKey: string): Prom
             if (len <= 0) return;
 
             const dedupeKey = `${parsed.kind}:${parsed.index}`;
+            if (seenKeys.has(dedupeKey)) return;
             seenKeys.add(dedupeKey);
             totalBytes += len;
             if (parsed.kind === 'seg') segIndices.add(parsed.index);
             else if (parsed.kind === 'key') keyIndices.add(parsed.index);
             else if (parsed.kind === 'map') mapIndices.add(parsed.index);
-            else if (parsed.kind === 'direct') hasDirect = true;
+            else if (parsed.kind === 'direct') {
+              hasDirect = true;
+              directIndices.add(parsed.index);
+              directBytes += len;
+            }
           })
         );
       }
@@ -664,7 +816,7 @@ export async function getExistingEpisodeSegmentSummary(episodeKey: string): Prom
   }
 
   if (!isIndexedDBAvailable()) {
-    return { segIndices, keyIndices, mapIndices, hasDirect, totalBytes };
+    return { segIndices, keyIndices, mapIndices, directIndices, hasDirect, directBytes, totalBytes };
   }
 
   try {
@@ -689,7 +841,11 @@ export async function getExistingEpisodeSegmentSummary(episodeKey: string): Prom
             if (item.kind === 'seg') segIndices.add(item.index);
             else if (item.kind === 'key') keyIndices.add(item.index);
             else if (item.kind === 'map') mapIndices.add(item.index);
-            else if (item.kind === 'direct') hasDirect = true;
+            else if (item.kind === 'direct') {
+              hasDirect = true;
+              directIndices.add(item.index);
+              directBytes += len;
+            }
           }
         }
         cursor.continue();
@@ -700,17 +856,50 @@ export async function getExistingEpisodeSegmentSummary(episodeKey: string): Prom
     // Return CacheStorage summary even if IDB is temporarily locked
   }
 
-  return { segIndices, keyIndices, mapIndices, hasDirect, totalBytes };
+  return { segIndices, keyIndices, mapIndices, directIndices, hasDirect, directBytes, totalBytes };
 }
 
 export async function deleteSegmentsByEpisodeKey(episodeKey: string): Promise<void> {
   if (isCacheStorageAvailable()) {
     try {
-      const cache = await caches.open(VIDEO_SEGMENTS_CACHE_NAME);
+      const segCache = await caches.open(VIDEO_SEGMENTS_CACHE_NAME);
       const prefix = buildEpisodeCachePrefix(episodeKey);
-      const keys = await cache.keys();
+      const keys = await segCache.keys();
       const toDelete = keys.filter((req) => req.url.startsWith(prefix));
-      await Promise.all(toDelete.map((req) => cache.delete(req)));
+      const candidateHashes = new Set<string>();
+
+      for (let i = 0; i < toDelete.length; i += 12) {
+        const slice = toDelete.slice(i, i + 12);
+        await Promise.all(
+          slice.map(async (req) => {
+            const res = await segCache.match(req);
+            const h = res?.headers.get('X-Sora-Blob-Hash');
+            if (h) candidateHashes.add(h);
+            await segCache.delete(req);
+          })
+        );
+      }
+
+      if (candidateHashes.size > 0) {
+        const remainingKeys = keys.filter((req) => !req.url.startsWith(prefix));
+        const stillUsed = new Set<string>();
+        for (let i = 0; i < remainingKeys.length && stillUsed.size < candidateHashes.size; i += 16) {
+          const slice = remainingKeys.slice(i, i + 16);
+          await Promise.all(
+            slice.map(async (req) => {
+              const res = await segCache.match(req);
+              const h = res?.headers.get('X-Sora-Blob-Hash');
+              if (h && candidateHashes.has(h)) stillUsed.add(h);
+            })
+          );
+        }
+        const blobCache = await caches.open(VIDEO_BLOBS_CACHE_NAME);
+        for (const h of candidateHashes) {
+          if (!stillUsed.has(h)) {
+            await blobCache.delete(buildBlobCacheUrl(h));
+          }
+        }
+      }
     } catch {
       // Continue to IDB cleanup
     }

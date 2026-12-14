@@ -26,7 +26,7 @@ export function HorizontalRail({
   if (items.length === 0) return null;
 
   return (
-    <section className="space-y-3 sm:space-y-4">
+    <section className="space-y-2 sm:space-y-2.5">
       <div className="flex items-end justify-between gap-4">
         <div className="min-w-0">
           <h2 className="font-display text-lg sm:text-2xl font-semibold tracking-tight text-white truncate">
@@ -47,7 +47,7 @@ export function HorizontalRail({
       </div>
 
       <div
-        className="flex items-start gap-2.5 sm:gap-4 overflow-x-auto scrollbar-hide pb-2"
+        className="flex items-start gap-2 sm:gap-3 overflow-x-auto scrollbar-hide pb-1"
       >
         {items.map((anime) => (
           <AnimePosterCard

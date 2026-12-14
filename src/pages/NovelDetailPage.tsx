@@ -514,7 +514,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                   className="px-0 py-1.5 rounded-none bg-transparent border-0 text-xs font-semibold text-white focus:outline-none cursor-pointer"
                 >
                   <option value="" className="bg-[#0A0F0D]">
-                    Auto (Best Match)
+                    Best Match
                   </option>
                   {availableSources.map((src) => (
                     <option key={src.id} value={src.id} className="bg-[#0A0F0D]">
@@ -675,7 +675,7 @@ export function NovelDetailPage({ slug, onNavigate }: NovelDetailPageProps) {
                   className="px-0 py-1.5 rounded-none bg-transparent border-0 text-xs font-semibold text-white focus:outline-none cursor-pointer"
                 >
                   <option value="" className="bg-[#0A0F0D]">
-                    Auto (All Sources)
+                    All Sources
                   </option>
                   {availableSources.map((src) => (
                     <option key={src.id} value={src.id} className="bg-[#0A0F0D]">

@@ -415,12 +415,24 @@ export async function runAdaptiveSegmentPool<T>(
   };
 
   await new Promise<void>((resolve, reject) => {
+    let finalizing = false;
     const maybeResolve = () => {
       if (fatalError !== null) {
-        if (activeWorkers === 0) reject(fatalError);
+        if (activeWorkers === 0 && !finalizing) {
+          finalizing = true;
+          const finishErr = fatalError;
+          if (pendingFlush.length > 0) {
+            enqueueFlush(true);
+          }
+          flushChain.then(
+            () => reject(finishErr),
+            () => reject(finishErr)
+          );
+        }
         return;
       }
-      if (cursor >= indices.length && activeWorkers === 0) {
+      if (cursor >= indices.length && activeWorkers === 0 && !finalizing) {
+        finalizing = true;
         enqueueFlush(true);
         flushChain.then(() => {
           if (flushError !== null) reject(flushError);

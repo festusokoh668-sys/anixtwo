@@ -28,8 +28,10 @@ import {
   getExistingEpisodeSegmentSummary,
   getExistingMangaPageSummary,
   getMangaPagesByChapterKey,
+  getPartialDirectEpisodeBlob,
   getVideoSegmentRecord,
   isIndexedDBAvailable,
+  linkSharedVideoSegmentBlob,
   listBgFetchJobs,
   listDownloadQueueJobs,
   measureInProgressOfflineBytes,
@@ -87,6 +89,7 @@ export {
   getBgFetchJob,
   getDownloadQueueJob,
   getExistingEpisodeSegmentSummary,
+  getPartialDirectEpisodeBlob,
   isIndexedDBAvailable,
   listBgFetchJobs,
   listDownloadQueueJobs,
@@ -279,7 +282,10 @@ export async function listEpisodeAssetDescriptors(
   const maps = Array.from(summary.mapIndices).sort((a, b) => a - b);
   for (const idx of maps) descriptors.push({ kind: 'map', index: idx });
 
-  if (summary.hasDirect) {
+  const directChunks = Array.from(summary.directIndices).sort((a, b) => a - b);
+  if (directChunks.length > 0) {
+    for (const idx of directChunks) descriptors.push({ kind: 'direct', index: idx });
+  } else if (summary.hasDirect) {
     descriptors.push({ kind: 'direct', index: 0 });
   }
 
@@ -535,12 +541,13 @@ export async function clearAllOfflineMedia(): Promise<void> {
 }
 
 export async function getOfflineStorageSummary(): Promise<OfflineStorageSummary> {
-  const [episodes, chapters, novelChapters] = await Promise.all([
+  const [allEpisodes, chapters, novelChapters] = await Promise.all([
     listOfflineEpisodes().catch(() => [] as OfflineEpisodeRecord[]),
     listOfflineMangaChapters().catch(() => [] as OfflineMangaChapterRecord[]),
     listOfflineNovelChapters().catch(() => [] as OfflineNovelChapterRecord[]),
   ]);
 
+  const episodes = allEpisodes.filter((e) => e.status !== 'partial');
   const completedEpIds = new Set(episodes.map((e) => e.id));
   const completedChIds = new Set(chapters.map((c) => c.id));
   const { partialEpisodeBytes, partialMangaBytes } = await measureInProgressOfflineBytes(
@@ -642,6 +649,8 @@ export interface SaveOfflineEpisodeParams {
   quality?: string;
   initialSpeedBytesPerSec?: number;
   getSegmentConcurrencyCap?: () => number | undefined;
+  pinnedPlan?: ResolvedEpisodeStreamPlan;
+  onPlanResolved?: (plan: ResolvedEpisodeStreamPlan) => void;
   signal?: AbortSignal;
   onProgress?: (
     percent: number,
@@ -650,7 +659,7 @@ export interface SaveOfflineEpisodeParams {
   ) => void;
 }
 
-interface ResolvedEpisodeStreamPlan {
+export interface ResolvedEpisodeStreamPlan {
   isHls: boolean;
   entryUrl: string;
   resolvedQuality: string;
@@ -1082,10 +1091,80 @@ export async function tryStartEpisodeBackgroundFetch(
   }
 }
 
+const EPHEMERAL_SEG_PARAMS = new Set([
+  'token',
+  'sig',
+  'signature',
+  'exp',
+  'expires',
+  'hdnts',
+  'policy',
+  'key-pair-id',
+  'hmac',
+  'auth',
+  'st',
+  'e',
+]);
+
+interface SharedSegmentIndexEntry {
+  id: string; // canonical normalized URL
+  blobHash: string;
+  byteLength: number;
+  mimeType: string;
+  updatedAt: number;
+}
+
+let sharedSegMemoryCache: Map<string, SharedSegmentIndexEntry> | null = null;
+
+function buildCanonicalSegmentSignature(proxyOrRawUrl: string): string {
+  const raw = unwrapProxyTargetUrl(proxyOrRawUrl);
+  try {
+    const parsed = new URL(raw, 'https://sora.local');
+    const kept: string[] = [];
+    parsed.searchParams.forEach((value, key) => {
+      if (!EPHEMERAL_SEG_PARAMS.has(key.toLowerCase())) {
+        kept.push(`${key}=${value}`);
+      }
+    });
+    kept.sort();
+    const qs = kept.length > 0 ? `?${kept.join('&')}` : '';
+    return `${parsed.origin}${parsed.pathname}${qs}`;
+  } catch {
+    return raw;
+  }
+}
+
+async function loadSharedSegmentIndex(): Promise<Map<string, SharedSegmentIndexEntry>> {
+  if (sharedSegMemoryCache) return sharedSegMemoryCache;
+  const entries = await readVaultCollection<SharedSegmentIndexEntry>('shared_segs').catch(() => []);
+  const map = new Map<string, SharedSegmentIndexEntry>();
+  for (const item of entries) {
+    if (item?.id && item.blobHash) {
+      map.set(item.id, item);
+    }
+  }
+  sharedSegMemoryCache = map;
+  return map;
+}
+
+async function flushSharedSegmentIndex(newEntries: SharedSegmentIndexEntry[]): Promise<void> {
+  if (newEntries.length === 0) return;
+  const map = await loadSharedSegmentIndex();
+  for (const entry of newEntries) {
+    map.set(entry.id, entry);
+  }
+  // Keep latest 1200 entries sorted by recency to stay lightweight on mobile
+  const values = Array.from(map.values()).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 1200);
+  sharedSegMemoryCache = new Map(values.map((v) => [v.id, v]));
+  await writeVaultCollection('shared_segs', values).catch(() => {});
+}
+
+const DIRECT_CHUNK_BYTES = 1024 * 1024; // 1 MB incremental persistent chunks for Pause/Resume & Partial Watch
+
 /**
- * Downloads an anime episode's HLS video segments (or direct MP4) + subtitles directly into
- * browser-local IndexedDB for full offline playback inside Sora. Resumes automatically from
- * already-cached segments in IndexedDB when interrupted.
+ * Downloads an anime episode's HLS video segments (or chunked direct MP4) + subtitles
+ * directly into browser-local storage for full offline & partial-live playback inside Sora.
+ * Resumes seamlessly from already-cached segments or direct byte offset when paused/restarted.
  */
 export async function downloadEpisodeForOffline(
   params: SaveOfflineEpisodeParams
@@ -1103,6 +1182,8 @@ export async function downloadEpisodeForOffline(
     episodeTitle,
     audioTrack = 'sub',
     quality = '720p',
+    pinnedPlan,
+    onPlanResolved,
     signal,
     onProgress,
   } = params;
@@ -1110,25 +1191,105 @@ export async function downloadEpisodeForOffline(
   await requestPersistentStorage();
   const episodeKey = buildOfflineEpisodeKey(animeSlug, episodeId, audioTrack);
 
-  onProgress?.(0, 'preparing');
+  // Inspect existing partial state BEFORE emitting progress so Pause -> Resume never flashes 0%
+  const [preExistingRecord, preExistingSummary] = await Promise.all([
+    getOfflineEpisode(animeSlug, episodeId, audioTrack).catch(() => null),
+    getExistingEpisodeSegmentSummary(episodeKey).catch(() => null),
+  ]);
 
-  const plan = await resolveEpisodeStreamPlan({
-    animeTitle,
-    animeSlug,
-    anilistId,
-    seasonNumber,
-    streamSeasonNumber,
-    episodeNumber,
-    audioTrack,
-    quality,
-    signal,
-  });
+  const initialBaselineBytes = params.estimatedTotalBytes;
+  if (
+    preExistingRecord &&
+    preExistingRecord.isHls &&
+    preExistingRecord.segmentCount > 0 &&
+    preExistingSummary &&
+    preExistingSummary.segIndices.size > 0
+  ) {
+    const resumed = computeResumedProgress(
+      preExistingSummary.segIndices.size,
+      preExistingRecord.segmentCount,
+      preExistingSummary.totalBytes,
+      initialBaselineBytes
+    );
+    onProgress?.(resumed.progress, 'preparing', {
+      receivedBytes: preExistingSummary.totalBytes,
+      estimatedTotalBytes: resumed.estimatedTotalBytes || initialBaselineBytes,
+      completedSegments: preExistingSummary.segIndices.size,
+      totalSegments: preExistingRecord.segmentCount,
+    });
+  } else if (preExistingSummary && preExistingSummary.directBytes > 0) {
+    const knownTotal =
+      preExistingRecord?.totalBytes && preExistingRecord.totalBytes > preExistingSummary.directBytes
+        ? preExistingRecord.totalBytes
+        : initialBaselineBytes;
+    const pct =
+      knownTotal && knownTotal > 0
+        ? Math.min(97, Math.max(1, Math.round((preExistingSummary.directBytes / knownTotal) * 97)))
+        : 1;
+    onProgress?.(pct, 'preparing', {
+      receivedBytes: preExistingSummary.directBytes,
+      estimatedTotalBytes: knownTotal,
+    });
+  } else {
+    onProgress?.(0, 'preparing', {
+      ...(initialBaselineBytes ? { estimatedTotalBytes: initialBaselineBytes } : {}),
+    });
+  }
+
+  const resolveFreshPlan = async (): Promise<ResolvedEpisodeStreamPlan> => {
+    const fresh = await resolveEpisodeStreamPlan({
+      animeTitle,
+      animeSlug,
+      anilistId,
+      seasonNumber,
+      streamSeasonNumber,
+      episodeNumber,
+      audioTrack,
+      quality,
+      signal,
+    });
+    onPlanResolved?.(fresh);
+    return fresh;
+  };
+
+  let usedPinnedOrPartialPlan = false;
+  let plan: ResolvedEpisodeStreamPlan;
+  if (
+    pinnedPlan &&
+    (pinnedPlan.isHls ? pinnedPlan.segmentUrls.length > 0 : Boolean(pinnedPlan.entryUrl))
+  ) {
+    plan = pinnedPlan;
+    usedPinnedOrPartialPlan = true;
+  } else if (
+    preExistingRecord &&
+    preExistingRecord.status === 'partial' &&
+    preExistingRecord.audioTrack === audioTrack &&
+    (preExistingRecord.quality === quality || !quality) &&
+    (preExistingRecord.isHls
+      ? Boolean(preExistingRecord.manifestText && preExistingRecord.segmentUrls?.length)
+      : Boolean(preExistingRecord.entryUrl))
+  ) {
+    plan = {
+      isHls: preExistingRecord.isHls,
+      entryUrl: preExistingRecord.entryUrl || '',
+      resolvedQuality: preExistingRecord.quality || quality,
+      subtitles: [],
+      manifestText: preExistingRecord.manifestText,
+      keyUrls: preExistingRecord.keyUrls || [],
+      mapUrls: preExistingRecord.mapUrls || [],
+      segmentUrls: preExistingRecord.segmentUrls || [],
+    };
+    usedPinnedOrPartialPlan = true;
+    onPlanResolved?.(plan);
+  } else {
+    plan = await resolveFreshPlan();
+  }
 
   // Start subtitle downloads in background (capped at 2.5s timeout each) so they never block video start
-  const subtitlesPromise: Promise<OfflineSubtitleTrack[]> =
-    plan.subtitles.length > 0
+  const startSubtitlesPromise = (subs: Array<{ lang: string; url: string }>): Promise<OfflineSubtitleTrack[]> =>
+    subs.length > 0
       ? settleAll(
-          plan.subtitles.map(async (sub) => {
+          subs.map(async (sub) => {
             const r = await fetchWithTimeout(sub.url, { signal, timeoutMs: 2500 });
             if (!r.ok) return null;
             const vttText = await r.text();
@@ -1143,18 +1304,83 @@ export async function downloadEpisodeForOffline(
             )
             .map((item) => item.value)
         )
-      : Promise.resolve([]);
+      : Promise.resolve(preExistingRecord?.subtitles || []);
 
+  let subtitlesPromise = startSubtitlesPromise(plan.subtitles);
   let activePlan = plan;
 
   if (!activePlan.isHls) {
     await waitUntilOnline(signal);
-    const initialProfile = computeNetworkFlowProfile();
-    onProgress?.(0, 'downloading', { networkLabel: initialProfile.label });
-    const mediaRes = await fetchWithTimeout(activePlan.entryUrl, { signal, timeoutMs: 25_000 });
-    if (!mediaRes.ok) throw new Error('Unable to download episode video.');
+    const existingDirectSummary = await getExistingEpisodeSegmentSummary(episodeKey);
+    const sortedChunks = Array.from(existingDirectSummary.directIndices).sort((a, b) => a - b);
+    let nextChunkIndex = 0;
+    let existingDirectBytes = 0;
+    for (const idx of sortedChunks) {
+      if (idx !== nextChunkIndex) break;
+      const chunkRec = await getVideoSegmentRecord(episodeKey, 'direct', idx);
+      if (!chunkRec || chunkRec.data.byteLength <= 0) break;
+      existingDirectBytes += chunkRec.data.byteLength;
+      nextChunkIndex += 1;
+    }
 
-    const contentLength = Number(mediaRes.headers.get('content-length') || 0);
+    const fetchDirectWithPlan = async (targetPlan: ResolvedEpisodeStreamPlan) => {
+      const headers: Record<string, string> = {};
+      if (existingDirectBytes > 0) {
+        headers.Range = `bytes=${existingDirectBytes}-`;
+      }
+      return fetchWithTimeout(targetPlan.entryUrl, {
+        signal,
+        timeoutMs: 25_000,
+        headers,
+      });
+    };
+
+    let mediaRes = await fetchDirectWithPlan(activePlan);
+    if (
+      usedPinnedOrPartialPlan &&
+      (mediaRes.status === 401 || mediaRes.status === 403 || mediaRes.status === 404 || mediaRes.status === 410)
+    ) {
+      activePlan = await resolveFreshPlan();
+      subtitlesPromise = startSubtitlesPromise(activePlan.subtitles);
+      mediaRes = await fetchDirectWithPlan(activePlan);
+    }
+
+    if (mediaRes.status === 416 && existingDirectBytes > 0) {
+      // Upstream confirms all bytes already cached locally
+      const completeDirectRecord: OfflineEpisodeRecord = {
+        id: episodeKey,
+        animeId,
+        animeSlug,
+        animeTitle,
+        posterImage,
+        episodeId,
+        seasonNumber,
+        episodeNumber,
+        episodeTitle,
+        audioTrack,
+        quality: activePlan.resolvedQuality,
+        isHls: false,
+        entryUrl: activePlan.entryUrl,
+        directMimeType: preExistingRecord?.directMimeType || 'video/mp4',
+        segmentCount: Math.max(1, nextChunkIndex),
+        completedSegments: Math.max(1, nextChunkIndex),
+        subtitles: await subtitlesPromise.catch(() => []),
+        totalBytes: existingDirectBytes,
+        downloadedAt: Date.now(),
+        status: 'complete',
+      };
+      await saveEpisodeRecord(completeDirectRecord);
+      onProgress?.(100, 'saving', {
+        receivedBytes: existingDirectBytes,
+        estimatedTotalBytes: existingDirectBytes,
+      });
+      return completeDirectRecord;
+    }
+
+    if (!mediaRes.ok && mediaRes.status !== 206) {
+      throw new Error('Unable to download episode video.');
+    }
+
     const mimeType = mediaRes.headers.get('content-type') || 'video/mp4';
 
     // Handle disguised HLS playlists served without .m3u8 extension or isM3U8 flag
@@ -1189,122 +1415,243 @@ export async function downloadEpisodeForOffline(
         mapUrls: extracted.mapUrls.map((u) => ensureProxiedMediaUrl(u)),
         segmentUrls: extracted.segmentUrls.map((u) => ensureProxiedMediaUrl(u)),
       };
+      onPlanResolved?.(activePlan);
     }
 
     if (!activePlan.isHls) {
-      const reader = mediaRes.body?.getReader();
+      let totalFileBytes = 0;
+      const contentRange = mediaRes.headers.get('content-range') || '';
+      const rangeMatch = contentRange.match(/\/(\d+)\s*$/);
+      if (rangeMatch) {
+        totalFileBytes = Number(rangeMatch[1]) || 0;
+      }
+      const contentLength = Number(mediaRes.headers.get('content-length') || 0);
+      if (totalFileBytes <= 0 && contentLength > 0) {
+        totalFileBytes = mediaRes.status === 206 ? existingDirectBytes + contentLength : contentLength;
+      }
 
-    let fullBuffer: ArrayBuffer;
-    let speedEwma = 0;
-    if (!reader) {
-      const fetchStartedAt = Date.now();
-      fullBuffer = await mediaRes.arrayBuffer();
-      speedEwma = updateSpeedEwma(0, fullBuffer.byteLength, Date.now() - fetchStartedAt);
-    } else {
-      const chunks: Uint8Array[] = [];
-      let received = 0;
-      let chunkWindowBytes = 0;
-      let chunkWindowStart = Date.now();
-      let lastEmitAt = 0;
-      while (true) {
-        await waitUntilOnline(signal);
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (signal?.aborted) throw new Error('Download cancelled.');
-        if (value) {
-          chunks.push(value);
-          received += value.byteLength;
-          chunkWindowBytes += value.byteLength;
-          const now = Date.now();
-          if (now - chunkWindowStart >= 220) {
-            speedEwma = updateSpeedEwma(speedEwma, chunkWindowBytes, now - chunkWindowStart);
-            chunkWindowBytes = 0;
-            chunkWindowStart = now;
-          }
-          if (now - lastEmitAt >= 160) {
-            lastEmitAt = now;
-            const liveSpeed =
-              speedEwma > 0
-                ? speedEwma
-                : updateSpeedEwma(0, chunkWindowBytes, now - chunkWindowStart);
-            const flowProfile = computeNetworkFlowProfile({ observedBytesPerSec: liveSpeed });
-            if (contentLength > 0) {
-              const pct = Math.min(97, Math.max(0, Math.round((received / contentLength) * 97)));
-              onProgress?.(pct, 'downloading', {
-                receivedBytes: received,
-                estimatedTotalBytes: contentLength,
-                completedSegments: 0,
-                totalSegments: 1,
-                speedBytesPerSec: liveSpeed,
-                etaSeconds: computeEtaSeconds(contentLength - received, liveSpeed),
-                networkLabel: flowProfile.label,
-              });
-            } else {
-              const approxTotal = params.estimatedTotalBytes || 85 * 1024 * 1024;
-              const pct = Math.min(92, Math.max(0, Math.round((received / approxTotal) * 92)));
-              onProgress?.(pct, 'downloading', {
-                receivedBytes: received,
-                completedSegments: 0,
-                totalSegments: 1,
-                speedBytesPerSec: liveSpeed,
-                networkLabel: flowProfile.label,
-              });
-            }
+      const stableDisplayTotal =
+        totalFileBytes > 0
+          ? totalFileBytes
+          : initialBaselineBytes && initialBaselineBytes > existingDirectBytes
+          ? initialBaselineBytes
+          : undefined;
+
+      const initialProfile = computeNetworkFlowProfile();
+      const startPct =
+        stableDisplayTotal && existingDirectBytes > 0
+          ? Math.min(97, Math.max(1, Math.round((existingDirectBytes / stableDisplayTotal) * 97)))
+          : 0;
+      onProgress?.(startPct, 'downloading', {
+        receivedBytes: existingDirectBytes,
+        estimatedTotalBytes: stableDisplayTotal,
+        networkLabel: initialProfile.label,
+      });
+
+      const persistDirectPartialRecord = async (totalStored: number, chunksCount: number) => {
+        if (chunksCount <= 0 || totalStored <= 0) return;
+        const partialRec: OfflineEpisodeRecord = {
+          id: episodeKey,
+          animeId,
+          animeSlug,
+          animeTitle,
+          posterImage,
+          episodeId,
+          seasonNumber,
+          episodeNumber,
+          episodeTitle,
+          audioTrack,
+          quality: activePlan.resolvedQuality,
+          isHls: false,
+          entryUrl: activePlan.entryUrl,
+          directMimeType: mimeType,
+          segmentCount: chunksCount,
+          completedSegments: chunksCount,
+          subtitles: [],
+          totalBytes: totalStored,
+          downloadedAt: Date.now(),
+          status: 'partial',
+        };
+        await saveEpisodeRecord(partialRec).catch(() => {});
+      };
+
+      const reader = mediaRes.body?.getReader();
+      let speedEwma = params.initialSpeedBytesPerSec || 0;
+      let totalReceived = existingDirectBytes;
+
+      if (!reader) {
+        const fetchStartedAt = Date.now();
+        const fullBuffer = await mediaRes.arrayBuffer();
+        speedEwma = updateSpeedEwma(0, fullBuffer.byteLength, Date.now() - fetchStartedAt);
+        const startOffset =
+          mediaRes.status === 200 && existingDirectBytes > 0 ? Math.min(existingDirectBytes, fullBuffer.byteLength) : 0;
+        const tailSlice = startOffset > 0 ? fullBuffer.slice(startOffset) : fullBuffer;
+        for (let off = 0; off < tailSlice.byteLength; off += DIRECT_CHUNK_BYTES) {
+          const sliceBuf = tailSlice.slice(off, Math.min(off + DIRECT_CHUNK_BYTES, tailSlice.byteLength));
+          if (sliceBuf.byteLength > 0) {
+            await putVideoSegmentsBatch([
+              {
+                key: buildSegmentStorageKey(episodeKey, 'direct', nextChunkIndex),
+                episodeKey,
+                kind: 'direct',
+                index: nextChunkIndex,
+                data: sliceBuf,
+                mimeType,
+              },
+            ]);
+            nextChunkIndex += 1;
+            totalReceived += sliceBuf.byteLength;
           }
         }
+      } else {
+        const needSkipBytes = mediaRes.status === 200 ? existingDirectBytes : 0;
+        let skippedSoFar = 0;
+        let chunkBuf: Uint8Array[] = [];
+        let chunkBufBytes = 0;
+        let chunkWindowBytes = 0;
+        let chunkWindowStart = Date.now();
+        let lastEmitAt = 0;
+        let lastPartialRecordAt = 0;
+
+        const flushPendingDirectBuffer = async () => {
+          if (chunkBufBytes <= 0) return;
+          const combined = new Uint8Array(chunkBufBytes);
+          let off = 0;
+          for (const part of chunkBuf) {
+            combined.set(part, off);
+            off += part.byteLength;
+          }
+          chunkBuf = [];
+          chunkBufBytes = 0;
+          const idx = nextChunkIndex;
+          nextChunkIndex += 1;
+          await putVideoSegmentsBatch([
+            {
+              key: buildSegmentStorageKey(episodeKey, 'direct', idx),
+              episodeKey,
+              kind: 'direct',
+              index: idx,
+              data: combined.buffer,
+              mimeType,
+            },
+          ]);
+          const now = Date.now();
+          if (idx === 0 || now - lastPartialRecordAt >= 4000) {
+            lastPartialRecordAt = now;
+            await persistDirectPartialRecord(totalReceived, nextChunkIndex);
+          }
+        };
+
+        try {
+          while (true) {
+            await waitUntilOnline(signal);
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (signal?.aborted) throw new Error('Download cancelled.');
+            if (!value || value.byteLength === 0) continue;
+
+            let sliceToWrite = value;
+            if (skippedSoFar < needSkipBytes) {
+              const remainingToSkip = needSkipBytes - skippedSoFar;
+              if (value.byteLength <= remainingToSkip) {
+                skippedSoFar += value.byteLength;
+                continue;
+              }
+              sliceToWrite = value.subarray(remainingToSkip);
+              skippedSoFar = needSkipBytes;
+            }
+
+            chunkBuf.push(sliceToWrite);
+            chunkBufBytes += sliceToWrite.byteLength;
+            totalReceived += sliceToWrite.byteLength;
+            chunkWindowBytes += sliceToWrite.byteLength;
+
+            if (chunkBufBytes >= DIRECT_CHUNK_BYTES) {
+              await flushPendingDirectBuffer();
+            }
+
+            const now = Date.now();
+            if (now - chunkWindowStart >= 220) {
+              speedEwma = updateSpeedEwma(speedEwma, chunkWindowBytes, now - chunkWindowStart);
+              chunkWindowBytes = 0;
+              chunkWindowStart = now;
+            }
+            if (now - lastEmitAt >= 160) {
+              lastEmitAt = now;
+              const liveSpeed =
+                speedEwma > 0
+                  ? speedEwma
+                  : updateSpeedEwma(0, chunkWindowBytes, now - chunkWindowStart);
+              const flowProfile = computeNetworkFlowProfile({ observedBytesPerSec: liveSpeed });
+              if (stableDisplayTotal && stableDisplayTotal > 0) {
+                const denom = Math.max(stableDisplayTotal, totalReceived);
+                const pct = Math.min(97, Math.max(1, Math.round((totalReceived / denom) * 97)));
+                onProgress?.(pct, 'downloading', {
+                  receivedBytes: totalReceived,
+                  estimatedTotalBytes: denom,
+                  completedSegments: nextChunkIndex,
+                  totalSegments: Math.max(nextChunkIndex + 1, Math.ceil(denom / DIRECT_CHUNK_BYTES)),
+                  speedBytesPerSec: liveSpeed,
+                  etaSeconds: computeEtaSeconds(Math.max(0, denom - totalReceived), liveSpeed),
+                  networkLabel: flowProfile.label,
+                });
+              } else {
+                const approxTotal = 85 * 1024 * 1024;
+                const pct = Math.min(92, Math.max(1, Math.round((totalReceived / approxTotal) * 92)));
+                onProgress?.(pct, 'downloading', {
+                  receivedBytes: totalReceived,
+                  completedSegments: nextChunkIndex,
+                  totalSegments: nextChunkIndex + 1,
+                  speedBytesPerSec: liveSpeed,
+                  networkLabel: flowProfile.label,
+                });
+              }
+            }
+          }
+          await flushPendingDirectBuffer();
+        } catch (err) {
+          // Persist any already-downloaded tail chunk before throwing on Pause/Suspend
+          await flushPendingDirectBuffer().catch(() => {});
+          await persistDirectPartialRecord(totalReceived, nextChunkIndex);
+          throw err;
+        }
       }
-      const merged = new Uint8Array(received);
-      let offset = 0;
-      for (const chunk of chunks) {
-        merged.set(chunk, offset);
-        offset += chunk.byteLength;
-      }
-      fullBuffer = merged.buffer;
-    }
 
-    onProgress?.(98, 'saving', {
-      receivedBytes: fullBuffer.byteLength,
-      estimatedTotalBytes: fullBuffer.byteLength,
-      completedSegments: 1,
-      totalSegments: 1,
-      speedBytesPerSec: speedEwma || undefined,
-      etaSeconds: 1,
-    });
-    await putVideoSegmentsBatch([
-      {
-        key: buildSegmentStorageKey(episodeKey, 'direct', 0),
-        episodeKey,
-        kind: 'direct',
-        index: 0,
-        data: fullBuffer,
-        mimeType,
-      },
-    ]);
+      onProgress?.(98, 'saving', {
+        receivedBytes: totalReceived,
+        estimatedTotalBytes: totalReceived,
+        completedSegments: Math.max(1, nextChunkIndex),
+        totalSegments: Math.max(1, nextChunkIndex),
+        speedBytesPerSec: speedEwma || undefined,
+        etaSeconds: 1,
+      });
 
-    const record: OfflineEpisodeRecord = {
-      id: episodeKey,
-      animeId,
-      animeSlug,
-      animeTitle,
-      posterImage,
-      episodeId,
-      seasonNumber,
-      episodeNumber,
-      episodeTitle,
-      audioTrack,
-      quality: activePlan.resolvedQuality,
-      isHls: false,
-      directMimeType: mimeType,
-      segmentCount: 1,
-      subtitles: await subtitlesPromise.catch(() => []),
-      totalBytes: fullBuffer.byteLength,
-      downloadedAt: Date.now(),
-      status: 'complete',
-    };
+      const record: OfflineEpisodeRecord = {
+        id: episodeKey,
+        animeId,
+        animeSlug,
+        animeTitle,
+        posterImage,
+        episodeId,
+        seasonNumber,
+        episodeNumber,
+        episodeTitle,
+        audioTrack,
+        quality: activePlan.resolvedQuality,
+        isHls: false,
+        entryUrl: activePlan.entryUrl,
+        directMimeType: mimeType,
+        segmentCount: Math.max(1, nextChunkIndex),
+        completedSegments: Math.max(1, nextChunkIndex),
+        subtitles: await subtitlesPromise.catch(() => []),
+        totalBytes: totalReceived,
+        downloadedAt: Date.now(),
+        status: 'complete',
+      };
 
-    await saveEpisodeRecord(record);
-    onProgress?.(100, 'saving');
-    return record;
+      await saveEpisodeRecord(record);
+      onProgress?.(100, 'saving');
+      return record;
     }
   }
 
@@ -1318,7 +1665,16 @@ export async function downloadEpisodeForOffline(
   if (missingKeyIndices.length > 0) {
     const keyRecords: StoredVideoSegment[] = [];
     for (const i of missingKeyIndices) {
-      const keyRes = await fetchWithTimeout(activePlan.keyUrls[i], { signal, timeoutMs: 10_000 });
+      let keyRes = await fetchWithTimeout(activePlan.keyUrls[i], { signal, timeoutMs: 10_000 });
+      if (
+        usedPinnedOrPartialPlan &&
+        (keyRes.status === 401 || keyRes.status === 403 || keyRes.status === 404 || keyRes.status === 410)
+      ) {
+        activePlan = await resolveFreshPlan();
+        subtitlesPromise = startSubtitlesPromise(activePlan.subtitles);
+        usedPinnedOrPartialPlan = false;
+        keyRes = await fetchWithTimeout(activePlan.keyUrls[i], { signal, timeoutMs: 10_000 });
+      }
       if (!keyRes.ok) throw new Error('Unable to download stream decryption key.');
       const buf = await keyRes.arrayBuffer();
       totalBytes += buf.byteLength;
@@ -1339,7 +1695,16 @@ export async function downloadEpisodeForOffline(
   if (missingMapIndices.length > 0) {
     const mapRecords: StoredVideoSegment[] = [];
     for (const i of missingMapIndices) {
-      const mapRes = await fetchWithTimeout(activePlan.mapUrls[i], { signal, timeoutMs: 10_000 });
+      let mapRes = await fetchWithTimeout(activePlan.mapUrls[i], { signal, timeoutMs: 10_000 });
+      if (
+        usedPinnedOrPartialPlan &&
+        (mapRes.status === 401 || mapRes.status === 403 || mapRes.status === 404 || mapRes.status === 410)
+      ) {
+        activePlan = await resolveFreshPlan();
+        subtitlesPromise = startSubtitlesPromise(activePlan.subtitles);
+        usedPinnedOrPartialPlan = false;
+        mapRes = await fetchWithTimeout(activePlan.mapUrls[i], { signal, timeoutMs: 10_000 });
+      }
       if (!mapRes.ok) throw new Error('Unable to download stream initialization segment.');
       const buf = await mapRes.arrayBuffer();
       totalBytes += buf.byteLength;
@@ -1355,78 +1720,228 @@ export async function downloadEpisodeForOffline(
     await putVideoSegmentsBatch(mapRecords);
   }
 
-  // 3) Download & store missing video segments via dynamic network-adaptive worker pool
-  const missingSegIndices = filterMissingIndices(totalSegments, existingSummary.segIndices);
+  // Persist initial 'partial' record so incomplete episode can be watched immediately & resumed reliably
+  const persistHlsPartialRecord = async (doneCount: number, storedBytes: number) => {
+    const partialRecord: OfflineEpisodeRecord = {
+      id: episodeKey,
+      animeId,
+      animeSlug,
+      animeTitle,
+      posterImage,
+      episodeId,
+      seasonNumber,
+      episodeNumber,
+      episodeTitle,
+      audioTrack,
+      quality: activePlan.resolvedQuality,
+      isHls: true,
+      manifestText: activePlan.manifestText,
+      entryUrl: activePlan.entryUrl,
+      keyUrls: activePlan.keyUrls,
+      mapUrls: activePlan.mapUrls,
+      segmentUrls: activePlan.segmentUrls,
+      segmentCount: totalSegments,
+      completedSegments: doneCount,
+      subtitles: preExistingRecord?.subtitles || [],
+      totalBytes: storedBytes,
+      downloadedAt: Date.now(),
+      status: 'partial',
+    };
+    await saveEpisodeRecord(partialRecord).catch(() => {});
+  };
+
+  // 3) Download & store missing video segments via dynamic network-adaptive worker pool + shared intro deduplication
+  const sharedSegMap = await loadSharedSegmentIndex();
+  let missingSegIndices = filterMissingIndices(totalSegments, existingSummary.segIndices);
   let completedSegments = totalSegments - missingSegIndices.length;
 
-  const initialResumed = computeResumedProgress(completedSegments, totalSegments, totalBytes);
+  await persistHlsPartialRecord(completedSegments, totalBytes);
+
+  const initialResumed = computeResumedProgress(
+    completedSegments,
+    totalSegments,
+    totalBytes,
+    initialBaselineBytes
+  );
   onProgress?.(initialResumed.progress, 'downloading', {
     receivedBytes: totalBytes,
-    estimatedTotalBytes: initialResumed.estimatedTotalBytes || params.estimatedTotalBytes,
+    estimatedTotalBytes: initialResumed.estimatedTotalBytes || initialBaselineBytes,
     completedSegments,
     totalSegments,
     networkLabel: computeNetworkFlowProfile().label,
   });
 
-  const initialCompleted = completedSegments;
-  const initialExistingBytes = totalBytes;
-  let lastEmitAt = 0;
+  const runHlsSegmentPass = async (
+    indicesToFetch: number[],
+    startExistingBytes: number,
+    startCompletedCount: number
+  ) => {
+    let lastEmitAt = 0;
+    let lastPartialSaveAt = Date.now();
+    const pendingSharedEntries: SharedSegmentIndexEntry[] = [];
 
-  const poolResult = await runAdaptiveSegmentPool<StoredVideoSegment>({
-    indices: missingSegIndices,
-    initialSpeedBytesPerSec: params.initialSpeedBytesPerSec,
-    getDynamicConcurrencyCap: params.getSegmentConcurrencyCap,
-    signal,
-    fetchItem: async (segIndex, segSignal) => {
-      const segUrl = activePlan.segmentUrls[segIndex];
-      const segRes = await fetchWithTimeout(segUrl, { signal: segSignal, timeoutMs: 15_000 });
-      if (!segRes.ok) throw new Error(`Segment ${segIndex} returned ${segRes.status}`);
-      const buf = await segRes.arrayBuffer();
-      return {
-        item: {
-          key: buildSegmentStorageKey(episodeKey, 'seg', segIndex),
-          episodeKey,
-          kind: 'seg' as const,
-          index: segIndex,
-          data: buf,
-          mimeType: segRes.headers.get('content-type') || 'video/mp2t',
-        },
-        byteLength: buf.byteLength,
-      };
-    },
-    onFlushBatch: async (batchRecords) => {
-      await putVideoSegmentsBatch(batchRecords);
-    },
-    onProgress: (poolProg) => {
-      const currentBytes = initialExistingBytes + poolProg.totalBytesAdded;
-      const currentCompleted = initialCompleted + poolProg.completedMissing;
-      totalBytes = currentBytes;
-      completedSegments = currentCompleted;
+    return runAdaptiveSegmentPool<{ record: StoredVideoSegment; alreadyStored: boolean }>({
+      indices: indicesToFetch,
+      initialSpeedBytesPerSec: params.initialSpeedBytesPerSec,
+      getDynamicConcurrencyCap: params.getSegmentConcurrencyCap,
+      signal,
+      fetchItem: async (segIndex, segSignal) => {
+        const segUrl = activePlan.segmentUrls[segIndex];
+        const sig = buildCanonicalSegmentSignature(segUrl);
+        const existingShared = sharedSegMap.get(sig);
+        if (existingShared && existingShared.blobHash && existingShared.byteLength > 0) {
+          const linked = await linkSharedVideoSegmentBlob({
+            episodeKey,
+            kind: 'seg',
+            index: segIndex,
+            blobHash: existingShared.blobHash,
+            byteLength: existingShared.byteLength,
+            mimeType: existingShared.mimeType,
+          });
+          if (linked) {
+            return {
+              item: {
+                record: {
+                  key: buildSegmentStorageKey(episodeKey, 'seg', segIndex),
+                  episodeKey,
+                  kind: 'seg' as const,
+                  index: segIndex,
+                  data: new ArrayBuffer(0),
+                  mimeType: existingShared.mimeType,
+                  blobHash: existingShared.blobHash,
+                },
+                alreadyStored: true,
+              },
+              byteLength: existingShared.byteLength,
+            };
+          }
+        }
 
-      const now = Date.now();
-      if (poolProg.completedMissing < poolProg.totalMissing && now - lastEmitAt < 140) {
-        return;
+        const segRes = await fetchWithTimeout(segUrl, { signal: segSignal, timeoutMs: 15_000 });
+        if (!segRes.ok) {
+          const err = new Error(`Segment ${segIndex} returned ${segRes.status}`) as Error & {
+            statusCode?: number;
+          };
+          err.statusCode = segRes.status;
+          throw err;
+        }
+        const buf = await segRes.arrayBuffer();
+        const mimeType = segRes.headers.get('content-type') || 'video/mp2t';
+        return {
+          item: {
+            record: {
+              key: buildSegmentStorageKey(episodeKey, 'seg', segIndex),
+              episodeKey,
+              kind: 'seg' as const,
+              index: segIndex,
+              data: buf,
+              mimeType,
+            },
+            alreadyStored: false,
+          },
+          byteLength: buf.byteLength,
+        };
+      },
+      onFlushBatch: async (batchItems) => {
+        const recordsToWrite = batchItems.filter((b) => !b.alreadyStored).map((b) => b.record);
+        if (recordsToWrite.length > 0) {
+          await putVideoSegmentsBatch(recordsToWrite);
+          for (const rec of recordsToWrite) {
+            if (rec.blobHash && rec.data.byteLength > 0) {
+              const rawUrl = activePlan.segmentUrls[rec.index];
+              if (rawUrl) {
+                pendingSharedEntries.push({
+                  id: buildCanonicalSegmentSignature(rawUrl),
+                  blobHash: rec.blobHash,
+                  byteLength: rec.data.byteLength,
+                  mimeType: rec.mimeType,
+                  updatedAt: Date.now(),
+                });
+              }
+            }
+          }
+          if (pendingSharedEntries.length >= 10) {
+            void flushSharedSegmentIndex(pendingSharedEntries.splice(0, pendingSharedEntries.length));
+          }
+        }
+      },
+      onProgress: (poolProg) => {
+        const currentBytes = startExistingBytes + poolProg.totalBytesAdded;
+        const currentCompleted = startCompletedCount + poolProg.completedMissing;
+        totalBytes = currentBytes;
+        completedSegments = currentCompleted;
+
+        const now = Date.now();
+        if (now - lastPartialSaveAt >= 4500) {
+          lastPartialSaveAt = now;
+          void persistHlsPartialRecord(currentCompleted, currentBytes);
+        }
+        if (poolProg.completedMissing < poolProg.totalMissing && now - lastEmitAt < 140) {
+          return;
+        }
+        lastEmitAt = now;
+
+        const computed = computeResumedProgress(
+          currentCompleted,
+          totalSegments,
+          currentBytes,
+          initialBaselineBytes
+        );
+        const estTotal = computed.estimatedTotalBytes || initialBaselineBytes;
+        const remainingBytes =
+          estTotal && estTotal > currentBytes ? estTotal - currentBytes : undefined;
+
+        onProgress?.(computed.progress, 'downloading', {
+          receivedBytes: currentBytes,
+          estimatedTotalBytes: estTotal,
+          completedSegments: currentCompleted,
+          totalSegments,
+          speedBytesPerSec: poolProg.speedBytesPerSec,
+          etaSeconds: computeEtaSeconds(remainingBytes, poolProg.speedBytesPerSec),
+          networkLabel: poolProg.profile.label,
+        });
+      },
+    }).finally(() => {
+      if (pendingSharedEntries.length > 0) {
+        void flushSharedSegmentIndex(pendingSharedEntries.splice(0, pendingSharedEntries.length));
       }
-      lastEmitAt = now;
+    });
+  };
 
-      const computed = computeResumedProgress(currentCompleted, totalSegments, currentBytes);
-      const estTotal = computed.estimatedTotalBytes || params.estimatedTotalBytes;
-      const remainingBytes =
-        estTotal && estTotal > currentBytes ? estTotal - currentBytes : undefined;
+  try {
+    await runHlsSegmentPass(missingSegIndices, totalBytes, completedSegments);
+  } catch (err) {
+    const statusCode = (err as { statusCode?: number } | null)?.statusCode;
+    if (
+      usedPinnedOrPartialPlan &&
+      !signal?.aborted &&
+      (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410)
+    ) {
+      // Pinned CDN token expired while paused; re-resolve stream URLs once and continue remaining segments
+      const refreshedSummary = await getExistingEpisodeSegmentSummary(episodeKey);
+      totalBytes = refreshedSummary.totalBytes;
+      activePlan = await resolveFreshPlan();
+      subtitlesPromise = startSubtitlesPromise(activePlan.subtitles);
+      usedPinnedOrPartialPlan = false;
+      missingSegIndices = filterMissingIndices(activePlan.segmentUrls.length, refreshedSummary.segIndices);
+      completedSegments = activePlan.segmentUrls.length - missingSegIndices.length;
+      await persistHlsPartialRecord(completedSegments, totalBytes);
+      await runHlsSegmentPass(missingSegIndices, totalBytes, completedSegments);
+    } else {
+      const latestSummary = await getExistingEpisodeSegmentSummary(episodeKey).catch(() => null);
+      if (latestSummary) {
+        totalBytes = Math.max(totalBytes, latestSummary.totalBytes);
+        completedSegments = Math.max(completedSegments, latestSummary.segIndices.size);
+      }
+      await persistHlsPartialRecord(completedSegments, totalBytes);
+      throw err;
+    }
+  }
 
-      onProgress?.(computed.progress, 'downloading', {
-        receivedBytes: currentBytes,
-        estimatedTotalBytes: estTotal,
-        completedSegments: currentCompleted,
-        totalSegments,
-        speedBytesPerSec: poolProg.speedBytesPerSec,
-        etaSeconds: computeEtaSeconds(remainingBytes, poolProg.speedBytesPerSec),
-        networkLabel: poolProg.profile.label,
-      });
-    },
-  });
-
-  totalBytes = initialExistingBytes + poolResult.totalBytesAdded;
+  const finalSummary = await getExistingEpisodeSegmentSummary(episodeKey).catch(() => null);
+  if (finalSummary && finalSummary.totalBytes > 0) {
+    totalBytes = Math.max(totalBytes, finalSummary.totalBytes);
+  }
 
   onProgress?.(99, 'saving', {
     receivedBytes: totalBytes,
@@ -1451,7 +1966,9 @@ export async function downloadEpisodeForOffline(
     quality: activePlan.resolvedQuality,
     isHls: true,
     manifestText: activePlan.manifestText,
+    entryUrl: activePlan.entryUrl,
     segmentCount: totalSegments,
+    completedSegments: totalSegments,
     subtitles,
     totalBytes,
     downloadedAt: Date.now(),
@@ -1850,15 +2367,48 @@ export function createIndexedDBHlsLoaderClass(episode: OfflineEpisodeRecord) {
       }
 
       getOfflineVideoSegment(episode.id, parsed.kind, parsed.index)
-        .then((seg) => {
-          if (!seg) {
-            fail(`Offline segment ${parsed.kind}/${parsed.index} not found.`);
+        .then(async (seg) => {
+          if (seg) {
+            finishWithData(seg.data, seg.data.byteLength);
             return;
           }
-          finishWithData(seg.data, seg.data.byteLength);
+          if (episode.status === 'partial' && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+            const liveUrl =
+              parsed.kind === 'seg'
+                ? episode.segmentUrls?.[parsed.index]
+                : parsed.kind === 'key'
+                ? episode.keyUrls?.[parsed.index]
+                : parsed.kind === 'map'
+                ? episode.mapUrls?.[parsed.index]
+                : undefined;
+            if (liveUrl) {
+              try {
+                const res = await fetchWithTimeout(liveUrl, { timeoutMs: 12_000 });
+                if (res.ok) {
+                  const buf = await res.arrayBuffer();
+                  const mimeType = res.headers.get('content-type') || 'video/mp2t';
+                  void putVideoSegmentsBatch([
+                    {
+                      key: buildSegmentStorageKey(episode.id, parsed.kind as 'seg' | 'key' | 'map', parsed.index),
+                      episodeKey: episode.id,
+                      kind: parsed.kind as 'seg' | 'key' | 'map',
+                      index: parsed.index,
+                      data: buf,
+                      mimeType,
+                    },
+                  ]).catch(() => {});
+                  finishWithData(buf, buf.byteLength);
+                  return;
+                }
+              } catch {
+                // Fall through to clean message below
+              }
+            }
+          }
+          fail(`Offline segment ${parsed.kind}/${parsed.index} is not downloaded yet.`);
         })
         .catch(() => {
-          fail('Failed to read offline video segment from IndexedDB.');
+          fail('Failed to read offline video segment from local storage.');
         });
     }
   };

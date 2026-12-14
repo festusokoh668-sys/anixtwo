@@ -96,7 +96,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
         onDetails={handleOpenDetails}
       />
 
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 space-y-6 sm:space-y-11 pt-4 sm:pt-8">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 space-y-4 sm:space-y-7 pt-3 sm:pt-5 pb-6">
 
         {/* 1. Trending Anime */}
         <HorizontalRail

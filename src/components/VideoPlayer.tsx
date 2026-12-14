@@ -18,7 +18,7 @@ import {
 import {
   createIndexedDBHlsLoaderClass,
   getOfflineEpisode,
-  getOfflineVideoSegment,
+  getPartialDirectEpisodeBlob,
   type OfflineEpisodeRecord,
 } from '../lib/offlineStorage';
 import { IDB_MANIFEST_URI } from '../utils/offlineManifestLogic';
@@ -551,7 +551,11 @@ export function VideoPlayer({
         hls.destroy();
         if (hlsRef.current === hls) hlsRef.current = null;
         setLoadingStream(false);
-        setPlayerError('Could not play this cached offline episode. Try re-downloading it.');
+        if (offlineRecord.status === 'partial') {
+          setPlayerError('Downloaded portion finished — remaining segments are still downloading or offline.');
+        } else {
+          setPlayerError('Could not play this cached offline episode. Try re-downloading it.');
+        }
       });
 
       hls.loadSource(IDB_MANIFEST_URI);
@@ -571,16 +575,16 @@ export function VideoPlayer({
 
     const loadDirectOffline = async () => {
       try {
-        const seg = await getOfflineVideoSegment(offlineRecord.id, 'direct', 0);
+        const blob = await getPartialDirectEpisodeBlob(
+          offlineRecord.id,
+          offlineRecord.directMimeType || 'video/mp4'
+        );
         if (cancelled) return;
-        if (!seg) {
+        if (!blob) {
           setLoadingStream(false);
-          setPlayerError('Cached offline video data is missing. Please re-download.');
+          setPlayerError('Cached offline video data is still initializing. Try again in a moment.');
           return;
         }
-        const blob = new Blob([seg.data], {
-          type: offlineRecord.directMimeType || seg.mimeType || 'video/mp4',
-        });
         objectUrl = URL.createObjectURL(blob);
         video.src = objectUrl;
         video.load();
@@ -710,13 +714,16 @@ export function VideoPlayer({
         setQualityOptions(mapped);
         onQualityLevelsChangeRef.current?.(mapped);
 
+        const targetQualityLabel =
+          preferredQuality && preferredQuality !== 'auto' ? preferredQuality : '720p';
         const initialMatch =
-          preferredQuality && preferredQuality !== 'auto'
-            ? mapped.find((opt) => opt.label.toLowerCase() === preferredQuality.toLowerCase())
-            : undefined;
+          mapped.find((opt) => opt.label.toLowerCase() === targetQualityLabel.toLowerCase()) ||
+          mapped[0];
         const startLevel = initialMatch ? initialMatch.levelIndex : -1;
         setSelectedQualityIndex(startLevel);
-        hls.currentLevel = startLevel;
+        if (startLevel >= 0) {
+          hls.currentLevel = startLevel;
+        }
         selectHlsAudioTrack(hls, audioTrack);
         tryPlayOnlineHls();
       });
@@ -862,17 +869,12 @@ export function VideoPlayer({
       }
     };
 
-    if (!preferredQuality || preferredQuality === 'auto') {
-      if (hls.currentLevel !== -1) {
-        hls.currentLevel = -1;
-        setSelectedQualityIndex(-1);
-        restorePositionIfNeeded();
-      }
-      return;
-    }
-    const matched = qualityOptions.find(
-      (opt) => opt.label.toLowerCase() === preferredQuality.toLowerCase()
-    );
+    const targetQualityLabel =
+      preferredQuality && preferredQuality !== 'auto' ? preferredQuality : '720p';
+    const matched =
+      qualityOptions.find(
+        (opt) => opt.label.toLowerCase() === targetQualityLabel.toLowerCase()
+      ) || qualityOptions[0];
     if (matched && hls.currentLevel !== matched.levelIndex) {
       hls.currentLevel = matched.levelIndex;
       setSelectedQualityIndex(matched.levelIndex);
@@ -1477,26 +1479,31 @@ export function VideoPlayer({
                 </div>
               )}
 
-              <div className="inline-flex items-center gap-1">
-                <Settings className="w-3.5 h-3.5 text-slate-300" />
-                <select
-                  aria-label="Video Quality"
-                  value={selectedQualityIndex}
-                  onChange={(e) => {
-                    const idx = Number(e.target.value);
-                    setSelectedQualityIndex(idx);
-                    if (hlsRef.current) hlsRef.current.currentLevel = idx;
-                  }}
-                  className="bg-transparent border-0 p-0 text-xs font-mono text-white focus:outline-none cursor-pointer"
-                >
-                  <option value={-1} className="bg-[#121B16]">Auto</option>
-                  {qualityOptions.map((opt) => (
-                    <option key={opt.label} value={opt.levelIndex} className="bg-[#121B16]">
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {qualityOptions.length > 0 && (
+                <div className="inline-flex items-center gap-1">
+                  <Settings className="w-3.5 h-3.5 text-slate-300" />
+                  <select
+                    aria-label="Video Quality"
+                    value={
+                      selectedQualityIndex >= 0
+                        ? selectedQualityIndex
+                        : (qualityOptions[0]?.levelIndex ?? 0)
+                    }
+                    onChange={(e) => {
+                      const idx = Number(e.target.value);
+                      setSelectedQualityIndex(idx);
+                      if (hlsRef.current) hlsRef.current.currentLevel = idx;
+                    }}
+                    className="bg-transparent border-0 p-0 text-xs font-mono text-white focus:outline-none cursor-pointer"
+                  >
+                    {qualityOptions.map((opt) => (
+                      <option key={opt.label} value={opt.levelIndex} className="bg-[#121B16]">
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <button
                 type="button"

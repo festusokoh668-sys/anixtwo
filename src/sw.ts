@@ -755,7 +755,12 @@ async function downloadEpisodeDirectInSw(
       }
       lastProgressAt = now;
 
-      const computed = computeResumedProgress(currentCompleted, totalSegments, currentBytes);
+      const computed = computeResumedProgress(
+        currentCompleted,
+        totalSegments,
+        currentBytes,
+        fallbackEstimate
+      );
       const estTotal = computed.estimatedTotalBytes || fallbackEstimate;
       const remainingBytes =
         estTotal && estTotal > currentBytes ? estTotal - currentBytes : undefined;

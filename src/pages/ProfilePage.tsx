@@ -1565,11 +1565,10 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                   </label>
                   <select
                     id="prof-quality"
-                    value={preferredQuality}
+                    value={preferredQuality === 'auto' ? '720p' : preferredQuality}
                     onChange={(e) => setPreferredQuality(e.target.value as VideoQuality)}
                     className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500 cursor-pointer"
                   >
-                    <option value="auto" className="bg-[#0A0F0D]">Auto (Adaptive Connection Quality)</option>
                     <option value="1080p" className="bg-[#0A0F0D]">1080p Full HD</option>
                     <option value="720p" className="bg-[#0A0F0D]">720p HD</option>
                     <option value="480p" className="bg-[#0A0F0D]">480p Standard</option>
