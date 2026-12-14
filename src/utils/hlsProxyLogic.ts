@@ -344,6 +344,42 @@ export function resolveSafeImageContentType(targetUrl: string, upstreamContentTy
   return null;
 }
 
+function createUpstreamFetchSignal(
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new Error('Upstream request timed out.'));
+  }, timeoutMs);
+
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason);
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      clearTimeout(timer);
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    },
+  };
+}
+
 export async function fetchAndProxyStream(params: {
   url?: string;
   referer?: string;
@@ -351,7 +387,15 @@ export async function fetchAndProxyStream(params: {
   rangeHeader?: string;
   kind?: 'stream' | 'image';
   preferredAudio?: 'sub' | 'dub';
+  abortSignal?: AbortSignal;
 }): Promise<ProxyFetchResult> {
+  if (params.abortSignal?.aborted) {
+    return {
+      status: 499,
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      errorBody: { error: 'Client aborted request.' },
+    };
+  }
   const rawUrl = String(params.url || '').trim();
   if (!rawUrl) {
     return {
@@ -400,12 +444,25 @@ export async function fetchAndProxyStream(params: {
 
   try {
     for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
-      const res = await fetch(finalUrl, {
-        method: 'GET',
-        headers: requestHeaders,
-        redirect: 'manual',
-        signal: AbortSignal.timeout(UPSTREAM_FETCH_TIMEOUT_MS),
-      });
+      if (params.abortSignal?.aborted) {
+        return {
+          status: 499,
+          headers: { 'Access-Control-Allow-Origin': '*' },
+          errorBody: { error: 'Client aborted request.' },
+        };
+      }
+      const fetchSig = createUpstreamFetchSignal(UPSTREAM_FETCH_TIMEOUT_MS, params.abortSignal);
+      let res: Response;
+      try {
+        res = await fetch(finalUrl, {
+          method: 'GET',
+          headers: requestHeaders,
+          redirect: 'manual',
+          signal: fetchSig.signal,
+        });
+      } finally {
+        fetchSig.cleanup();
+      }
 
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get('location');
@@ -423,6 +480,13 @@ export async function fetchAndProxyStream(params: {
       break;
     }
   } catch (err) {
+    if (params.abortSignal?.aborted) {
+      return {
+        status: 499,
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        errorBody: { error: 'Client aborted request.' },
+      };
+    }
     return {
       status: 502,
       headers: { 'Access-Control-Allow-Origin': '*' },
@@ -498,7 +562,7 @@ export async function fetchAndProxyStream(params: {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
         'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
-        'Cache-Control': 'no-store',
+        'Cache-Control': 'private, max-age=30',
       },
       manifestBody: rewritten,
     };
@@ -536,7 +600,7 @@ export async function fetchAndProxyStream(params: {
             'Access-Control-Allow-Origin': '*',
             'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
             'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
-            'Cache-Control': 'no-store',
+            'Cache-Control': 'private, max-age=30',
           },
           manifestBody: rewritten,
         };
@@ -616,7 +680,7 @@ export async function fetchAndProxyStream(params: {
           'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
           'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
-          'Cache-Control': 'no-store',
+          'Cache-Control': 'private, max-age=30',
         },
         manifestBody: rewritten,
       };

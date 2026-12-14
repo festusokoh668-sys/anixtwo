@@ -3,17 +3,18 @@ import {
   listEpisodeAssetDescriptors,
   putVideoSegmentsBatch,
   saveReceivedOfflineEpisode,
-  type EpisodeTransferAssetDescriptor,
   type OfflineEpisodeRecord,
   type StoredVideoSegment,
 } from './offlineStorage';
 import { buildSegmentStorageKey } from '../utils/offlineManifestLogic';
 import {
+  base64ToUint8,
   buildShareWebSocketUrl,
   decodeShareBinaryFrame,
   encodeShareBinaryFrame,
   normalizeQrShareCode,
   QR_SHARE_CHUNK_BYTES,
+  uint8ToBase64,
   type ShareAssetKind,
 } from '../utils/qrVideoShareLogic';
 
@@ -54,9 +55,27 @@ interface ShareMetaMessage {
   defaultSegMimeType?: string;
 }
 
+interface ShareRelayMessageItem {
+  kind: 'json' | 'bin';
+  data: unknown;
+}
+
+interface SharePollItem {
+  seq: number;
+  kind: 'json' | 'bin';
+  data: unknown;
+}
+
 const RTC_CONFIG: RTCConfiguration = {
   iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
 };
+
+const WS_CONNECT_TIMEOUT_MS = 2500;
+const WS_PING_INTERVAL_MS = 15000;
+const HTTP_BATCH_MAX_FRAMES = 8;
+const HTTP_IDLE_POLL_MS = 220;
+const HTTP_ACTIVE_POLL_MS = 15;
+const HTTP_RETRY_MAX = 8;
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -73,9 +92,104 @@ function defaultMimeForAsset(
   return defaultSegMimeType || 'video/mp2t';
 }
 
-function sendWsJson(ws: WebSocket, payload: unknown): void {
+function sendWsJson(ws: WebSocket, payload: unknown): boolean {
   if (ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(payload));
+    return true;
+  }
+  return false;
+}
+
+async function postShareMessages(
+  code: string,
+  role: 'sender' | 'receiver',
+  token: string,
+  messages: ShareRelayMessageItem[],
+  isCancelled: () => boolean
+): Promise<{ ok: boolean; error?: string; fatal?: boolean }> {
+  let pending = messages.slice();
+  let retries = 0;
+
+  while (pending.length > 0 && !isCancelled()) {
+    try {
+      const res = await fetch('/api/share/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, role, token, messages: pending }),
+        cache: 'no-store',
+      });
+      if (res.status === 404 || res.status === 403) {
+        let errText = 'Share session expired or was closed.';
+        try {
+          const parsed = (await res.json()) as { error?: string };
+          if (parsed && parsed.error) errText = String(parsed.error);
+        } catch {
+          // ignore
+        }
+        return { ok: false, error: errText, fatal: true };
+      }
+      if (!res.ok) {
+        retries += 1;
+        if (retries > HTTP_RETRY_MAX) {
+          return { ok: false, error: 'Share relay temporarily unavailable.' };
+        }
+        await sleepMs(250);
+        continue;
+      }
+
+      const data = (await res.json()) as {
+        ok?: boolean;
+        queueFull?: boolean;
+        acceptedCount?: number;
+      };
+      if (data && data.queueFull) {
+        const accepted =
+          typeof data.acceptedCount === 'number' && data.acceptedCount > 0
+            ? data.acceptedCount
+            : 0;
+        if (accepted > 0) {
+          pending = pending.slice(accepted);
+        }
+        retries += 1;
+        if (retries > 120) {
+          return { ok: false, error: 'Receiver is too slow or disconnected.' };
+        }
+        await sleepMs(90);
+        continue;
+      }
+      return { ok: true };
+    } catch {
+      retries += 1;
+      if (retries > HTTP_RETRY_MAX) {
+        return { ok: false, error: 'Network connection interrupted during share.' };
+      }
+      await sleepMs(300);
+    }
+  }
+
+  return { ok: !isCancelled() };
+}
+
+function sendLeaveBeacon(code: string, role: 'sender' | 'receiver', token: string): void {
+  if (!code || !token || typeof fetch !== 'function') return;
+  const body = JSON.stringify({ code, role, token });
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      const blob = new Blob([body], { type: 'application/json' });
+      if (navigator.sendBeacon('/api/share/leave', blob)) return;
+    }
+  } catch {
+    // fall through to keepalive fetch
+  }
+  try {
+    void fetch('/api/share/leave', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    // ignore
   }
 }
 
@@ -98,8 +212,8 @@ async function waitForWsDrain(ws: WebSocket, isCancelled: () => boolean): Promis
 
 /**
  * Starts a QR video sender session for an already-downloaded offline episode.
- * Attempts direct WebRTC DataChannel P2P first and automatically falls back to
- * low-latency /ws/share binary relay if NAT/firewall prevents P2P within 3.5s.
+ * Connects via /ws/share first and automatically falls back or resumes via
+ * /api/share/* HTTP relay whenever proxies/mobile browsers block WebSockets.
  */
 export function startQrEpisodeSender(
   episode: OfflineEpisodeRecord,
@@ -108,17 +222,27 @@ export function startQrEpisodeSender(
   let closed = false;
   let completed = false;
   let ws: WebSocket | null = null;
+  let wsConnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let wsPingTimer: ReturnType<typeof setInterval> | null = null;
+  let transportMode: 'connecting' | 'ws' | 'http' = 'connecting';
+  let httpPollTimer: ReturnType<typeof setTimeout> | null = null;
+  let httpPollingActive = false;
+  let httpInitStarted = false;
+  let lastPollSeq = 0;
+
   let pc: RTCPeerConnection | null = null;
   let dc: RTCDataChannel | null = null;
   let handshakeTimer: ReturnType<typeof setTimeout> | null = null;
   let transferStarted = false;
   let shareCode = '';
+  let participantToken = '';
   let totalTransferBytes = episode.totalBytes || 0;
   let activeTransport: ShareTransferTransport | null = null;
   let senderDoneSent = false;
   let lastSpeedSampleAt = Date.now();
   let lastSpeedSampleBytes = 0;
   let currentSpeed = 0;
+  let jsonSendChain: Promise<void> = Promise.resolve();
 
   const isCancelled = () => closed;
 
@@ -135,6 +259,17 @@ export function startQrEpisodeSender(
       episode,
       errorMessage: partial.errorMessage,
     });
+  };
+
+  const clearWsTimers = () => {
+    if (wsConnectTimer) {
+      clearTimeout(wsConnectTimer);
+      wsConnectTimer = null;
+    }
+    if (wsPingTimer) {
+      clearInterval(wsPingTimer);
+      wsPingTimer = null;
+    }
   };
 
   const cleanupPeer = () => {
@@ -163,8 +298,17 @@ export function startQrEpisodeSender(
   const closeAll = (leaveRoom = true) => {
     if (closed) return;
     closed = true;
+    clearWsTimers();
+    if (httpPollTimer) {
+      clearTimeout(httpPollTimer);
+      httpPollTimer = null;
+    }
     cleanupPeer();
     if (ws) {
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
       try {
         if (leaveRoom && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'share:leave' }));
@@ -175,10 +319,181 @@ export function startQrEpisodeSender(
       }
       ws = null;
     }
+    if (leaveRoom && shareCode && participantToken) {
+      sendLeaveBeacon(shareCode, 'sender', participantToken);
+    }
+  };
+
+  const sendControlJson = (payload: Record<string, unknown>): Promise<void> => {
+    if (closed) return Promise.resolve();
+    if (transportMode === 'ws' && ws && ws.readyState === WebSocket.OPEN) {
+      sendWsJson(ws, payload);
+      return Promise.resolve();
+    }
+    if (!shareCode || !participantToken) {
+      return Promise.resolve();
+    }
+    const targetCode = shareCode;
+    const targetToken = participantToken;
+    jsonSendChain = jsonSendChain.then(async () => {
+      if (closed) return;
+      const result = await postShareMessages(
+        targetCode,
+        'sender',
+        targetToken,
+        [{ kind: 'json', data: payload }],
+        isCancelled
+      );
+      if (!result.ok && result.fatal && !closed && !completed) {
+        emit({ stage: 'error', errorMessage: result.error || 'Share session closed.' });
+      }
+    });
+    return jsonSendChain;
+  };
+
+  const startHttpPolling = () => {
+    if (closed || httpPollingActive || !shareCode || !participantToken) return;
+    httpPollingActive = true;
+    let consecutiveFailures = 0;
+
+    const pollOnce = async () => {
+      if (closed || completed) {
+        httpPollingActive = false;
+        return;
+      }
+      let nextDelay = HTTP_IDLE_POLL_MS;
+      try {
+        const url =
+          `/api/share/poll?code=${encodeURIComponent(shareCode)}` +
+          `&role=sender&token=${encodeURIComponent(participantToken)}` +
+          `&after=${lastPollSeq}`;
+        const res = await fetch(url, { cache: 'no-store' });
+        if (res.status === 404 || res.status === 403) {
+          if (!closed && !completed) {
+            let errMsg = 'Share session expired or was closed.';
+            try {
+              const errBody = (await res.json()) as { error?: string };
+              if (errBody && errBody.error) errMsg = String(errBody.error);
+            } catch {
+              // ignore
+            }
+            emit({ stage: 'error', errorMessage: errMsg });
+            closeAll(false);
+          }
+          httpPollingActive = false;
+          return;
+        }
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as {
+          ok?: boolean;
+          items?: SharePollItem[];
+          latestSeq?: number;
+        };
+        consecutiveFailures = 0;
+        const items = Array.isArray(data.items) ? data.items : [];
+        if (typeof data.latestSeq === 'number' && data.latestSeq > lastPollSeq) {
+          lastPollSeq = data.latestSeq;
+        }
+        for (let i = 0; i < items.length; i += 1) {
+          const item = items[i];
+          if (item.seq > lastPollSeq) lastPollSeq = item.seq;
+          if (item.kind === 'json' && item.data && typeof item.data === 'object') {
+            handleControlMessage(item.data as Record<string, unknown>);
+          }
+        }
+        if (items.length > 0) {
+          nextDelay = HTTP_ACTIVE_POLL_MS;
+        }
+      } catch {
+        consecutiveFailures += 1;
+        if (consecutiveFailures > HTTP_RETRY_MAX) {
+          if (!closed && !completed) {
+            emit({
+              stage: 'error',
+              errorMessage: 'Unable to reach share relay server. Please try again.',
+            });
+            closeAll(false);
+          }
+          httpPollingActive = false;
+          return;
+        }
+        nextDelay = 700;
+      }
+
+      if (!closed && !completed) {
+        httpPollTimer = setTimeout(() => {
+          void pollOnce();
+        }, nextDelay);
+      } else {
+        httpPollingActive = false;
+      }
+    };
+
+    httpPollTimer = setTimeout(() => {
+      void pollOnce();
+    }, 30);
+  };
+
+  const initHttpSession = async () => {
+    if (closed || httpInitStarted || shareCode) return;
+    httpInitStarted = true;
+    transportMode = 'http';
+    try {
+      const res = await fetch('/api/share/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as { ok?: boolean; code?: string; token?: string; error?: string };
+      if (!data.ok || !data.code || !data.token) {
+        throw new Error(data.error || 'Could not create QR share room.');
+      }
+      if (closed) return;
+      shareCode = String(data.code);
+      participantToken = String(data.token);
+      emit({ stage: 'waiting_peer', percent: 0 });
+      startHttpPolling();
+    } catch (err) {
+      if (!closed && !completed) {
+        emit({
+          stage: 'error',
+          errorMessage: err instanceof Error ? err.message : 'Unable to connect to share relay.',
+        });
+      }
+    }
+  };
+
+  const switchToHttpTransport = () => {
+    if (closed || completed) return;
+    clearWsTimers();
+    if (ws) {
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+      try {
+        ws.close();
+      } catch {
+        // ignore
+      }
+      ws = null;
+    }
+    transportMode = 'http';
+    if (shareCode && participantToken) {
+      startHttpPolling();
+    } else {
+      void initHttpSession();
+    }
   };
 
   const beginStreaming = async (transport: ShareTransferTransport) => {
-    if (closed || transferStarted || !ws) return;
+    if (closed || transferStarted) return;
     transferStarted = true;
     activeTransport = transport;
     if (handshakeTimer) {
@@ -190,7 +505,7 @@ export function startQrEpisodeSender(
       const { descriptors, totalBytes } = await listEpisodeAssetDescriptors(episode.id);
       if (closed) return;
       if (descriptors.length === 0) {
-        sendWsJson(ws, {
+        await sendControlJson({
           type: 'share:error',
           message: 'No offline video segments were found on this device.',
         });
@@ -207,11 +522,11 @@ export function startQrEpisodeSender(
       const firstSegDesc = descriptors.find((d) => d.kind === 'seg');
       if (firstSegDesc) {
         const probe = await getOfflineVideoSegment(episode.id, 'seg', firstSegDesc.index);
-        if (probe?.mimeType) {
+        if (probe && probe.mimeType) {
           defaultSegMimeType = probe.mimeType;
         }
       }
-      if (closed || !ws) return;
+      if (closed) return;
 
       const metaMsg: ShareMetaMessage = {
         type: 'share:meta',
@@ -224,7 +539,7 @@ export function startQrEpisodeSender(
         totalAssets: descriptors.length,
         defaultSegMimeType,
       };
-      sendWsJson(ws, metaMsg);
+      await sendControlJson(metaMsg as unknown as Record<string, unknown>);
 
       let sentBytes = 0;
       lastSpeedSampleAt = Date.now();
@@ -241,12 +556,54 @@ export function startQrEpisodeSender(
       });
 
       let lastUiEmitAt = 0;
+      let httpBatch: ShareRelayMessageItem[] = [];
+      let httpBatchBytes = 0;
+
+      const flushHttpBatch = async () => {
+        if (httpBatch.length === 0 || closed) return;
+        const batch = httpBatch.slice();
+        const bytesInBatch = httpBatchBytes;
+        httpBatch = [];
+        httpBatchBytes = 0;
+
+        await jsonSendChain;
+        const res = await postShareMessages(
+          shareCode,
+          'sender',
+          participantToken,
+          batch,
+          isCancelled
+        );
+        if (!res.ok) {
+          throw new Error(res.error || 'Share transfer interrupted.');
+        }
+
+        sentBytes += bytesInBatch;
+        const now = Date.now();
+        if (now - lastSpeedSampleAt >= 350) {
+          const elapsedSec = Math.max(0.05, (now - lastSpeedSampleAt) / 1000);
+          const deltaBytes = sentBytes - lastSpeedSampleBytes;
+          const instant = deltaBytes / elapsedSec;
+          currentSpeed = currentSpeed > 0 ? currentSpeed * 0.65 + instant * 0.35 : instant;
+          lastSpeedSampleAt = now;
+          lastSpeedSampleBytes = sentBytes;
+        }
+        const pct = Math.min(99, Math.round((sentBytes / Math.max(1, totalTransferBytes)) * 99));
+        emit({
+          stage: 'transferring',
+          transport,
+          percent: pct,
+          transferredBytes: sentBytes,
+          totalBytes: totalTransferBytes,
+          speedBytesPerSec: currentSpeed,
+        });
+      };
 
       for (let i = 0; i < descriptors.length; i += 1) {
-        if (closed || !ws || ws.readyState !== WebSocket.OPEN) return;
+        if (closed) return;
         const desc = descriptors[i];
         const seg = await getOfflineVideoSegment(episode.id, desc.kind, desc.index);
-        if (closed || !ws) return;
+        if (closed) return;
         if (!seg || seg.data.byteLength <= 0) {
           throw new Error(`Missing stored segment ${desc.kind}/${desc.index}`);
         }
@@ -255,7 +612,7 @@ export function startQrEpisodeSender(
         const fullView = new Uint8Array(seg.data);
 
         for (let offset = 0; offset < totalAssetLen; offset += QR_SHARE_CHUNK_BYTES) {
-          if (closed || !ws || ws.readyState !== WebSocket.OPEN) return;
+          if (closed) return;
           const end = Math.min(offset + QR_SHARE_CHUNK_BYTES, totalAssetLen);
           const slice = fullView.subarray(offset, end);
           const frameBuffer = encodeShareBinaryFrame({
@@ -272,10 +629,27 @@ export function startQrEpisodeSender(
               throw new Error('Peer connection closed during transfer.');
             }
             dc.send(frameBuffer);
-          } else {
+          } else if (transportMode === 'ws' && ws && ws.readyState === WebSocket.OPEN) {
             await waitForWsDrain(ws, isCancelled);
-            if (closed || !ws || ws.readyState !== WebSocket.OPEN) return;
-            ws.send(frameBuffer);
+            if (closed) return;
+            if (ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(frameBuffer);
+            } else {
+              // Seamless mid-stream fallback to HTTP if WS dropped during waitForWsDrain
+              httpBatch.push({ kind: 'bin', data: uint8ToBase64(new Uint8Array(frameBuffer)) });
+              httpBatchBytes += slice.byteLength;
+              if (httpBatch.length >= HTTP_BATCH_MAX_FRAMES) {
+                await flushHttpBatch();
+              }
+              continue;
+            }
+          } else {
+            httpBatch.push({ kind: 'bin', data: uint8ToBase64(new Uint8Array(frameBuffer)) });
+            httpBatchBytes += slice.byteLength;
+            if (httpBatch.length >= HTTP_BATCH_MAX_FRAMES) {
+              await flushHttpBatch();
+            }
+            continue;
           }
 
           sentBytes += slice.byteLength;
@@ -304,9 +678,13 @@ export function startQrEpisodeSender(
         }
       }
 
-      if (!closed && ws && ws.readyState === WebSocket.OPEN) {
+      if (httpBatch.length > 0 && !closed) {
+        await flushHttpBatch();
+      }
+
+      if (!closed) {
         senderDoneSent = true;
-        sendWsJson(ws, {
+        await sendControlJson({
           type: 'share:ack',
           event: 'sender_done',
           totalAssets: descriptors.length,
@@ -324,9 +702,7 @@ export function startQrEpisodeSender(
     } catch (err) {
       if (closed) return;
       const msg = err instanceof Error ? err.message : 'Failed to send video.';
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        sendWsJson(ws, { type: 'share:error', message: msg });
-      }
+      await sendControlJson({ type: 'share:error', message: msg });
       emit({ stage: 'error', errorMessage: msg });
     }
   };
@@ -367,8 +743,8 @@ export function startQrEpisodeSender(
       };
 
       peer.onicecandidate = (event) => {
-        if (event.candidate && ws && ws.readyState === WebSocket.OPEN) {
-          sendWsJson(ws, {
+        if (event.candidate && !closed) {
+          void sendControlJson({
             type: 'share:signal',
             signalType: 'candidate',
             candidate: event.candidate.toJSON(),
@@ -389,8 +765,8 @@ export function startQrEpisodeSender(
         .createOffer()
         .then((offer) => peer.setLocalDescription(offer).then(() => offer))
         .then((offer) => {
-          if (closed || !ws) return;
-          sendWsJson(ws, {
+          if (closed) return;
+          void sendControlJson({
             type: 'share:signal',
             signalType: 'offer',
             sdp: offer,
@@ -404,36 +780,14 @@ export function startQrEpisodeSender(
     }
   };
 
-  emit({ stage: 'connecting', percent: 0 });
-
-  try {
-    ws = new WebSocket(buildShareWebSocketUrl());
-  } catch (err) {
-    emit({
-      stage: 'error',
-      errorMessage: err instanceof Error ? err.message : 'Unable to connect to share relay.',
-    });
-    return { close: () => closeAll(false) };
-  }
-
-  ws.onopen = () => {
-    if (closed || !ws) return;
-    sendWsJson(ws, { type: 'share:create' });
-  };
-
-  ws.onmessage = (event) => {
+  function handleControlMessage(msg: Record<string, unknown>) {
     if (closed) return;
-    if (typeof event.data !== 'string') return;
-    let msg: Record<string, unknown>;
-    try {
-      msg = JSON.parse(event.data) as Record<string, unknown>;
-    } catch {
-      return;
-    }
-
     const type = String(msg.type || '');
+    if (type === 'share:pong') return;
+
     if (type === 'share:created') {
       shareCode = String(msg.code || '');
+      if (msg.token) participantToken = String(msg.token);
       emit({ stage: 'waiting_peer', percent: 0 });
       return;
     }
@@ -446,7 +800,9 @@ export function startQrEpisodeSender(
     if (type === 'share:signal' && pc && !transferStarted) {
       const signalType = String(msg.signalType || '');
       if (signalType === 'answer' && msg.sdp) {
-        void pc.setRemoteDescription(new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit)).catch(() => {});
+        void pc
+          .setRemoteDescription(new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit))
+          .catch(() => {});
       } else if (signalType === 'candidate' && msg.candidate) {
         void pc.addIceCandidate(new RTCIceCandidate(msg.candidate as RTCIceCandidateInit)).catch(() => {});
       }
@@ -483,17 +839,70 @@ export function startQrEpisodeSender(
         errorMessage: String(msg.message || 'Share error occurred.'),
       });
     }
+  }
+
+  emit({ stage: 'connecting', percent: 0 });
+
+  if (typeof WebSocket === 'undefined') {
+    void initHttpSession();
+    return { close: () => closeAll(true) };
+  }
+
+  try {
+    ws = new WebSocket(buildShareWebSocketUrl());
+  } catch {
+    void initHttpSession();
+    return { close: () => closeAll(true) };
+  }
+
+  wsConnectTimer = setTimeout(() => {
+    if (!closed && transportMode === 'connecting') {
+      switchToHttpTransport();
+    }
+  }, WS_CONNECT_TIMEOUT_MS);
+
+  ws.onopen = () => {
+    if (wsConnectTimer) {
+      clearTimeout(wsConnectTimer);
+      wsConnectTimer = null;
+    }
+    if (closed || !ws || transportMode === 'http') {
+      try {
+        if (ws) ws.close();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    transportMode = 'ws';
+    sendWsJson(ws, { type: 'share:create' });
+    wsPingTimer = setInterval(() => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        sendWsJson(ws, { type: 'share:ping' });
+      }
+    }, WS_PING_INTERVAL_MS);
+  };
+
+  ws.onmessage = (event) => {
+    if (closed || typeof event.data !== 'string') return;
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(event.data) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    handleControlMessage(msg);
   };
 
   ws.onerror = () => {
     if (!closed && !completed) {
-      emit({ stage: 'error', errorMessage: 'Connection error while sharing episode.' });
+      switchToHttpTransport();
     }
   };
 
   ws.onclose = () => {
     if (!closed && !completed) {
-      emit({ stage: 'error', errorMessage: 'Share connection closed unexpectedly.' });
+      switchToHttpTransport();
     }
   };
 
@@ -503,9 +912,9 @@ export function startQrEpisodeSender(
 }
 
 /**
- * Joins an active QR share code as receiver, accepts chunks via WebRTC DataChannel
- * or automatic /ws/share binary relay, flushes segments progressively to disk
- * (low memory footprint for mobile devices), and saves the complete episode.
+ * Joins an active QR share code as receiver, accepts chunks via WebRTC DataChannel,
+ * /ws/share binary relay, or automatic /api/share/* HTTP relay fallback,
+ * flushes segments progressively to disk, and saves the complete episode.
  */
 export function startQrEpisodeReceiver(
   rawCode: string,
@@ -515,6 +924,15 @@ export function startQrEpisodeReceiver(
   let closed = false;
   let completed = false;
   let ws: WebSocket | null = null;
+  let wsConnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let wsPingTimer: ReturnType<typeof setInterval> | null = null;
+  let transportMode: 'connecting' | 'ws' | 'http' = 'connecting';
+  let httpPollTimer: ReturnType<typeof setTimeout> | null = null;
+  let httpPollingActive = false;
+  let httpInitStarted = false;
+  let participantToken = '';
+  let lastPollSeq = 0;
+
   let pc: RTCPeerConnection | null = null;
   let dc: RTCDataChannel | null = null;
 
@@ -531,6 +949,7 @@ export function startQrEpisodeReceiver(
   let lastSpeedSampleBytes = 0;
   let currentSpeed = 0;
   let lastUiEmitAt = 0;
+  let jsonSendChain: Promise<void> = Promise.resolve();
 
   interface PartialAssetBuffer {
     kind: ShareAssetKind;
@@ -547,6 +966,8 @@ export function startQrEpisodeReceiver(
   let pendingWriteBytes = 0;
   let finalizing = false;
 
+  const isCancelled = () => closed;
+
   const emit = (partial: Partial<ShareTransferProgress>) => {
     if (closed) return;
     onProgress({
@@ -562,9 +983,25 @@ export function startQrEpisodeReceiver(
     });
   };
 
+  const clearWsTimers = () => {
+    if (wsConnectTimer) {
+      clearTimeout(wsConnectTimer);
+      wsConnectTimer = null;
+    }
+    if (wsPingTimer) {
+      clearInterval(wsPingTimer);
+      wsPingTimer = null;
+    }
+  };
+
   const closeAll = (leaveRoom = true) => {
     if (closed) return;
     closed = true;
+    clearWsTimers();
+    if (httpPollTimer) {
+      clearTimeout(httpPollTimer);
+      httpPollTimer = null;
+    }
     partialMap.clear();
     pendingWriteSegments = [];
     if (dc) {
@@ -584,6 +1021,10 @@ export function startQrEpisodeReceiver(
       pc = null;
     }
     if (ws) {
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
       try {
         if (leaveRoom && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'share:leave' }));
@@ -594,6 +1035,32 @@ export function startQrEpisodeReceiver(
       }
       ws = null;
     }
+    if (leaveRoom && code && participantToken) {
+      sendLeaveBeacon(code, 'receiver', participantToken);
+    }
+  };
+
+  const sendControlJson = (payload: Record<string, unknown>): Promise<void> => {
+    if (closed) return Promise.resolve();
+    if (transportMode === 'ws' && ws && ws.readyState === WebSocket.OPEN) {
+      sendWsJson(ws, payload);
+      return Promise.resolve();
+    }
+    if (!code || !participantToken) {
+      return Promise.resolve();
+    }
+    const targetToken = participantToken;
+    jsonSendChain = jsonSendChain.then(async () => {
+      if (closed) return;
+      await postShareMessages(
+        code,
+        'receiver',
+        targetToken,
+        [{ kind: 'json', data: payload }],
+        isCancelled
+      );
+    });
+    return jsonSendChain;
   };
 
   const flushPendingSegments = (forceAll = false) => {
@@ -635,12 +1102,10 @@ export function startQrEpisodeReceiver(
           totalBytes: Math.max(expectedBytes, receivedBytes),
         });
         completed = true;
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          sendWsJson(ws, {
-            type: 'share:complete',
-            receivedBytes,
-          });
-        }
+        await sendControlJson({
+          type: 'share:complete',
+          receivedBytes,
+        });
         emit({
           stage: 'complete',
           percent: 100,
@@ -652,9 +1117,7 @@ export function startQrEpisodeReceiver(
       .catch((err) => {
         finalizing = false;
         const message = err instanceof Error ? err.message : 'Failed to save received episode.';
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          sendWsJson(ws, { type: 'share:error', message });
-        }
+        void sendControlJson({ type: 'share:error', message });
         emit({ stage: 'error', errorMessage: message });
       });
   };
@@ -728,50 +1191,13 @@ export function startQrEpisodeReceiver(
     maybeFinalizeEpisode();
   };
 
-  if (!code) {
-    emit({ stage: 'error', errorMessage: 'Invalid QR code.' });
-    return { close: () => closeAll(false) };
-  }
-
-  emit({ stage: 'connecting', percent: 0 });
-
-  try {
-    ws = new WebSocket(buildShareWebSocketUrl());
-    ws.binaryType = 'arraybuffer';
-  } catch (err) {
-    emit({
-      stage: 'error',
-      errorMessage: err instanceof Error ? err.message : 'Unable to connect to share relay.',
-    });
-    return { close: () => closeAll(false) };
-  }
-
-  ws.onopen = () => {
-    if (closed || !ws) return;
-    sendWsJson(ws, { type: 'share:join', code });
-  };
-
-  ws.onmessage = (event) => {
+  function handleControlMessage(msg: Record<string, unknown>) {
     if (closed) return;
-    if (event.data instanceof ArrayBuffer) {
-      handleBinaryFrameBuffer(event.data, 'relay');
-      return;
-    }
-    if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
-      void event.data.arrayBuffer().then((buf) => handleBinaryFrameBuffer(buf, 'relay'));
-      return;
-    }
-    if (typeof event.data !== 'string') return;
-
-    let msg: Record<string, unknown>;
-    try {
-      msg = JSON.parse(event.data) as Record<string, unknown>;
-    } catch {
-      return;
-    }
-
     const type = String(msg.type || '');
+    if (type === 'share:pong') return;
+
     if (type === 'share:joined') {
+      if (msg.token) participantToken = String(msg.token);
       emit({ stage: 'negotiating', percent: 0 });
       return;
     }
@@ -784,8 +1210,8 @@ export function startQrEpisodeReceiver(
             const peer = new RTCPeerConnection(RTC_CONFIG);
             pc = peer;
             peer.onicecandidate = (iceEv) => {
-              if (iceEv.candidate && ws && ws.readyState === WebSocket.OPEN) {
-                sendWsJson(ws, {
+              if (iceEv.candidate && !closed) {
+                void sendControlJson({
                   type: 'share:signal',
                   signalType: 'candidate',
                   candidate: iceEv.candidate.toJSON(),
@@ -812,8 +1238,8 @@ export function startQrEpisodeReceiver(
             .then(() => activePeer.createAnswer())
             .then((answer) => activePeer.setLocalDescription(answer).then(() => answer))
             .then((answer) => {
-              if (!closed && ws && ws.readyState === WebSocket.OPEN) {
-                sendWsJson(ws, {
+              if (!closed) {
+                void sendControlJson({
                   type: 'share:signal',
                   signalType: 'answer',
                   sdp: answer,
@@ -876,18 +1302,240 @@ export function startQrEpisodeReceiver(
         stage: 'error',
         errorMessage: String(msg.message || 'Transfer failed.'),
       });
+      closeAll(false);
+    }
+  }
+
+  const startHttpPolling = () => {
+    if (closed || httpPollingActive || !code || !participantToken) return;
+    httpPollingActive = true;
+    let consecutiveFailures = 0;
+
+    const pollOnce = async () => {
+      if (closed || completed) {
+        httpPollingActive = false;
+        return;
+      }
+      let nextDelay = HTTP_IDLE_POLL_MS;
+      try {
+        const url =
+          `/api/share/poll?code=${encodeURIComponent(code)}` +
+          `&role=receiver&token=${encodeURIComponent(participantToken)}` +
+          `&after=${lastPollSeq}`;
+        const res = await fetch(url, { cache: 'no-store' });
+        if (res.status === 404 || res.status === 403) {
+          if (!closed && !completed && !finalizing) {
+            let errMsg = 'Share session expired or sender closed the QR screen.';
+            try {
+              const errBody = (await res.json()) as { error?: string };
+              if (errBody && errBody.error) errMsg = String(errBody.error);
+            } catch {
+              // ignore
+            }
+            emit({ stage: 'error', errorMessage: errMsg });
+            closeAll(false);
+          }
+          httpPollingActive = false;
+          return;
+        }
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as {
+          ok?: boolean;
+          items?: SharePollItem[];
+          latestSeq?: number;
+        };
+        consecutiveFailures = 0;
+        const items = Array.isArray(data.items) ? data.items : [];
+        if (typeof data.latestSeq === 'number' && data.latestSeq > lastPollSeq) {
+          lastPollSeq = data.latestSeq;
+        }
+        for (let i = 0; i < items.length; i += 1) {
+          const item = items[i];
+          if (item.seq > lastPollSeq) lastPollSeq = item.seq;
+          if (item.kind === 'json' && item.data && typeof item.data === 'object') {
+            handleControlMessage(item.data as Record<string, unknown>);
+          } else if (item.kind === 'bin' && typeof item.data === 'string') {
+            const bytes = base64ToUint8(item.data);
+            const copy = new Uint8Array(bytes.byteLength);
+            copy.set(bytes);
+            handleBinaryFrameBuffer(copy.buffer, 'relay');
+          }
+        }
+        if (items.length > 0) {
+          nextDelay = HTTP_ACTIVE_POLL_MS;
+        }
+      } catch {
+        consecutiveFailures += 1;
+        if (consecutiveFailures > HTTP_RETRY_MAX) {
+          if (!closed && !completed && !finalizing) {
+            emit({
+              stage: 'error',
+              errorMessage: 'Unable to reach sender over share relay.',
+            });
+            closeAll(false);
+          }
+          httpPollingActive = false;
+          return;
+        }
+        nextDelay = 700;
+      }
+
+      if (!closed && !completed) {
+        httpPollTimer = setTimeout(() => {
+          void pollOnce();
+        }, nextDelay);
+      } else {
+        httpPollingActive = false;
+      }
+    };
+
+    httpPollTimer = setTimeout(() => {
+      void pollOnce();
+    }, 30);
+  };
+
+  const initHttpSession = async () => {
+    if (closed || httpInitStarted || participantToken) return;
+    httpInitStarted = true;
+    transportMode = 'http';
+    try {
+      const res = await fetch('/api/share/join', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+        cache: 'no-store',
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        code?: string;
+        token?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.ok || !data.token) {
+        emit({
+          stage: 'error',
+          errorMessage: data.error || 'Share session expired or sender closed the QR screen.',
+        });
+        closeAll(false);
+        return;
+      }
+      if (closed) return;
+      participantToken = String(data.token);
+      emit({ stage: 'negotiating', percent: 0 });
+      startHttpPolling();
+    } catch {
+      if (!closed && !completed) {
+        emit({
+          stage: 'error',
+          errorMessage: 'Unable to connect to sender.',
+        });
+      }
     }
   };
 
+  const switchToHttpTransport = () => {
+    if (closed || completed || finalizing) return;
+    clearWsTimers();
+    if (ws) {
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+      try {
+        ws.close();
+      } catch {
+        // ignore
+      }
+      ws = null;
+    }
+    transportMode = 'http';
+    if (participantToken) {
+      startHttpPolling();
+    } else {
+      void initHttpSession();
+    }
+  };
+
+  if (!code) {
+    emit({ stage: 'error', errorMessage: 'Invalid QR code.' });
+    return { close: () => closeAll(false) };
+  }
+
+  emit({ stage: 'connecting', percent: 0 });
+
+  if (typeof WebSocket === 'undefined') {
+    void initHttpSession();
+    return { close: () => closeAll(true) };
+  }
+
+  try {
+    ws = new WebSocket(buildShareWebSocketUrl());
+    ws.binaryType = 'arraybuffer';
+  } catch {
+    void initHttpSession();
+    return { close: () => closeAll(true) };
+  }
+
+  wsConnectTimer = setTimeout(() => {
+    if (!closed && transportMode === 'connecting') {
+      switchToHttpTransport();
+    }
+  }, WS_CONNECT_TIMEOUT_MS);
+
+  ws.onopen = () => {
+    if (wsConnectTimer) {
+      clearTimeout(wsConnectTimer);
+      wsConnectTimer = null;
+    }
+    if (closed || !ws || transportMode === 'http') {
+      try {
+        if (ws) ws.close();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    transportMode = 'ws';
+    sendWsJson(ws, { type: 'share:join', code });
+    wsPingTimer = setInterval(() => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        sendWsJson(ws, { type: 'share:ping' });
+      }
+    }, WS_PING_INTERVAL_MS);
+  };
+
+  ws.onmessage = (event) => {
+    if (closed) return;
+    if (event.data instanceof ArrayBuffer) {
+      handleBinaryFrameBuffer(event.data, 'relay');
+      return;
+    }
+    if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
+      void event.data.arrayBuffer().then((buf) => handleBinaryFrameBuffer(buf, 'relay'));
+      return;
+    }
+    if (typeof event.data !== 'string') return;
+
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(event.data) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    handleControlMessage(msg);
+  };
+
   ws.onerror = () => {
-    if (!closed && !completed) {
-      emit({ stage: 'error', errorMessage: 'Unable to connect to sender.' });
+    if (!closed && !completed && !finalizing) {
+      switchToHttpTransport();
     }
   };
 
   ws.onclose = () => {
     if (!closed && !completed && !finalizing) {
-      emit({ stage: 'error', errorMessage: 'Share connection closed unexpectedly.' });
+      switchToHttpTransport();
     }
   };
 

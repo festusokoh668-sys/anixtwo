@@ -108,6 +108,26 @@
       "destination": "/api/app?__route=skip-override"
     },
     {
+      "source": "/api/share/create",
+      "destination": "/api/app?__route=share-create"
+    },
+    {
+      "source": "/api/share/join",
+      "destination": "/api/app?__route=share-join"
+    },
+    {
+      "source": "/api/share/send",
+      "destination": "/api/app?__route=share-send"
+    },
+    {
+      "source": "/api/share/poll",
+      "destination": "/api/app?__route=share-poll"
+    },
+    {
+      "source": "/api/share/leave",
+      "destination": "/api/app?__route=share-leave"
+    },
+    {
       "source": "/((?!api/|__/|assets/|media/|src/assets/|.*\\.[a-zA-Z0-9]+$).*)",
       "has": [
         {

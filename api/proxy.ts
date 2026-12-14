@@ -23,6 +23,7 @@ export async function GET(request: Request) {
     kind: kindParam === 'image' ? 'image' : 'stream',
     preferredAudio:
       audioParam === 'dub' ? 'dub' : audioParam === 'sub' ? 'sub' : undefined,
+    abortSignal: request.signal,
   });
 
   if (result.errorBody) {

@@ -21,9 +21,20 @@ import {
   sanitizeDisplayName,
 } from './src/utils/watchPartyLogic.ts';
 import {
-  generateQrShareCode,
+  base64ToUint8,
   normalizeQrShareCode,
+  uint8ToBase64,
 } from './src/utils/qrVideoShareLogic.ts';
+import {
+  createShareRoom,
+  deleteShareRoom,
+  drainShareInbox,
+  getShareRoom,
+  joinShareRoom,
+  pushToShareInbox,
+  verifyRoomParticipant,
+  type SharePeerRole,
+} from './src/utils/qrShareServerStore.ts';
 import {
   buildMangaSpreadSvg,
   fetchAniListMediaById,
@@ -212,53 +223,180 @@ function createUniqueCode(): string {
   return generatePartyCode(8);
 }
 
-interface ShareSession {
-  code: string;
-  senderSocket: WebSocket;
-  receiverSocket: WebSocket | null;
-  createdAt: number;
-  cleanupTimer: ReturnType<typeof setTimeout> | null;
+interface ShareRoomSockets {
+  senderWs: WebSocket | null;
+  receiverWs: WebSocket | null;
+  senderGraceTimer: ReturnType<typeof setTimeout> | null;
+  receiverGraceTimer: ReturnType<typeof setTimeout> | null;
 }
 
-const shareSessions = new Map<string, ShareSession>();
+const SHARE_WS_GRACE_MS = 25_000;
+const shareSocketsByCode = new Map<string, ShareRoomSockets>();
 const shareSocketMeta = new WeakMap<
   WebSocket,
-  { code: string; role: 'sender' | 'receiver' }
+  { code: string; role: SharePeerRole; alive: boolean }
 >();
 
-function createUniqueShareCode(): string {
-  for (let i = 0; i < 16; i += 1) {
-    const code = generateQrShareCode(6);
-    if (!shareSessions.has(code)) return code;
+function getOrCreateRoomSockets(code: string): ShareRoomSockets {
+  let entry = shareSocketsByCode.get(code);
+  if (!entry) {
+    entry = {
+      senderWs: null,
+      receiverWs: null,
+      senderGraceTimer: null,
+      receiverGraceTimer: null,
+    };
+    shareSocketsByCode.set(code, entry);
   }
-  return generateQrShareCode(8);
+  return entry;
 }
 
-function cleanupShareSocket(ws: WebSocket): void {
+function clearShareGraceTimer(code: string, role: SharePeerRole): void {
+  const entry = shareSocketsByCode.get(code);
+  if (!entry) return;
+  if (role === 'sender' && entry.senderGraceTimer) {
+    clearTimeout(entry.senderGraceTimer);
+    entry.senderGraceTimer = null;
+  } else if (role === 'receiver' && entry.receiverGraceTimer) {
+    clearTimeout(entry.receiverGraceTimer);
+    entry.receiverGraceTimer = null;
+  }
+}
+
+function deliverShareJson(
+  code: string,
+  targetRole: SharePeerRole,
+  payload: Record<string, unknown>
+): boolean {
+  const room = getShareRoom(code);
+  if (!room) return false;
+  const sockets = shareSocketsByCode.get(code);
+  const targetWs = targetRole === 'sender' ? sockets?.senderWs : sockets?.receiverWs;
+  if (targetWs && targetWs.readyState === WebSocket.OPEN) {
+    sendJson(targetWs, payload);
+    room.lastActiveAt = Date.now();
+    return true;
+  }
+  return pushToShareInbox(room, targetRole, 'json', payload);
+}
+
+function deliverShareBinary(
+  code: string,
+  targetRole: SharePeerRole,
+  rawBufferOrBase64: Buffer | Uint8Array | ArrayBuffer | string
+): boolean {
+  const room = getShareRoom(code);
+  if (!room) return false;
+  const sockets = shareSocketsByCode.get(code);
+  const targetWs = targetRole === 'sender' ? sockets?.senderWs : sockets?.receiverWs;
+  if (targetWs && targetWs.readyState === WebSocket.OPEN) {
+    if (typeof rawBufferOrBase64 === 'string') {
+      const bytes = base64ToUint8(rawBufferOrBase64);
+      targetWs.send(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
+        binary: true,
+      });
+    } else if (rawBufferOrBase64 instanceof ArrayBuffer) {
+      targetWs.send(Buffer.from(rawBufferOrBase64), { binary: true });
+    } else {
+      targetWs.send(rawBufferOrBase64, { binary: true });
+    }
+    room.lastActiveAt = Date.now();
+    return true;
+  }
+  let b64: string;
+  if (typeof rawBufferOrBase64 === 'string') {
+    b64 = rawBufferOrBase64;
+  } else if (rawBufferOrBase64 instanceof ArrayBuffer) {
+    b64 = uint8ToBase64(new Uint8Array(rawBufferOrBase64));
+  } else {
+    b64 = uint8ToBase64(
+      new Uint8Array(
+        rawBufferOrBase64.buffer,
+        rawBufferOrBase64.byteOffset,
+        rawBufferOrBase64.byteLength
+      )
+    );
+  }
+  return pushToShareInbox(room, targetRole, 'bin', b64);
+}
+
+function handleShareLeave(code: string, role: SharePeerRole): void {
+  const cleanCode = normalizeQrShareCode(code);
+  if (!cleanCode) return;
+  clearShareGraceTimer(cleanCode, role);
+  const sockets = shareSocketsByCode.get(cleanCode);
+  const room = getShareRoom(cleanCode);
+
+  if (role === 'sender') {
+    if (sockets?.senderWs) {
+      shareSocketMeta.delete(sockets.senderWs);
+      sockets.senderWs = null;
+    }
+    if (sockets?.receiverGraceTimer) clearTimeout(sockets.receiverGraceTimer);
+    if (room) {
+      room.senderOnline = false;
+      deliverShareJson(cleanCode, 'receiver', { type: 'share:peer_left', role: 'sender' });
+    }
+    deleteShareRoom(cleanCode);
+    shareSocketsByCode.delete(cleanCode);
+    return;
+  }
+
+  if (sockets?.receiverWs) {
+    shareSocketMeta.delete(sockets.receiverWs);
+    sockets.receiverWs = null;
+  }
+  if (room) {
+    room.receiverJoined = false;
+    room.receiverToken = null;
+    deliverShareJson(cleanCode, 'sender', { type: 'share:peer_left', role: 'receiver' });
+  }
+}
+
+function detachShareSocket(ws: WebSocket, explicitLeave: boolean): void {
   const meta = shareSocketMeta.get(ws);
   if (!meta) return;
   shareSocketMeta.delete(ws);
-  const session = shareSessions.get(meta.code);
-  if (!session) return;
-  if (meta.role === 'sender' && session.senderSocket === ws) {
-    if (session.cleanupTimer) clearTimeout(session.cleanupTimer);
-    if (session.receiverSocket && session.receiverSocket.readyState === WebSocket.OPEN) {
-      sendJson(session.receiverSocket, { type: 'share:peer_left', role: 'sender' });
-    }
-    shareSessions.delete(meta.code);
-  } else if (meta.role === 'receiver' && session.receiverSocket === ws) {
-    session.receiverSocket = null;
-    if (session.senderSocket.readyState === WebSocket.OPEN) {
-      sendJson(session.senderSocket, { type: 'share:peer_left', role: 'receiver' });
-    }
+
+  const { code, role } = meta;
+  if (explicitLeave) {
+    handleShareLeave(code, role);
+    return;
+  }
+
+  const sockets = shareSocketsByCode.get(code);
+  const room = getShareRoom(code);
+  if (!sockets || !room) return;
+
+  if (role === 'sender' && sockets.senderWs === ws) {
+    sockets.senderWs = null;
+    const dropAt = Date.now();
+    clearShareGraceTimer(code, 'sender');
+    sockets.senderGraceTimer = setTimeout(() => {
+      const curRoom = getShareRoom(code);
+      const curSockets = shareSocketsByCode.get(code);
+      if (!curRoom || (curSockets && curSockets.senderWs)) return;
+      // Stay alive if sender pivoted to HTTP polling/sending after WS dropped
+      if (curRoom.lastActiveAt > dropAt + 250) return;
+      handleShareLeave(code, 'sender');
+    }, SHARE_WS_GRACE_MS);
+  } else if (role === 'receiver' && sockets.receiverWs === ws) {
+    sockets.receiverWs = null;
+    const dropAt = Date.now();
+    clearShareGraceTimer(code, 'receiver');
+    sockets.receiverGraceTimer = setTimeout(() => {
+      const curRoom = getShareRoom(code);
+      const curSockets = shareSocketsByCode.get(code);
+      if (!curRoom || (curSockets && curSockets.receiverWs)) return;
+      if (curRoom.lastActiveAt > dropAt + 250) return;
+      handleShareLeave(code, 'receiver');
+    }, SHARE_WS_GRACE_MS);
   }
 }
 
-
-
 async function startServer() {
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: '4mb' }));
 
   const resolveServerBuildId = (): string => {
     const envBuild = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.BUILD_ID || '').trim();
@@ -660,6 +798,15 @@ async function startServer() {
   });
 
   app.get('/api/proxy', async (req, res) => {
+    const abortController = new AbortController();
+    let activeNodeStream: Readable | null = null;
+    res.on('close', () => {
+      if (!res.writableFinished) {
+        abortController.abort();
+        activeNodeStream?.destroy();
+      }
+    });
+
     const kindParam = req.query.kind ? String(req.query.kind) : '';
     const audioParam = req.query.audio ? String(req.query.audio).toLowerCase() : '';
     const result = await fetchAndProxyStream({
@@ -670,7 +817,15 @@ async function startServer() {
       kind: kindParam === 'image' ? 'image' : 'stream',
       preferredAudio:
         audioParam === 'dub' ? 'dub' : audioParam === 'sub' ? 'sub' : undefined,
+      abortSignal: abortController.signal,
     });
+
+    if (abortController.signal.aborted || res.writableEnded) {
+      if (result.upstreamResponse?.body) {
+        void result.upstreamResponse.body.cancel().catch(() => {});
+      }
+      return;
+    }
 
     for (const [key, val] of Object.entries(result.headers)) {
       res.setHeader(key, val);
@@ -696,9 +851,7 @@ async function startServer() {
       const nodeStream = Readable.fromWeb(
         result.upstreamResponse.body as unknown as NodeWebReadableStream
       );
-      req.on('close', () => {
-        nodeStream.destroy();
-      });
+      activeNodeStream = nodeStream;
       nodeStream.on('error', () => {
         if (!res.headersSent) {
           res.status(502).end();
@@ -1000,10 +1153,142 @@ async function startServer() {
     });
   });
 
+  // ── Hybrid HTTP QR Video Share Relay & Signaling (works when WS proxies reject upgrade) ──
+  app.post('/api/share/create', (_req, res) => {
+    const room = createShareRoom();
+    getOrCreateRoomSockets(room.code);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, code: room.code, token: room.senderToken });
+  });
+
+  app.post('/api/share/join', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = (req.body || {}) as Record<string, unknown>;
+    const joined = joinShareRoom(String(body.code || ''));
+    if (!joined.ok) {
+      res.status(joined.status).json({ ok: false, error: joined.error });
+      return;
+    }
+    const sockets = getOrCreateRoomSockets(joined.room.code);
+    // If sender has an open WS, push share:peer_joined immediately & trim duplicate inbox item
+    if (sockets.senderWs && sockets.senderWs.readyState === WebSocket.OPEN) {
+      joined.room.senderInbox = joined.room.senderInbox.filter(
+        (item) =>
+          !(
+            item.kind === 'json' &&
+            item.data &&
+            typeof item.data === 'object' &&
+            (item.data as Record<string, unknown>).type === 'share:peer_joined'
+          )
+      );
+      sendJson(sockets.senderWs, { type: 'share:peer_joined', code: joined.room.code });
+    }
+    res.json({ ok: true, code: joined.room.code, token: joined.receiverToken });
+  });
+
+  app.post('/api/share/send', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = (req.body || {}) as Record<string, unknown>;
+    const code = normalizeQrShareCode(String(body.code || ''));
+    const role = body.role === 'receiver' ? 'receiver' : body.role === 'sender' ? 'sender' : null;
+    const token = String(body.token || '');
+    const room = getShareRoom(code);
+
+    if (!room || !role) {
+      res.status(404).json({ ok: false, error: 'Share session expired or was closed.' });
+      return;
+    }
+    if (!verifyRoomParticipant(room, role, token)) {
+      res.status(403).json({ ok: false, error: 'Unauthorized share participant.' });
+      return;
+    }
+
+    clearShareGraceTimer(room.code, role);
+    room.lastActiveAt = Date.now();
+    const targetRole: SharePeerRole = role === 'sender' ? 'receiver' : 'sender';
+    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+
+    for (let i = 0; i < rawMessages.length; i += 1) {
+      const item = rawMessages[i] as Record<string, unknown> | null;
+      if (!item || typeof item !== 'object') continue;
+      if (item.kind === 'bin' && typeof item.data === 'string') {
+        const pushed = deliverShareBinary(room.code, targetRole, item.data);
+        if (!pushed) {
+          res.json({ ok: false, queueFull: true, acceptedCount: i });
+          return;
+        }
+      } else if (item.kind === 'json' && item.data && typeof item.data === 'object') {
+        deliverShareJson(room.code, targetRole, item.data as Record<string, unknown>);
+      }
+    }
+
+    res.json({ ok: true, acceptedCount: rawMessages.length });
+  });
+
+  app.get('/api/share/poll', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const code = normalizeQrShareCode(String(req.query.code || ''));
+    const roleRaw = String(req.query.role || '');
+    const role: SharePeerRole | null =
+      roleRaw === 'sender' ? 'sender' : roleRaw === 'receiver' ? 'receiver' : null;
+    const token = String(req.query.token || '');
+    const afterSeq = Math.max(0, Math.floor(Number(req.query.after || 0) || 0));
+
+    const room = getShareRoom(code);
+    if (!room || !role) {
+      res.status(404).json({ ok: false, error: 'Share session expired or was closed.' });
+      return;
+    }
+    if (!verifyRoomParticipant(room, role, token)) {
+      res.status(403).json({ ok: false, error: 'Unauthorized share participant.' });
+      return;
+    }
+
+    clearShareGraceTimer(room.code, role);
+    const { items, latestSeq } = drainShareInbox(room, role, afterSeq);
+    res.json({ ok: true, items, latestSeq });
+  });
+
+  app.post('/api/share/leave', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const body = (req.body || {}) as Record<string, unknown>;
+    const code = normalizeQrShareCode(String(body.code || ''));
+    const role = body.role === 'receiver' ? 'receiver' : body.role === 'sender' ? 'sender' : null;
+    const token = String(body.token || '');
+    const room = getShareRoom(code);
+    if (room && role && verifyRoomParticipant(room, role, token)) {
+      handleShareLeave(room.code, role);
+    }
+    res.json({ ok: true });
+  });
+
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
 
   const shareWss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 });
+
+  const shareKeepaliveInterval = setInterval(() => {
+    shareWss.clients.forEach((client) => {
+      const meta = shareSocketMeta.get(client);
+      if (meta) {
+        if (!meta.alive) {
+          client.terminate();
+          return;
+        }
+        meta.alive = false;
+      }
+      if (client.readyState === WebSocket.OPEN) {
+        try {
+          client.ping();
+        } catch {
+          // ignore
+        }
+      }
+    });
+  }, 15_000);
+  if (typeof shareKeepaliveInterval.unref === 'function') {
+    shareKeepaliveInterval.unref();
+  }
 
   server.on('upgrade', (request, socket, head) => {
     try {
@@ -1025,17 +1310,24 @@ async function startServer() {
   });
 
   shareWss.on('connection', (ws) => {
+    ws.on('pong', () => {
+      const meta = shareSocketMeta.get(ws);
+      if (meta) meta.alive = true;
+    });
+
     ws.on('message', (raw, isBinary) => {
+      const activeMeta = shareSocketMeta.get(ws);
+      if (activeMeta) activeMeta.alive = true;
+
       if (isBinary) {
-        const meta = shareSocketMeta.get(ws);
-        if (!meta) return;
-        const session = shareSessions.get(meta.code);
-        if (!session) return;
-        const target =
-          meta.role === 'sender' ? session.receiverSocket : session.senderSocket;
-        if (target && target.readyState === WebSocket.OPEN) {
-          target.send(raw, { binary: true });
-        }
+        if (!activeMeta) return;
+        const targetRole: SharePeerRole = activeMeta.role === 'sender' ? 'receiver' : 'sender';
+        const payloadBuf = Array.isArray(raw) ? Buffer.concat(raw) : raw;
+        deliverShareBinary(
+          activeMeta.code,
+          targetRole,
+          payloadBuf instanceof ArrayBuffer ? Buffer.from(payloadBuf) : payloadBuf
+        );
         return;
       }
 
@@ -1049,62 +1341,88 @@ async function startServer() {
 
       const type = String(msg.type || '');
 
+      if (type === 'share:ping') {
+        sendJson(ws, { type: 'share:pong', serverNowMs: Date.now() });
+        return;
+      }
+
       if (type === 'share:create') {
-        cleanupShareSocket(ws);
-        const code = createUniqueShareCode();
-        const session: ShareSession = {
-          code,
-          senderSocket: ws,
-          receiverSocket: null,
-          createdAt: Date.now(),
-          cleanupTimer: null,
-        };
-        session.cleanupTimer = setTimeout(() => {
-          const cur = shareSessions.get(code);
-          if (cur && cur.senderSocket === ws) {
-            shareSessions.delete(code);
-          }
-        }, 30 * 60 * 1000);
-        shareSessions.set(code, session);
-        shareSocketMeta.set(ws, { code, role: 'sender' });
-        sendJson(ws, { type: 'share:created', code });
+        detachShareSocket(ws, true);
+        const room = createShareRoom();
+        const sockets = getOrCreateRoomSockets(room.code);
+        sockets.senderWs = ws;
+        shareSocketMeta.set(ws, { code: room.code, role: 'sender', alive: true });
+        sendJson(ws, { type: 'share:created', code: room.code, token: room.senderToken });
         return;
       }
 
       if (type === 'share:join') {
-        cleanupShareSocket(ws);
-        const code = normalizeQrShareCode(String(msg.code || ''));
-        if (!code) {
-          sendJson(ws, { type: 'share:error', message: 'Invalid QR share code.' });
+        detachShareSocket(ws, true);
+        const joined = joinShareRoom(String(msg.code || ''));
+        if (!joined.ok) {
+          sendJson(ws, { type: 'share:error', message: joined.error });
           return;
         }
-        const session = shareSessions.get(code);
-        if (!session || session.senderSocket.readyState !== WebSocket.OPEN) {
-          sendJson(ws, {
-            type: 'share:error',
-            message: 'Share session expired or sender closed the QR screen.',
-          });
-          return;
+        const sockets = getOrCreateRoomSockets(joined.room.code);
+        sockets.receiverWs = ws;
+        clearShareGraceTimer(joined.room.code, 'receiver');
+        shareSocketMeta.set(ws, { code: joined.room.code, role: 'receiver', alive: true });
+        sendJson(ws, {
+          type: 'share:joined',
+          code: joined.room.code,
+          token: joined.receiverToken,
+        });
+        if (sockets.senderWs && sockets.senderWs.readyState === WebSocket.OPEN) {
+          joined.room.senderInbox = joined.room.senderInbox.filter(
+            (item) =>
+              !(
+                item.kind === 'json' &&
+                item.data &&
+                typeof item.data === 'object' &&
+                (item.data as Record<string, unknown>).type === 'share:peer_joined'
+              )
+      );
+          sendJson(sockets.senderWs, { type: 'share:peer_joined', code: joined.room.code });
         }
-        if (session.receiverSocket && session.receiverSocket.readyState === WebSocket.OPEN) {
-          sendJson(ws, {
-            type: 'share:error',
-            message: 'Another device is already receiving from this QR code.',
-          });
-          return;
-        }
-        session.receiverSocket = ws;
-        shareSocketMeta.set(ws, { code, role: 'receiver' });
-        sendJson(ws, { type: 'share:joined', code });
-        sendJson(session.senderSocket, { type: 'share:peer_joined', code });
         return;
       }
 
-      const meta = shareSocketMeta.get(ws);
-      if (!meta) return;
-      const session = shareSessions.get(meta.code);
-      if (!session) return;
-      const target = meta.role === 'sender' ? session.receiverSocket : session.senderSocket;
+      if (type === 'share:resume') {
+        const code = normalizeQrShareCode(String(msg.code || ''));
+        const role: SharePeerRole | null =
+          msg.role === 'sender' ? 'sender' : msg.role === 'receiver' ? 'receiver' : null;
+        const token = String(msg.token || '');
+        const afterSeq = Math.max(0, Math.floor(Number(msg.after || 0) || 0));
+        const room = getShareRoom(code);
+        if (!room || !role || !verifyRoomParticipant(room, role, token)) {
+          sendJson(ws, {
+            type: 'share:error',
+            message: 'Share session expired or was closed.',
+          });
+          return;
+        }
+        const sockets = getOrCreateRoomSockets(room.code);
+        clearShareGraceTimer(room.code, role);
+        if (role === 'sender') sockets.senderWs = ws;
+        else sockets.receiverWs = ws;
+        shareSocketMeta.set(ws, { code: room.code, role, alive: true });
+
+        const { items } = drainShareInbox(room, role, afterSeq);
+        for (const item of items) {
+          if (item.kind === 'json') {
+            sendJson(ws, item.data);
+          } else if (item.kind === 'bin' && typeof item.data === 'string') {
+            const bytes = base64ToUint8(item.data);
+            ws.send(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
+              binary: true,
+            });
+          }
+        }
+        return;
+      }
+
+      if (!activeMeta) return;
+      const targetRole: SharePeerRole = activeMeta.role === 'sender' ? 'receiver' : 'sender';
 
       if (
         type === 'share:signal' ||
@@ -1113,19 +1431,17 @@ async function startServer() {
         type === 'share:complete' ||
         type === 'share:error'
       ) {
-        if (target && target.readyState === WebSocket.OPEN) {
-          target.send(JSON.stringify(msg));
-        }
+        deliverShareJson(activeMeta.code, targetRole, msg);
         return;
       }
 
       if (type === 'share:leave') {
-        cleanupShareSocket(ws);
+        detachShareSocket(ws, true);
       }
     });
 
     ws.on('close', () => {
-      cleanupShareSocket(ws);
+      detachShareSocket(ws, false);
     });
   });
 

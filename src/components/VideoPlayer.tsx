@@ -29,6 +29,7 @@ import {
   getFullscreenElement,
   isPortraitViewport,
   isTouchMobileViewport,
+  lockLandscapeOrientation,
   shouldUseCssLandscapeRotation,
   unlockScreenOrientation,
 } from '../utils/fullscreenLandscape';
@@ -219,6 +220,7 @@ export function VideoPlayer({
   const hlsRef = useRef<Hls | null>(null);
   const localHideControlsTimerRef = useRef<number | null>(null);
   const localOrientationLockedRef = useRef<boolean>(false);
+  const localOrientationRetryRef = useRef<boolean>(false);
   const lastPointerTypeRef = useRef<string>('mouse');
   const retryCountsRef = useRef<{ network: number; media: number }>({ network: 0, media: 0 });
   const initialSeekDoneRef = useRef<string | null>(null);
@@ -259,9 +261,12 @@ export function VideoPlayer({
   const [qualityOptions, setQualityOptions] = useState<QualityLevelOption[]>([]);
   const [selectedQualityIndex, setSelectedQualityIndex] = useState<number>(-1);
   const [localPlaying, setLocalPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
   const [localTime, setLocalTime] = useState(0);
   const [localDuration, setLocalDuration] = useState(0);
   const [isLocalScrubbing, setIsLocalScrubbing] = useState(false);
+  const isLocalScrubbingRef = useRef(false);
+  const localScrubTargetRef = useRef(0);
   const [localScrubTime, setLocalScrubTime] = useState(0);
   const [localVolume, setLocalVolume] = useState(0.85);
   const [localMuted, setLocalMuted] = useState(false);
@@ -269,6 +274,12 @@ export function VideoPlayer({
   const [localFullscreen, setLocalFullscreen] = useState(false);
   const [localPseudoFullscreen, setLocalPseudoFullscreen] = useState(false);
   const [localCssRotated, setLocalCssRotated] = useState(false);
+  const [localViewportSize, setLocalViewportSize] = useState<{ width: number; height: number }>(
+    () => ({
+      width: typeof window !== 'undefined' ? window.innerWidth || 360 : 360,
+      height: typeof window !== 'undefined' ? window.innerHeight || 640 : 640,
+    })
+  );
   const [localControlsVisible, setLocalControlsVisible] = useState(true);
   const [localSubtitleIndex, setLocalSubtitleIndex] = useState<number>(0);
 
@@ -511,10 +522,13 @@ export function VideoPlayer({
         lowLatencyMode: false,
         startPosition: initialPositionRef.current > 1 ? initialPositionRef.current : -1,
         startFragPrefetch: true,
-        backBufferLength: 60,
-        maxBufferLength: 45,
-        maxMaxBufferLength: 90,
-        nudgeMaxRetry: 5,
+        backBufferLength: 20,
+        maxBufferLength: 24,
+        maxMaxBufferLength: 45,
+        maxBufferSize: 35 * 1000 * 1000,
+        maxBufferHole: 0.5,
+        nudgeOffset: 0.2,
+        nudgeMaxRetry: 8,
       });
       hlsRef.current = hls;
 
@@ -680,10 +694,20 @@ export function VideoPlayer({
         lowLatencyMode: false,
         startPosition: initialPositionRef.current > 1 ? initialPositionRef.current : 0,
         startFragPrefetch: true,
-        backBufferLength: 60,
-        maxBufferLength: 45,
-        maxMaxBufferLength: 90,
-        nudgeMaxRetry: 5,
+        capLevelToPlayerSize: true,
+        backBufferLength: 15,
+        maxBufferLength: 20,
+        maxMaxBufferLength: 40,
+        maxBufferSize: 35 * 1000 * 1000,
+        maxBufferHole: 0.5,
+        nudgeOffset: 0.2,
+        nudgeMaxRetry: 8,
+        maxFragLookUpTolerance: 0.25,
+        fragLoadingTimeOut: 12000,
+        manifestLoadingTimeOut: 10000,
+        levelLoadingTimeOut: 10000,
+        fragLoadingMaxRetry: 4,
+        fragLoadingRetryDelay: 350,
       });
       hlsRef.current = hls;
 
@@ -714,15 +738,23 @@ export function VideoPlayer({
         setQualityOptions(mapped);
         onQualityLevelsChangeRef.current?.(mapped);
 
-        const targetQualityLabel =
-          preferredQuality && preferredQuality !== 'auto' ? preferredQuality : '720p';
-        const initialMatch =
-          mapped.find((opt) => opt.label.toLowerCase() === targetQualityLabel.toLowerCase()) ||
-          mapped[0];
-        const startLevel = initialMatch ? initialMatch.levelIndex : -1;
-        setSelectedQualityIndex(startLevel);
-        if (startLevel >= 0) {
-          hls.currentLevel = startLevel;
+        if (preferredQuality && preferredQuality !== 'auto') {
+          const initialMatch =
+            mapped.find((opt) => opt.label.toLowerCase() === preferredQuality.toLowerCase()) ||
+            mapped[0];
+          const explicitLevel = initialMatch ? initialMatch.levelIndex : -1;
+          setSelectedQualityIndex(explicitLevel);
+          if (explicitLevel >= 0) {
+            hls.currentLevel = explicitLevel;
+          }
+        } else {
+          // Adaptive bitrate mode: start cleanly near 720p but adapt down smoothly to prevent lag
+          const hintMatch = mapped.find((opt) => opt.label.toLowerCase() === '720p');
+          if (hintMatch) {
+            hls.startLevel = hintMatch.levelIndex;
+          }
+          hls.currentLevel = -1;
+          setSelectedQualityIndex(-1);
         }
         selectHlsAudioTrack(hls, audioTrack);
         tryPlayOnlineHls();
@@ -741,13 +773,21 @@ export function VideoPlayer({
       video.addEventListener('canplay', tryPlayOnlineHls);
 
       hls.on(Hls.Events.ERROR, (_evt, data) => {
-        if (!data.fatal) return;
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && retryCountsRef.current.network < 1) {
+        if (!data.fatal) {
+          if (
+            data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR ||
+            data.details === Hls.ErrorDetails.BUFFER_NUDGE_ON_STALL
+          ) {
+            hls.startLoad();
+          }
+          return;
+        }
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && retryCountsRef.current.network < 2) {
           retryCountsRef.current.network += 1;
           hls.startLoad();
           return;
         }
-        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && retryCountsRef.current.media < 1) {
+        if (data.type === Hls.ErrorTypes.MEDIA_ERROR && retryCountsRef.current.media < 2) {
           retryCountsRef.current.media += 1;
           hls.recoverMediaError();
           return;
@@ -869,14 +909,22 @@ export function VideoPlayer({
       }
     };
 
-    const targetQualityLabel =
-      preferredQuality && preferredQuality !== 'auto' ? preferredQuality : '720p';
+    if (!preferredQuality || preferredQuality === 'auto') {
+      if (hls.currentLevel !== -1) {
+        hls.currentLevel = -1;
+        setSelectedQualityIndex(-1);
+        restorePositionIfNeeded();
+      }
+      return;
+    }
+
     const matched =
       qualityOptions.find(
-        (opt) => opt.label.toLowerCase() === targetQualityLabel.toLowerCase()
+        (opt) => opt.label.toLowerCase() === preferredQuality.toLowerCase()
       ) || qualityOptions[0];
     if (matched && hls.currentLevel !== matched.levelIndex) {
       hls.currentLevel = matched.levelIndex;
+      hls.nextLevel = matched.levelIndex;
       setSelectedQualityIndex(matched.levelIndex);
       restorePositionIfNeeded();
     }
@@ -968,15 +1016,36 @@ export function VideoPlayer({
   useEffect(() => {
     if (controlsMode !== 'custom') return;
     const syncOrientationAndFullscreen = () => {
+      const vpWidth = typeof window !== 'undefined' ? window.innerWidth || 360 : 360;
+      const vpHeight = typeof window !== 'undefined' ? window.innerHeight || 640 : 640;
+      setLocalViewportSize({ width: vpWidth, height: vpHeight });
+
       const nativeFs = Boolean(getFullscreenElement());
       const active = nativeFs || localPseudoFullscreen;
       setLocalFullscreen(active);
       if (!active) {
         localOrientationLockedRef.current = false;
+        localOrientationRetryRef.current = false;
         setLocalCssRotated(false);
         unlockScreenOrientation();
         return;
       }
+
+      if (
+        nativeFs &&
+        !localOrientationLockedRef.current &&
+        !localOrientationRetryRef.current &&
+        isTouchMobileViewport()
+      ) {
+        localOrientationRetryRef.current = true;
+        void lockLandscapeOrientation().then((locked) => {
+          if (locked && getFullscreenElement()) {
+            localOrientationLockedRef.current = true;
+            setLocalCssRotated(false);
+          }
+        });
+      }
+
       setLocalCssRotated(
         shouldUseCssLandscapeRotation({
           isFullscreen: active,
@@ -987,18 +1056,37 @@ export function VideoPlayer({
       );
     };
 
+    const onFullscreenError = () => {
+      const vpWidth = typeof window !== 'undefined' ? window.innerWidth || 360 : 360;
+      const vpHeight = typeof window !== 'undefined' ? window.innerHeight || 640 : 640;
+      setLocalViewportSize({ width: vpWidth, height: vpHeight });
+      setLocalPseudoFullscreen(true);
+      setLocalFullscreen(true);
+      setLocalCssRotated(
+        shouldUseCssLandscapeRotation({
+          isFullscreen: true,
+          isMobile: isTouchMobileViewport(),
+          isPortrait: isPortraitViewport(),
+          orientationLocked: false,
+        })
+      );
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && localPseudoFullscreen) {
         setLocalPseudoFullscreen(false);
         setLocalFullscreen(false);
         setLocalCssRotated(false);
         localOrientationLockedRef.current = false;
+        localOrientationRetryRef.current = false;
         void exitLandscapeFullscreen();
       }
     };
 
     document.addEventListener('fullscreenchange', syncOrientationAndFullscreen);
     document.addEventListener('webkitfullscreenchange', syncOrientationAndFullscreen);
+    document.addEventListener('fullscreenerror', onFullscreenError);
+    document.addEventListener('webkitfullscreenerror', onFullscreenError);
     window.addEventListener('resize', syncOrientationAndFullscreen);
     window.addEventListener('orientationchange', syncOrientationAndFullscreen);
     window.addEventListener('keydown', onKeyDown);
@@ -1006,6 +1094,8 @@ export function VideoPlayer({
     return () => {
       document.removeEventListener('fullscreenchange', syncOrientationAndFullscreen);
       document.removeEventListener('webkitfullscreenchange', syncOrientationAndFullscreen);
+      document.removeEventListener('fullscreenerror', onFullscreenError);
+      document.removeEventListener('webkitfullscreenerror', onFullscreenError);
       window.removeEventListener('resize', syncOrientationAndFullscreen);
       window.removeEventListener('orientationchange', syncOrientationAndFullscreen);
       window.removeEventListener('keydown', onKeyDown);
@@ -1084,6 +1174,11 @@ export function VideoPlayer({
     const el = wrapperRef.current;
     if (!el) return;
     if (!localFullscreen && !getFullscreenElement()) {
+      setLocalViewportSize({
+        width: typeof window !== 'undefined' ? window.innerWidth || 360 : 360,
+        height: typeof window !== 'undefined' ? window.innerHeight || 640 : 640,
+      });
+      localOrientationRetryRef.current = false;
       const result = await enterLandscapeFullscreen(el);
       localOrientationLockedRef.current = result.orientationLocked;
       setLocalPseudoFullscreen(result.mode === 'pseudo-landscape');
@@ -1095,12 +1190,18 @@ export function VideoPlayer({
       setLocalFullscreen(false);
       setLocalCssRotated(false);
       localOrientationLockedRef.current = false;
+      localOrientationRetryRef.current = false;
       await exitLandscapeFullscreen();
       revealLocalControls();
     }
   };
 
-  const seekLocalFromPointer = (clientX: number, clientY: number, targetEl: HTMLElement) => {
+  const seekLocalFromPointer = (
+    clientX: number,
+    clientY: number,
+    targetEl: HTMLElement,
+    commitSeek: boolean
+  ) => {
     if (localDuration <= 0) return;
     const rect = targetEl.getBoundingClientRect();
     const ratio = computeRotatedSeekRatio({
@@ -1110,9 +1211,10 @@ export function VideoPlayer({
       isCssRotated: localCssRotated,
     });
     const nextTime = Math.max(0, Math.min(localDuration, ratio * localDuration));
+    localScrubTargetRef.current = nextTime;
     setLocalScrubTime(nextTime);
     setLocalTime(nextTime);
-    if (localVideoRef.current && Number.isFinite(nextTime)) {
+    if (commitSeek && localVideoRef.current && Number.isFinite(nextTime)) {
       try {
         localVideoRef.current.currentTime = nextTime;
       } catch {
@@ -1128,27 +1230,53 @@ export function VideoPlayer({
   const hideCursor =
     controlsMode === 'custom' && localFullscreen && localPlaying && !localControlsVisible;
 
-  const wrapperClassName = localPseudoFullscreen
-    ? 'fixed inset-0 z-[100] w-screen h-[100dvh] bg-black overflow-hidden select-none'
-    : fillContainer || localFullscreen
-      ? 'relative w-full h-full bg-black overflow-hidden select-none'
+  const isLocalFsActive = localPseudoFullscreen || localFullscreen;
+  const wrapperClassName = isLocalFsActive
+    ? 'sora-player-fullscreen-root fixed inset-0 z-[100] w-full h-full bg-black overflow-hidden select-none'
+    : fillContainer
+      ? 'relative w-full h-full bg-transparent overflow-hidden select-none'
       : 'relative w-full aspect-video bg-black overflow-hidden select-none';
+
+  const wrapperStyle: React.CSSProperties | undefined = isLocalFsActive
+    ? {
+        position: 'fixed',
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        width: '100%',
+        height: '100%',
+      }
+    : fillContainer
+      ? {
+          position: 'relative',
+          width: '100%',
+          height: '100%',
+        }
+      : undefined;
 
   const stageStyle: React.CSSProperties | undefined = localCssRotated
     ? {
-        position: 'fixed',
+        position: 'absolute',
         top: '50%',
         left: '50%',
-        width: '100dvh',
-        height: '100dvw',
+        width: `${Math.max(localViewportSize.width, localViewportSize.height, 320)}px`,
+        height: `${Math.min(localViewportSize.width, localViewportSize.height) || 320}px`,
         transform: 'translate(-50%, -50%) rotate(90deg)',
         transformOrigin: 'center center',
       }
-    : undefined;
+    : fillContainer || isLocalFsActive
+      ? {
+          position: 'relative',
+          width: '100%',
+          height: '100%',
+        }
+      : undefined;
 
   return (
     <div
       ref={wrapperRef}
+      style={wrapperStyle}
       onPointerDown={(e) => {
         lastPointerTypeRef.current = e.pointerType || 'mouse';
         if (controlsMode === 'custom' && localControlsVisible) {
@@ -1169,14 +1297,25 @@ export function VideoPlayer({
     >
       <div
         style={stageStyle}
-        className={localCssRotated ? 'bg-black overflow-hidden' : 'relative w-full h-full bg-black'}
+        className={
+          localCssRotated || fillContainer || isLocalFsActive
+            ? 'relative w-full h-full bg-transparent'
+            : 'relative w-full h-full bg-black'
+        }
       >
       <video
         ref={setCombinedVideoRef}
         poster={poster}
         playsInline
         crossOrigin="anonymous"
-        style={videoBrightness !== 1 ? { filter: `brightness(${videoBrightness})` } : undefined}
+        style={
+          videoBrightness !== 1 || fillContainer || isLocalFsActive
+            ? {
+                ...(videoBrightness !== 1 ? { filter: `brightness(${videoBrightness})` } : {}),
+                ...(fillContainer || isLocalFsActive ? { width: '100%', height: '100%' } : {}),
+              }
+            : undefined
+        }
         onClick={disableInternalClick ? undefined : handleVideoClick}
         onLoadedMetadata={(e) => {
           if (Number.isFinite(e.currentTarget.duration)) {
@@ -1191,7 +1330,7 @@ export function VideoPlayer({
           onDurationChange?.(e);
         }}
         onTimeUpdate={(e) => {
-          if (!isLocalScrubbing) {
+          if (!isLocalScrubbingRef.current) {
             setLocalTime(e.currentTarget.currentTime);
           }
           onTimeUpdate?.(e);
@@ -1200,19 +1339,35 @@ export function VideoPlayer({
           setLocalPlaying(true);
           onPlay?.(e);
         }}
+        onPlaying={() => {
+          setLocalPlaying(true);
+          setIsBuffering(false);
+        }}
+        onWaiting={() => {
+          setIsBuffering(true);
+        }}
+        onSeeking={() => {
+          setIsBuffering(true);
+        }}
+        onCanPlay={() => {
+          setIsBuffering(false);
+        }}
         onPause={(e) => {
           setLocalPlaying(false);
+          setIsBuffering(false);
           onPause?.(e);
         }}
         onSeeked={(e) => {
+          setIsBuffering(false);
           setLocalTime(e.currentTarget.currentTime);
           onSeeked?.(e);
         }}
         onEnded={(e) => {
           setLocalPlaying(false);
+          setIsBuffering(false);
           onEnded?.(e);
         }}
-        className="w-full h-full object-contain bg-black cursor-pointer"
+        className="w-full h-full object-contain bg-transparent cursor-pointer"
       >
         {proxiedSubtitles.map((sub, idx) => (
           <track
@@ -1246,39 +1401,14 @@ export function VideoPlayer({
         </button>
       )}
 
-      {/* Centered Play Button when paused and ready */}
-      {!loadingStream && !playerError && !localPlaying && (
-        disableInternalClick ? (
-          <button
-            type="button"
-            aria-label="Play video"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              handleCenterPlayClick();
-            }}
-            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-madder-600/90 hover:bg-madder-500 text-white flex items-center justify-center shadow-2xl transition-transform hover:scale-105 cursor-pointer border-0"
-          >
-            <Play className="w-7 h-7 sm:w-8 sm:h-8 fill-current ml-1" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            aria-label="Play video"
-            onClick={handleCenterPlayClick}
-            className="absolute inset-0 z-10 flex items-center justify-center bg-black/25 hover:bg-black/35 transition-colors cursor-pointer border-0"
-          >
-            <span className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-madder-600/90 hover:bg-madder-500 text-white flex items-center justify-center shadow-2xl transition-transform hover:scale-105">
-              <Play className="w-7 h-7 sm:w-8 sm:h-8 fill-current ml-1" />
-            </span>
-          </button>
-        )
-      )}
-
-      {/* Minimal Loading State */}
-      {loadingStream && !playerError && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#0A0F0D]/85 pointer-events-none">
-          {poster && (
+      {/* Minimal Loading / Seek Buffering Indicator */}
+      {(loadingStream || isBuffering) && !playerError && (
+        <div
+          className={`absolute inset-0 z-20 flex items-center justify-center pointer-events-none ${
+            loadingStream ? 'bg-[#0A0F0D]/85' : 'bg-black/25'
+          }`}
+        >
+          {loadingStream && poster && (
             <img
               src={poster}
               alt=""
@@ -1347,18 +1477,26 @@ export function VideoPlayer({
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   e.currentTarget.setPointerCapture?.(e.pointerId);
+                  isLocalScrubbingRef.current = true;
                   setIsLocalScrubbing(true);
-                  seekLocalFromPointer(e.clientX, e.clientY, e.currentTarget);
+                  seekLocalFromPointer(e.clientX, e.clientY, e.currentTarget, false);
                 }}
                 onPointerMove={(e) => {
-                  if (!isLocalScrubbing) return;
-                  seekLocalFromPointer(e.clientX, e.clientY, e.currentTarget);
+                  if (!isLocalScrubbingRef.current) return;
+                  seekLocalFromPointer(e.clientX, e.clientY, e.currentTarget, false);
                 }}
                 onPointerUp={(e) => {
                   e.currentTarget.releasePointerCapture?.(e.pointerId);
+                  if (isLocalScrubbingRef.current) {
+                    isLocalScrubbingRef.current = false;
+                    setIsLocalScrubbing(false);
+                    seekLocalFromPointer(e.clientX, e.clientY, e.currentTarget, true);
+                  }
+                }}
+                onPointerCancel={() => {
+                  isLocalScrubbingRef.current = false;
                   setIsLocalScrubbing(false);
                 }}
-                onPointerCancel={() => setIsLocalScrubbing(false)}
                 className="relative w-full h-5 flex items-center cursor-pointer touch-none"
               >
                 <div className="w-full h-1.5 rounded-full bg-white/25 overflow-hidden">
@@ -1381,14 +1519,17 @@ export function VideoPlayer({
                 step={0.1}
                 value={Math.min(displayedLocalTime, localDuration || 1)}
                 onPointerDown={() => {
+                  isLocalScrubbingRef.current = true;
+                  localScrubTargetRef.current = localTime;
                   setIsLocalScrubbing(true);
                   setLocalScrubTime(localTime);
                 }}
                 onChange={(e) => {
                   const t = Number(e.target.value);
+                  localScrubTargetRef.current = t;
                   setLocalScrubTime(t);
                   setLocalTime(t);
-                  if (localVideoRef.current && Number.isFinite(t)) {
+                  if (!isLocalScrubbingRef.current && localVideoRef.current && Number.isFinite(t)) {
                     try {
                       localVideoRef.current.currentTime = t;
                     } catch {
@@ -1396,8 +1537,36 @@ export function VideoPlayer({
                     }
                   }
                 }}
-                onPointerUp={() => setIsLocalScrubbing(false)}
-                onBlur={() => setIsLocalScrubbing(false)}
+                onPointerUp={() => {
+                  if (isLocalScrubbingRef.current) {
+                    isLocalScrubbingRef.current = false;
+                    setIsLocalScrubbing(false);
+                    if (localVideoRef.current && Number.isFinite(localScrubTargetRef.current)) {
+                      try {
+                        localVideoRef.current.currentTime = localScrubTargetRef.current;
+                      } catch {
+                        // ignore
+                      }
+                    }
+                  }
+                }}
+                onTouchEnd={() => {
+                  if (isLocalScrubbingRef.current) {
+                    isLocalScrubbingRef.current = false;
+                    setIsLocalScrubbing(false);
+                    if (localVideoRef.current && Number.isFinite(localScrubTargetRef.current)) {
+                      try {
+                        localVideoRef.current.currentTime = localScrubTargetRef.current;
+                      } catch {
+                        // ignore
+                      }
+                    }
+                  }
+                }}
+                onBlur={() => {
+                  isLocalScrubbingRef.current = false;
+                  setIsLocalScrubbing(false);
+                }}
                 style={{
                   background: `linear-gradient(to right, #10B981 ${progressPct}%, rgba(255,255,255,0.22) ${progressPct}%)`,
                 }}

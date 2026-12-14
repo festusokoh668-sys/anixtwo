@@ -55,6 +55,7 @@ import {
   getFullscreenElement,
   isPortraitViewport,
   isTouchMobileViewport,
+  lockLandscapeOrientation,
   shouldUseCssLandscapeRotation,
   unlockScreenOrientation,
 } from '../utils/fullscreenLandscape';
@@ -342,6 +343,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
   const playerStageRef = useRef<HTMLDivElement>(null);
   const hideControlsTimer = useRef<number | null>(null);
   const orientationLockedRef = useRef<boolean>(false);
+  const orientationRetryAttemptedRef = useRef<boolean>(false);
   const isPlayingRef = useRef<boolean>(false);
   const isScrubbingRef = useRef<boolean>(false);
   const lastPointerTypeRef = useRef<string>('mouse');
@@ -369,7 +371,11 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
   const activeSwipeZoneRef = useRef<MobileSwipeZone | null>(null);
   const seekFeedbackTimerRef = useRef<number | null>(null);
   const seekAccumulateRef = useRef<number>(0);
-  const playPauseBadgeTimerRef = useRef<number | null>(null);
+  const latestScrubTargetRef = useRef<number>(0);
+  const lastUiSecondRef = useRef<number>(-1);
+  const pendingIncrementalTargetRef = useRef<number | null>(null);
+  const incrementalSeekCommitTimerRef = useRef<number | null>(null);
+  const remoteSeekSyncTimerRef = useRef<number | null>(null);
   const swipeHudTimerRef = useRef<number | null>(null);
   const swipeHudFadeTimerRef = useRef<number | null>(null);
   const lastTouchTapRef = useRef<{ time: number; zone: DesktopClickZone } | null>(null);
@@ -454,10 +460,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
   const [brightness, setBrightness] = useState(DEFAULT_BRIGHTNESS);
   const [playbackRate, setPlaybackRate] = useState(1);
   const [isHoldSpeedActive, setIsHoldSpeedActive] = useState(false);
-  const [playPauseBadge, setPlayPauseBadge] = useState<{
-    kind: 'play' | 'pause';
-    nonce: number;
-  } | null>(null);
+  const [isDirectBuffering, setIsDirectBuffering] = useState(false);
   const [seekFeedback, setSeekFeedback] = useState<{
     direction: 'left' | 'right';
     totalSeconds: number;
@@ -528,6 +531,10 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
   const [cssLandscapeRotated, setCssLandscapeRotated] = useState(false);
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth || 360 : 360,
+    height: typeof window !== 'undefined' ? window.innerHeight || 640 : 640,
+  }));
   const [controlsVisible, setControlsVisible] = useState(true);
   const [nextCountdown, setNextCountdown] = useState<number | null>(null);
   const [nextCardDismissed, setNextCardDismissed] = useState(false);
@@ -1023,18 +1030,29 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     setEndCardDismissed(false);
     setEpisodeEnded(false);
     setVideoLoadFailed(false);
+    setIsDirectBuffering(false);
     setSeekFeedback(null);
-    setPlayPauseBadge(null);
     setAutoplayMutedBanner(false);
     setIsHoldSpeedActive(false);
     isHoldSpeedActiveRef.current = false;
     autoPlayNextEpisodeRef.current = true;
     lastSavedSecRef.current = -1;
+    lastUiSecondRef.current = -1;
+    pendingIncrementalTargetRef.current = null;
+    if (incrementalSeekCommitTimerRef.current !== null) {
+      window.clearTimeout(incrementalSeekCommitTimerRef.current);
+      incrementalSeekCommitTimerRef.current = null;
+    }
+    if (remoteSeekSyncTimerRef.current !== null) {
+      window.clearTimeout(remoteSeekSyncTimerRef.current);
+      remoteSeekSyncTimerRef.current = null;
+    }
     restoredPositionRef.current = null;
     userHasSeekedRef.current = false;
     pendingQualitySwitchRef.current = null;
     setPendingTrackSwitch(null);
     if (episode) {
+      lastUiSecondRef.current = Math.floor(resumeTargetRef.current);
       setCurrentTime(resumeTargetRef.current);
       setDuration(episode.durationSeconds);
       if (videoRef.current && resumeTargetRef.current <= 1) {
@@ -1224,15 +1242,35 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
   // Fullscreen, orientation, and resize synchronization
   useEffect(() => {
     const syncFullscreenAndOrientation = () => {
+      const vpWidth = typeof window !== 'undefined' ? window.innerWidth || 360 : 360;
+      const vpHeight = typeof window !== 'undefined' ? window.innerHeight || 640 : 640;
+      setViewportSize({ width: vpWidth, height: vpHeight });
+
       const nativeFs = Boolean(getFullscreenElement());
       const active = nativeFs || pseudoFullscreen;
       setIsFullscreen(active);
 
       if (!active) {
         orientationLockedRef.current = false;
+        orientationRetryAttemptedRef.current = false;
         setCssLandscapeRotated(false);
         unlockScreenOrientation();
         return;
+      }
+
+      if (
+        nativeFs &&
+        !orientationLockedRef.current &&
+        !orientationRetryAttemptedRef.current &&
+        isTouchMobileViewport()
+      ) {
+        orientationRetryAttemptedRef.current = true;
+        void lockLandscapeOrientation().then((locked) => {
+          if (locked && getFullscreenElement()) {
+            orientationLockedRef.current = true;
+            setCssLandscapeRotated(false);
+          }
+        });
       }
 
       setCssLandscapeRotated(
@@ -1245,18 +1283,37 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       );
     };
 
+    const handleFullscreenError = () => {
+      const vpWidth = typeof window !== 'undefined' ? window.innerWidth || 360 : 360;
+      const vpHeight = typeof window !== 'undefined' ? window.innerHeight || 640 : 640;
+      setViewportSize({ width: vpWidth, height: vpHeight });
+      setPseudoFullscreen(true);
+      setIsFullscreen(true);
+      setCssLandscapeRotated(
+        shouldUseCssLandscapeRotation({
+          isFullscreen: true,
+          isMobile: isTouchMobileViewport(),
+          isPortrait: isPortraitViewport(),
+          orientationLocked: false,
+        })
+      );
+    };
+
     const handleEscapeKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && pseudoFullscreen) {
         setPseudoFullscreen(false);
         setIsFullscreen(false);
         setCssLandscapeRotated(false);
         orientationLockedRef.current = false;
+        orientationRetryAttemptedRef.current = false;
         void exitLandscapeFullscreen();
       }
     };
 
     document.addEventListener('fullscreenchange', syncFullscreenAndOrientation);
     document.addEventListener('webkitfullscreenchange', syncFullscreenAndOrientation);
+    document.addEventListener('fullscreenerror', handleFullscreenError);
+    document.addEventListener('webkitfullscreenerror', handleFullscreenError);
     window.addEventListener('resize', syncFullscreenAndOrientation);
     window.addEventListener('orientationchange', syncFullscreenAndOrientation);
     window.addEventListener('keydown', handleEscapeKey);
@@ -1264,6 +1321,8 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     return () => {
       document.removeEventListener('fullscreenchange', syncFullscreenAndOrientation);
       document.removeEventListener('webkitfullscreenchange', syncFullscreenAndOrientation);
+      document.removeEventListener('fullscreenerror', handleFullscreenError);
+      document.removeEventListener('webkitfullscreenerror', handleFullscreenError);
       window.removeEventListener('resize', syncFullscreenAndOrientation);
       window.removeEventListener('orientationchange', syncFullscreenAndOrientation);
       window.removeEventListener('keydown', handleEscapeKey);
@@ -1348,25 +1407,6 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     }
   }, [enforceGuestWatchGate]);
 
-  const triggerPlayPauseBadge = useCallback((kind: 'play' | 'pause') => {
-    if (playPauseBadgeTimerRef.current !== null) {
-      window.clearTimeout(playPauseBadgeTimerRef.current);
-    }
-    setPlayPauseBadge({ kind, nonce: Date.now() });
-    playPauseBadgeTimerRef.current = window.setTimeout(() => {
-      setPlayPauseBadge(null);
-      playPauseBadgeTimerRef.current = null;
-    }, 680);
-  }, []);
-
-  const togglePlayWithFeedback = useCallback(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    const willPlay = v.paused;
-    togglePlay();
-    triggerPlayPauseBadge(willPlay ? 'play' : 'pause');
-  }, [togglePlay, triggerPlayPauseBadge]);
-
   const stopHoldSpeed = useCallback(() => {
     if (holdTimerRef.current !== null) {
       window.clearTimeout(holdTimerRef.current);
@@ -1395,8 +1435,12 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       window.removeEventListener('blur', handleBlur);
       stopHoldSpeed();
       if (seekFeedbackTimerRef.current !== null) window.clearTimeout(seekFeedbackTimerRef.current);
-      if (playPauseBadgeTimerRef.current !== null)
-        window.clearTimeout(playPauseBadgeTimerRef.current);
+      if (incrementalSeekCommitTimerRef.current !== null) {
+        window.clearTimeout(incrementalSeekCommitTimerRef.current);
+      }
+      if (remoteSeekSyncTimerRef.current !== null) {
+        window.clearTimeout(remoteSeekSyncTimerRef.current);
+      }
       if (swipeHudTimerRef.current !== null) window.clearTimeout(swipeHudTimerRef.current);
       if (swipeHudFadeTimerRef.current !== null)
         window.clearTimeout(swipeHudFadeTimerRef.current);
@@ -1409,19 +1453,46 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       const v = videoRef.current;
       if (!v) return;
       const effectiveDur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : duration;
+      const baseTime =
+        pendingIncrementalTargetRef.current !== null
+          ? pendingIncrementalTargetRef.current
+          : v.currentTime;
       const target = Math.max(
         0,
-        Math.min(effectiveDur > 0 ? effectiveDur : v.currentTime + deltaSeconds, v.currentTime + deltaSeconds)
+        Math.min(
+          effectiveDur > 0 ? effectiveDur : baseTime + deltaSeconds,
+          baseTime + deltaSeconds
+        )
       );
-      if (enforceGuestWatchGate(v, target)) return;
-      userHasSeekedRef.current = true;
-      try {
-        v.currentTime = target;
-      } catch {
+      if (enforceGuestWatchGate(v, target)) {
+        pendingIncrementalTargetRef.current = null;
+        if (incrementalSeekCommitTimerRef.current !== null) {
+          window.clearTimeout(incrementalSeekCommitTimerRef.current);
+          incrementalSeekCommitTimerRef.current = null;
+        }
         return;
       }
+      userHasSeekedRef.current = true;
+      pendingIncrementalTargetRef.current = target;
+      lastUiSecondRef.current = Math.floor(target);
       setCurrentTime(target);
       setEpisodeEnded(false);
+
+      if (incrementalSeekCommitTimerRef.current !== null) {
+        window.clearTimeout(incrementalSeekCommitTimerRef.current);
+      }
+      incrementalSeekCommitTimerRef.current = window.setTimeout(() => {
+        incrementalSeekCommitTimerRef.current = null;
+        const commitTarget = pendingIncrementalTargetRef.current;
+        pendingIncrementalTargetRef.current = null;
+        const el = videoRef.current;
+        if (!el || commitTarget === null) return;
+        try {
+          el.currentTime = commitTarget;
+        } catch {
+          // ignore if metadata not yet seekable
+        }
+      }, 140);
 
       const nextTotal = accumulateSeekDelta(seekAccumulateRef.current, deltaSeconds);
       seekAccumulateRef.current = nextTotal;
@@ -1446,7 +1517,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     (isTouch: boolean) => {
       if (isTouch || isFullscreen) {
         if (!isPlayingRef.current) {
-          togglePlayWithFeedback();
+          togglePlay();
           return;
         }
         if (!controlsVisible) {
@@ -1457,10 +1528,10 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
         }
         return;
       }
-      togglePlayWithFeedback();
+      togglePlay();
       revealControls();
     },
-    [isFullscreen, controlsVisible, togglePlayWithFeedback, revealControls, clearHideControlsTimer]
+    [isFullscreen, controlsVisible, togglePlay, revealControls, clearHideControlsTimer]
   );
 
   const toggleMute = useCallback(() => {
@@ -1478,6 +1549,11 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     if (!container) return;
 
     if (!isFullscreen && !getFullscreenElement()) {
+      setViewportSize({
+        width: typeof window !== 'undefined' ? window.innerWidth || 360 : 360,
+        height: typeof window !== 'undefined' ? window.innerHeight || 640 : 640,
+      });
+      orientationRetryAttemptedRef.current = false;
       const result = await enterLandscapeFullscreen(container);
       orientationLockedRef.current = result.orientationLocked;
       setPseudoFullscreen(result.mode === 'pseudo-landscape');
@@ -1489,13 +1565,14 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       setIsFullscreen(false);
       setCssLandscapeRotated(false);
       orientationLockedRef.current = false;
+      orientationRetryAttemptedRef.current = false;
       await exitLandscapeFullscreen();
       revealControls();
     }
   }, [isFullscreen, revealControls]);
 
   const seekFromPointer = useCallback(
-    (clientX: number, clientY: number, targetEl: HTMLElement) => {
+    (clientX: number, clientY: number, targetEl: HTMLElement, commitSeek = false) => {
       if (duration <= 0) return;
       const rect = targetEl.getBoundingClientRect();
       const ratio = computeRotatedSeekRatio({
@@ -1506,13 +1583,16 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       });
       const clamped = Math.max(0, Math.min(duration, ratio * duration));
       if (enforceGuestWatchGate(videoRef.current, clamped)) {
+        isScrubbingRef.current = false;
         setIsScrubbing(false);
         return;
       }
       userHasSeekedRef.current = true;
+      latestScrubTargetRef.current = clamped;
+      lastUiSecondRef.current = Math.floor(clamped);
       setScrubTime(clamped);
       setCurrentTime(clamped);
-      if (videoRef.current && Number.isFinite(clamped)) {
+      if (commitSeek && videoRef.current && Number.isFinite(clamped)) {
         try {
           videoRef.current.currentTime = clamped;
         } catch {
@@ -1734,7 +1814,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
           window.clearTimeout(singleTapTimerRef.current);
           singleTapTimerRef.current = null;
         }
-        togglePlayWithFeedback();
+        togglePlay();
         revealControls();
         return;
       }
@@ -1788,7 +1868,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       cssLandscapeRotated,
       performIncrementalSeek,
       revealControls,
-      togglePlayWithFeedback,
+      togglePlay,
     ]
   );
 
@@ -1816,7 +1896,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     const handlePlayerShortcut = (e: CustomEvent<{ command: string }>) => {
       const cmd = e.detail?.command;
       if (cmd === 'toggle_play') {
-        togglePlayWithFeedback();
+        togglePlay();
       } else if (cmd === 'seek_back') {
         performIncrementalSeek(-SEEK_STEP_SECONDS);
       } else if (cmd === 'seek_forward') {
@@ -1830,7 +1910,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
 
     window.addEventListener(PLAYER_SHORTCUT_EVENT as any, handlePlayerShortcut);
     return () => window.removeEventListener(PLAYER_SHORTCUT_EVENT as any, handlePlayerShortcut);
-  }, [togglePlayWithFeedback, performIncrementalSeek, toggleMute, toggleFullscreen]);
+  }, [togglePlay, performIncrementalSeek, toggleMute, toggleFullscreen]);
 
   const handleQualityChange = (newQuality: string) => {
     if (effectiveSource?.sourceType === 'unavailable' || videoLoadFailed) {
@@ -2946,12 +3026,23 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                   setControlsVisible(false);
                 }
               }}
-              className={`${
-                pseudoFullscreen
-                  ? 'fixed inset-0 z-[100] w-screen h-[100dvh] bg-black overflow-hidden select-none'
-                  : isFullscreen
-                    ? 'relative w-full h-full bg-black overflow-hidden select-none'
-                    : 'relative -mx-4 sm:mx-0 w-[calc(100%+2rem)] sm:w-full aspect-video rounded-none sm:rounded-2xl overflow-hidden bg-black border-y sm:border border-emerald-400/20 shadow-2xl select-none'
+              style={
+                pseudoFullscreen || isFullscreen
+                  ? {
+                      position: 'fixed',
+                      top: 0,
+                      right: 0,
+                      bottom: 0,
+                      left: 0,
+                      width: '100%',
+                      height: '100%',
+                    }
+                  : undefined
+              }
+              className={`sora-player-fullscreen-root ${
+                pseudoFullscreen || isFullscreen
+                  ? 'fixed inset-0 z-[100] w-full h-full bg-black overflow-hidden select-none'
+                  : 'relative -mx-4 sm:mx-0 w-[calc(100%+2rem)] sm:w-full aspect-video rounded-none sm:rounded-2xl overflow-hidden bg-black border-y sm:border border-emerald-400/20 shadow-2xl select-none'
               } ${isFullscreen && isPlaying && !controlsVisible ? 'cursor-none' : ''}`}
             >
               <div
@@ -2967,19 +3058,25 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                 style={
                   cssLandscapeRotated
                     ? {
-                        position: 'fixed',
+                        position: 'absolute',
                         top: '50%',
                         left: '50%',
-                        width: '100dvh',
-                        height: '100dvw',
+                        width: `${Math.max(viewportSize.width, viewportSize.height, 320)}px`,
+                        height: `${Math.min(viewportSize.width, viewportSize.height) || 320}px`,
                         transform: 'translate(-50%, -50%) rotate(90deg)',
                         transformOrigin: 'center center',
                       }
-                    : undefined
+                    : pseudoFullscreen || isFullscreen
+                      ? {
+                          position: 'relative',
+                          width: '100%',
+                          height: '100%',
+                        }
+                      : undefined
                 }
                 className={`${
-                  cssLandscapeRotated
-                    ? 'bg-black overflow-hidden'
+                  pseudoFullscreen || isFullscreen
+                    ? 'relative w-full h-full bg-transparent'
                     : 'relative w-full h-full bg-black'
                 } touch-none`}
               >
@@ -3068,7 +3165,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       }
                       isAdmin={canAccessAdminConsole}
                       onManageSource={() => setAdminModalOpen(true)}
-                      onTogglePlay={togglePlayWithFeedback}
+                      onTogglePlay={togglePlay}
                       onAutoplayMutedFallback={() => {
                         setIsMuted(true);
                         setAutoplayMutedBanner(true);
@@ -3150,8 +3247,12 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       onTimeUpdate={(e) => {
                         const v = e.currentTarget;
                         if (enforceGuestWatchGate(v, v.currentTime)) return;
-                        if (!isScrubbing) {
-                          setCurrentTime(v.currentTime);
+                        const floored = Math.floor(v.currentTime);
+                        if (!isScrubbingRef.current && pendingIncrementalTargetRef.current === null) {
+                          if (floored !== lastUiSecondRef.current) {
+                            lastUiSecondRef.current = floored;
+                            setCurrentTime(v.currentTime);
+                          }
                         }
                         if (
                           resumeTargetRef.current > 1 &&
@@ -3163,7 +3264,6 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         if (Number.isFinite(v.duration) && v.duration > 0 && Math.abs(v.duration - duration) > 1) {
                           setDuration(v.duration);
                         }
-                        const floored = Math.floor(v.currentTime);
                         if (floored > 0 && floored % 15 === 0 && floored !== lastSavedSecRef.current) {
                           lastSavedSecRef.current = floored;
                           persistProgress(v.currentTime, v.duration || episode.durationSeconds);
@@ -3195,22 +3295,29 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         });
                       }}
                       onSeeked={(e) => {
-                        if (enforceGuestWatchGate(e.currentTarget, e.currentTarget.currentTime)) return;
-                        setCurrentTime(e.currentTarget.currentTime);
+                        const seekPos = e.currentTarget.currentTime;
+                        const seekDur = e.currentTarget.duration || episode.durationSeconds;
+                        if (enforceGuestWatchGate(e.currentTarget, seekPos)) return;
+                        lastUiSecondRef.current = Math.floor(seekPos);
+                        setCurrentTime(seekPos);
                         if (
                           resumeTargetRef.current > 1 &&
-                          e.currentTarget.currentTime >= resumeTargetRef.current - 2
+                          seekPos >= resumeTargetRef.current - 2
                         ) {
                           restoredPositionRef.current = episode.id;
                         }
-                        persistProgress(
-                          e.currentTarget.currentTime,
-                          e.currentTarget.duration || episode.durationSeconds,
-                          userHasSeekedRef.current,
-                          userHasSeekedRef.current
-                        );
+                        persistProgress(seekPos, seekDur, userHasSeekedRef.current, false);
+                        if (userHasSeekedRef.current) {
+                          if (remoteSeekSyncTimerRef.current !== null) {
+                            window.clearTimeout(remoteSeekSyncTimerRef.current);
+                          }
+                          remoteSeekSyncTimerRef.current = window.setTimeout(() => {
+                            remoteSeekSyncTimerRef.current = null;
+                            persistProgress(seekPos, seekDur, true, true);
+                          }, 800);
+                        }
                         emitPartyPlayback('seek', {
-                          positionSeconds: e.currentTarget.currentTime,
+                          positionSeconds: seekPos,
                           isPlaying: !e.currentTarget.paused,
                         });
                       }}
@@ -3229,7 +3336,16 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       poster={episode.thumbnail || anime.coverImage}
                       playsInline
                       preload="auto"
-                      style={brightness !== 1 ? { filter: `brightness(${brightness})` } : undefined}
+                      style={
+                        brightness !== 1 || isFullscreen || pseudoFullscreen
+                          ? {
+                              ...(brightness !== 1 ? { filter: `brightness(${brightness})` } : {}),
+                              ...(isFullscreen || pseudoFullscreen
+                                ? { width: '100%', height: '100%' }
+                                : {}),
+                            }
+                          : undefined
+                      }
                       onLoadedMetadata={(e) => {
                         const v = e.currentTarget;
                         setDuration(v.duration || episode.durationSeconds);
@@ -3311,6 +3427,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         }
                       }}
                       onCanPlay={(e) => {
+                        setIsDirectBuffering(false);
                         const v = e.currentTarget;
                         if (!autoPlayNextEpisodeRef.current) return;
                         if (partyStateRef.current && partyStateRef.current.episodeId === episode.id) return;
@@ -3331,6 +3448,9 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           });
                         }
                       }}
+                      onWaiting={() => setIsDirectBuffering(true)}
+                      onSeeking={() => setIsDirectBuffering(true)}
+                      onPlaying={() => setIsDirectBuffering(false)}
                       onDurationChange={(e) => {
                         if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
                           setDuration(e.currentTarget.duration);
@@ -3339,8 +3459,12 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       onTimeUpdate={(e) => {
                         const v = e.currentTarget;
                         if (enforceGuestWatchGate(v, v.currentTime)) return;
-                        if (!isScrubbing) {
-                          setCurrentTime(v.currentTime);
+                        const floored = Math.floor(v.currentTime);
+                        if (!isScrubbingRef.current && pendingIncrementalTargetRef.current === null) {
+                          if (floored !== lastUiSecondRef.current) {
+                            lastUiSecondRef.current = floored;
+                            setCurrentTime(v.currentTime);
+                          }
                         }
                         if (
                           resumeTargetRef.current > 1 &&
@@ -3349,7 +3473,6 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         ) {
                           restoredPositionRef.current = episode.id;
                         }
-                        const floored = Math.floor(v.currentTime);
                         if (
                           floored > 0 &&
                           floored % 15 === 0 &&
@@ -3361,6 +3484,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       }}
                       onPlay={(e) => {
                         if (enforceGuestWatchGate(e.currentTarget, e.currentTarget.currentTime)) return;
+                        setIsDirectBuffering(false);
                         autoPlayNextEpisodeRef.current = false;
                         setIsPlaying(true);
                         setEpisodeEnded(false);
@@ -3371,6 +3495,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         });
                       }}
                       onPause={(e) => {
+                        setIsDirectBuffering(false);
                         setIsPlaying(false);
                         setControlsVisible(true);
                         persistProgress(
@@ -3385,30 +3510,51 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         });
                       }}
                       onSeeked={(e) => {
-                        if (enforceGuestWatchGate(e.currentTarget, e.currentTarget.currentTime)) return;
-                        setCurrentTime(e.currentTarget.currentTime);
-                        persistProgress(
-                          e.currentTarget.currentTime,
-                          e.currentTarget.duration || episode.durationSeconds,
-                          userHasSeekedRef.current,
-                          userHasSeekedRef.current
-                        );
+                        setIsDirectBuffering(false);
+                        const seekPos = e.currentTarget.currentTime;
+                        const seekDur = e.currentTarget.duration || episode.durationSeconds;
+                        if (enforceGuestWatchGate(e.currentTarget, seekPos)) return;
+                        lastUiSecondRef.current = Math.floor(seekPos);
+                        setCurrentTime(seekPos);
+                        persistProgress(seekPos, seekDur, userHasSeekedRef.current, false);
+                        if (userHasSeekedRef.current) {
+                          if (remoteSeekSyncTimerRef.current !== null) {
+                            window.clearTimeout(remoteSeekSyncTimerRef.current);
+                          }
+                          remoteSeekSyncTimerRef.current = window.setTimeout(() => {
+                            remoteSeekSyncTimerRef.current = null;
+                            persistProgress(seekPos, seekDur, true, true);
+                          }, 800);
+                        }
                         emitPartyPlayback('seek', {
-                          positionSeconds: e.currentTarget.currentTime,
+                          positionSeconds: seekPos,
                           isPlaying: !e.currentTarget.paused,
                         });
                       }}
                       onEnded={(e) => {
+                        setIsDirectBuffering(false);
                         setIsPlaying(false);
                         setEpisodeEnded(true);
                         setControlsVisible(true);
                         const dur = e.currentTarget.duration || episode.durationSeconds;
                         persistProgress(dur, dur, true, true);
                       }}
-                      onError={() => setVideoLoadFailed(true)}
-                      className="w-full h-full object-contain bg-black cursor-pointer"
+                      onError={() => {
+                        setIsDirectBuffering(false);
+                        setVideoLoadFailed(true);
+                      }}
+                      className="w-full h-full object-contain bg-transparent cursor-pointer"
                     />
                   )}
+
+                  {!(effectiveSource.sourceType === 'unavailable' || videoLoadFailed) &&
+                    isDirectBuffering && (
+                      <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+                        <div className="w-11 h-11 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center">
+                          <Loader2 className="w-6 h-6 text-madder-400 animate-spin" />
+                        </div>
+                      </div>
+                    )}
 
                   {/* Tap for Sound Pill when browser muted autoplay */}
                   {autoplayMutedBanner && isPlaying && (
@@ -3443,22 +3589,6 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                     <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)]">
                       <FastForward className="w-3.5 h-3.5 text-madder-400" />
                       <span>2x Speed</span>
-                    </div>
-                  )}
-
-                  {/* Center Play / Pause Visual Feedback Indicator */}
-                  {playPauseBadge && (
-                    <div
-                      key={playPauseBadge.nonce}
-                      className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center animate-fade-in"
-                    >
-                      <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#020303]/75 border border-emerald-400/20 text-white flex items-center justify-center backdrop-blur-sm shadow-2xl">
-                        {playPauseBadge.kind === 'play' ? (
-                          <Play className="w-7 h-7 sm:w-8 sm:h-8 fill-current ml-1" />
-                        ) : (
-                          <Pause className="w-7 h-7 sm:w-8 sm:h-8 fill-current" />
-                        )}
-                      </div>
                     </div>
                   )}
 
@@ -3809,18 +3939,24 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           onPointerDown={(e) => {
                             e.stopPropagation();
                             e.currentTarget.setPointerCapture?.(e.pointerId);
+                            isScrubbingRef.current = true;
                             setIsScrubbing(true);
-                            seekFromPointer(e.clientX, e.clientY, e.currentTarget);
+                            seekFromPointer(e.clientX, e.clientY, e.currentTarget, false);
                           }}
                           onPointerMove={(e) => {
                             if (!isScrubbingRef.current) return;
-                            seekFromPointer(e.clientX, e.clientY, e.currentTarget);
+                            seekFromPointer(e.clientX, e.clientY, e.currentTarget, false);
                           }}
                           onPointerUp={(e) => {
                             e.currentTarget.releasePointerCapture?.(e.pointerId);
+                            isScrubbingRef.current = false;
+                            setIsScrubbing(false);
+                            seekFromPointer(e.clientX, e.clientY, e.currentTarget, true);
+                          }}
+                          onPointerCancel={() => {
+                            isScrubbingRef.current = false;
                             setIsScrubbing(false);
                           }}
-                          onPointerCancel={() => setIsScrubbing(false)}
                           className="relative w-full h-6 flex items-center cursor-pointer touch-none"
                         >
                           <div className="w-full h-1.5 rounded-full bg-white/25 overflow-hidden">
@@ -3843,7 +3979,9 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           step={0.1}
                           value={Math.min(displayedTime, duration > 0 ? duration : 1)}
                           onPointerDown={() => {
+                            isScrubbingRef.current = true;
                             setIsScrubbing(true);
+                            latestScrubTargetRef.current = currentTime;
                             setScrubTime(currentTime);
                           }}
                           onChange={(e) => {
@@ -3853,12 +3991,20 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                               Math.min(raw, duration > 0 ? duration : raw)
                             );
                             if (enforceGuestWatchGate(videoRef.current, clamped)) {
+                              isScrubbingRef.current = false;
                               setIsScrubbing(false);
                               return;
                             }
+                            userHasSeekedRef.current = true;
+                            latestScrubTargetRef.current = clamped;
+                            lastUiSecondRef.current = Math.floor(clamped);
                             setScrubTime(clamped);
                             setCurrentTime(clamped);
-                            if (videoRef.current && Number.isFinite(clamped)) {
+                            if (
+                              !isScrubbingRef.current &&
+                              videoRef.current &&
+                              Number.isFinite(clamped)
+                            ) {
                               try {
                                 videoRef.current.currentTime = clamped;
                               } catch {
@@ -3866,9 +4012,54 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                               }
                             }
                           }}
-                          onPointerUp={() => setIsScrubbing(false)}
-                          onTouchEnd={() => setIsScrubbing(false)}
-                          onBlur={() => setIsScrubbing(false)}
+                          onPointerUp={() => {
+                            if (isScrubbingRef.current) {
+                              isScrubbingRef.current = false;
+                              setIsScrubbing(false);
+                              if (
+                                videoRef.current &&
+                                Number.isFinite(latestScrubTargetRef.current)
+                              ) {
+                                try {
+                                  videoRef.current.currentTime = latestScrubTargetRef.current;
+                                } catch {
+                                  // ignore if metadata not yet seekable
+                                }
+                              }
+                            }
+                          }}
+                          onTouchEnd={() => {
+                            if (isScrubbingRef.current) {
+                              isScrubbingRef.current = false;
+                              setIsScrubbing(false);
+                              if (
+                                videoRef.current &&
+                                Number.isFinite(latestScrubTargetRef.current)
+                              ) {
+                                try {
+                                  videoRef.current.currentTime = latestScrubTargetRef.current;
+                                } catch {
+                                  // ignore if metadata not yet seekable
+                                }
+                              }
+                            }
+                          }}
+                          onBlur={() => {
+                            if (isScrubbingRef.current) {
+                              isScrubbingRef.current = false;
+                              setIsScrubbing(false);
+                              if (
+                                videoRef.current &&
+                                Number.isFinite(latestScrubTargetRef.current)
+                              ) {
+                                try {
+                                  videoRef.current.currentTime = latestScrubTargetRef.current;
+                                } catch {
+                                  // ignore if metadata not yet seekable
+                                }
+                              }
+                            }
+                          }}
                           style={{
                             background: `linear-gradient(to right, #10B981 ${progressPct}%, rgba(255,255,255,0.22) ${progressPct}%)`,
                           }}
