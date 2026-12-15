@@ -34,6 +34,10 @@ import {
   unlockScreenOrientation,
 } from '../utils/fullscreenLandscape';
 import { mapHlsLevelsToQualityOptions } from '../utils/videoQualityLogic';
+import {
+  shouldAcceptPlaybackTimeUpdate,
+  type SeekTargetLock,
+} from '../utils/playerGestureLogic';
 
 export interface VideoSourceOption {
   url: string;
@@ -240,6 +244,8 @@ export function VideoPlayer({
   const lastPointerTypeRef = useRef<string>('mouse');
   const retryCountsRef = useRef<{ network: number; media: number }>({ network: 0, media: 0 });
   const initialSeekDoneRef = useRef<string | null>(null);
+  const userInteractedSeekRef = useRef<boolean>(false);
+  const localSeekLockRef = useRef<SeekTargetLock | null>(null);
   const failedProvidersRef = useRef<string[]>([]);
   const initialPositionRef = useRef<number>(initialPositionSeconds);
   initialPositionRef.current = initialPositionSeconds;
@@ -283,6 +289,7 @@ export function VideoPlayer({
   const [localDuration, setLocalDuration] = useState(0);
   const [isLocalScrubbing, setIsLocalScrubbing] = useState(false);
   const isLocalScrubbingRef = useRef(false);
+  const didLocalScrubChangeRef = useRef(false);
   const localScrubTargetRef = useRef(0);
   const [localScrubTime, setLocalScrubTime] = useState(0);
   const [localVolume, setLocalVolume] = useState(0.85);
@@ -339,6 +346,9 @@ export function VideoPlayer({
     setStreamData(null);
     setDubUnavailable(false);
     initialSeekDoneRef.current = null;
+    userInteractedSeekRef.current = false;
+    localSeekLockRef.current = null;
+    didLocalScrubChangeRef.current = false;
     autoPlayAttemptedKeyRef.current = null;
     setMutedByAutoplay(false);
     onSubtitleCueChangeRef.current?.('');
@@ -557,19 +567,21 @@ export function VideoPlayer({
     setPlayerError(null);
     setLoadingStream(true);
 
+    const offlineSeekKey = `${episodeId}::${audioTrack}`;
+
     const applyInitialPosition = () => {
-      if (initialSeekDoneRef.current === episodeId) return;
+      if (initialSeekDoneRef.current === offlineSeekKey || userInteractedSeekRef.current) return;
       const targetPos = initialPositionRef.current;
       if (targetPos <= 1) return;
       if (Number.isFinite(video.duration) && video.duration > 0) {
-        if (targetPos < video.duration - 1) {
+        if (targetPos < video.duration - 1 && Math.abs(video.currentTime - targetPos) > 1.5) {
           try {
             video.currentTime = targetPos;
           } catch {
             return;
           }
         }
-        initialSeekDoneRef.current = episodeId;
+        initialSeekDoneRef.current = offlineSeekKey;
       }
     };
 
@@ -581,13 +593,13 @@ export function VideoPlayer({
         lowLatencyMode: false,
         startPosition: initialPositionRef.current > 1 ? initialPositionRef.current : -1,
         startFragPrefetch: true,
-        backBufferLength: 20,
-        maxBufferLength: 24,
-        maxMaxBufferLength: 45,
-        maxBufferSize: 35 * 1000 * 1000,
+        backBufferLength: 60,
+        maxBufferLength: 30,
+        maxMaxBufferLength: 60,
+        maxBufferSize: 60 * 1000 * 1000,
         maxBufferHole: 0.5,
-        nudgeOffset: 0.2,
-        nudgeMaxRetry: 8,
+        nudgeOffset: 0.1,
+        nudgeMaxRetry: 4,
       });
       hlsRef.current = hls;
 
@@ -697,7 +709,7 @@ export function VideoPlayer({
       video.load();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [offlineRecord, episodeId, attemptAutoPlay]);
+  }, [offlineRecord, episodeId, audioTrack, attemptAutoPlay]);
 
   // Attach online hls.js or native playback
   useEffect(() => {
@@ -720,10 +732,10 @@ export function VideoPlayer({
     const seekKey = `${episodeId}::${audioTrack}`;
 
     const applyInitialPosition = () => {
-      if (initialSeekDoneRef.current === seekKey) return;
+      if (initialSeekDoneRef.current === seekKey || userInteractedSeekRef.current) return;
       const targetPos = initialPositionRef.current;
       if (targetPos <= 1) {
-        if (video.currentTime > 1) {
+        if (video.currentTime > 1 && video.currentTime < 3) {
           try {
             video.currentTime = 0;
           } catch {
@@ -734,7 +746,7 @@ export function VideoPlayer({
         return;
       }
       if (Number.isFinite(video.duration) && video.duration > 0) {
-        if (targetPos < video.duration - 1) {
+        if (targetPos < video.duration - 1 && Math.abs(video.currentTime - targetPos) > 1.5) {
           try {
             video.currentTime = targetPos;
           } catch {
@@ -756,13 +768,13 @@ export function VideoPlayer({
         startPosition: startPos,
         startFragPrefetch: true,
         capLevelToPlayerSize: true,
-        backBufferLength: 15,
-        maxBufferLength: 20,
-        maxMaxBufferLength: 40,
-        maxBufferSize: 35 * 1000 * 1000,
+        backBufferLength: 60,
+        maxBufferLength: 30,
+        maxMaxBufferLength: 60,
+        maxBufferSize: 60 * 1000 * 1000,
         maxBufferHole: 0.5,
-        nudgeOffset: 0.2,
-        nudgeMaxRetry: 8,
+        nudgeOffset: 0.1,
+        nudgeMaxRetry: 4,
         maxFragLookUpTolerance: 0.25,
         fragLoadingTimeOut: 12000,
         manifestLoadingTimeOut: 10000,
@@ -837,12 +849,6 @@ export function VideoPlayer({
 
       hls.on(Hls.Events.ERROR, (_evt, data) => {
         if (!data.fatal) {
-          if (
-            data.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR ||
-            data.details === Hls.ErrorDetails.BUFFER_NUDGE_ON_STALL
-          ) {
-            hls.startLoad();
-          }
           return;
         }
         if (data.type === Hls.ErrorTypes.NETWORK_ERROR && retryCountsRef.current.network < 2) {
@@ -928,20 +934,25 @@ export function VideoPlayer({
   // Apply late-hydrated Continue Watching timestamp (e.g. after Firestore watchHistory loads)
   useEffect(() => {
     const video = localVideoRef.current;
-    if (!video || initialSeekDoneRef.current === episodeId) return;
+    const seekKey = `${episodeId}::${audioTrack}`;
+    if (!video || initialSeekDoneRef.current === seekKey || userInteractedSeekRef.current) return;
     if (!Number.isFinite(initialPositionSeconds) || initialPositionSeconds <= 1) return;
 
     const tryLateResume = () => {
-      if (initialSeekDoneRef.current === episodeId) return;
+      if (initialSeekDoneRef.current === seekKey || userInteractedSeekRef.current) return;
       if (Number.isFinite(video.duration) && video.duration > 0) {
-        if (video.currentTime < 3 && initialPositionSeconds < video.duration - 1) {
+        if (
+          video.currentTime < 3 &&
+          initialPositionSeconds < video.duration - 1 &&
+          Math.abs(video.currentTime - initialPositionSeconds) > 1.5
+        ) {
           try {
             video.currentTime = initialPositionSeconds;
           } catch {
             return;
           }
         }
-        initialSeekDoneRef.current = episodeId;
+        initialSeekDoneRef.current = seekKey;
       }
     };
 
@@ -954,7 +965,7 @@ export function VideoPlayer({
       video.removeEventListener('loadedmetadata', tryLateResume);
       video.removeEventListener('canplay', tryLateResume);
     };
-  }, [initialPositionSeconds, episodeId]);
+  }, [initialPositionSeconds, episodeId, audioTrack]);
 
   // Sync preferredQuality changes from parent or custom selector without resetting playback position
   useEffect(() => {
@@ -1281,14 +1292,34 @@ export function VideoPlayer({
       isCssRotated: localCssRotated,
     });
     const nextTime = Math.max(0, Math.min(localDuration, ratio * localDuration));
+    userInteractedSeekRef.current = true;
     localScrubTargetRef.current = nextTime;
     setLocalScrubTime(nextTime);
     setLocalTime(nextTime);
     if (commitSeek && localVideoRef.current && Number.isFinite(nextTime)) {
+      localSeekLockRef.current = { targetSeconds: nextTime, expiresAtMs: Date.now() + 3000 };
       try {
         localVideoRef.current.currentTime = nextTime;
       } catch {
         // Ignore seek error while stream metadata is still loading
+      }
+    }
+  };
+
+  const commitLocalRangeScrub = () => {
+    if (!isLocalScrubbingRef.current) return;
+    isLocalScrubbingRef.current = false;
+    setIsLocalScrubbing(false);
+    if (!didLocalScrubChangeRef.current) return;
+    didLocalScrubChangeRef.current = false;
+    const target = localScrubTargetRef.current;
+    if (localVideoRef.current && Number.isFinite(target)) {
+      userInteractedSeekRef.current = true;
+      localSeekLockRef.current = { targetSeconds: target, expiresAtMs: Date.now() + 3000 };
+      try {
+        localVideoRef.current.currentTime = target;
+      } catch {
+        // ignore
       }
     }
   };
@@ -1400,8 +1431,21 @@ export function VideoPlayer({
           onDurationChange?.(e);
         }}
         onTimeUpdate={(e) => {
-          if (!isLocalScrubbingRef.current) {
-            setLocalTime(e.currentTarget.currentTime);
+          const v = e.currentTarget;
+          if (localSeekLockRef.current && Date.now() >= localSeekLockRef.current.expiresAtMs) {
+            localSeekLockRef.current = null;
+          }
+          if (
+            shouldAcceptPlaybackTimeUpdate({
+              isScrubbing: isLocalScrubbingRef.current,
+              hasPendingIncrementalSeek: false,
+              isVideoSeeking: v.seeking,
+              videoCurrentTime: v.currentTime,
+              seekLock: localSeekLockRef.current,
+              nowMs: Date.now(),
+            })
+          ) {
+            setLocalTime(v.currentTime);
           }
           onTimeUpdate?.(e);
         }}
@@ -1429,7 +1473,17 @@ export function VideoPlayer({
         }}
         onSeeked={(e) => {
           setIsBuffering(false);
-          setLocalTime(e.currentTarget.currentTime);
+          const pos = e.currentTarget.currentTime;
+          if (
+            localSeekLockRef.current &&
+            (Math.abs(pos - localSeekLockRef.current.targetSeconds) <= 2 ||
+              Date.now() >= localSeekLockRef.current.expiresAtMs)
+          ) {
+            localSeekLockRef.current = null;
+          }
+          if (!localSeekLockRef.current && !isLocalScrubbingRef.current) {
+            setLocalTime(pos);
+          }
           onSeeked?.(e);
         }}
         onEnded={(e) => {
@@ -1603,16 +1657,24 @@ export function VideoPlayer({
                 value={Math.min(displayedLocalTime, localDuration || 1)}
                 onPointerDown={() => {
                   isLocalScrubbingRef.current = true;
+                  didLocalScrubChangeRef.current = false;
                   localScrubTargetRef.current = localTime;
                   setIsLocalScrubbing(true);
                   setLocalScrubTime(localTime);
                 }}
                 onChange={(e) => {
                   const t = Number(e.target.value);
+                  userInteractedSeekRef.current = true;
+                  didLocalScrubChangeRef.current = true;
                   localScrubTargetRef.current = t;
                   setLocalScrubTime(t);
                   setLocalTime(t);
                   if (!isLocalScrubbingRef.current && localVideoRef.current && Number.isFinite(t)) {
+                    didLocalScrubChangeRef.current = false;
+                    localSeekLockRef.current = {
+                      targetSeconds: t,
+                      expiresAtMs: Date.now() + 3000,
+                    };
                     try {
                       localVideoRef.current.currentTime = t;
                     } catch {
@@ -1620,36 +1682,9 @@ export function VideoPlayer({
                     }
                   }
                 }}
-                onPointerUp={() => {
-                  if (isLocalScrubbingRef.current) {
-                    isLocalScrubbingRef.current = false;
-                    setIsLocalScrubbing(false);
-                    if (localVideoRef.current && Number.isFinite(localScrubTargetRef.current)) {
-                      try {
-                        localVideoRef.current.currentTime = localScrubTargetRef.current;
-                      } catch {
-                        // ignore
-                      }
-                    }
-                  }
-                }}
-                onTouchEnd={() => {
-                  if (isLocalScrubbingRef.current) {
-                    isLocalScrubbingRef.current = false;
-                    setIsLocalScrubbing(false);
-                    if (localVideoRef.current && Number.isFinite(localScrubTargetRef.current)) {
-                      try {
-                        localVideoRef.current.currentTime = localScrubTargetRef.current;
-                      } catch {
-                        // ignore
-                      }
-                    }
-                  }
-                }}
-                onBlur={() => {
-                  isLocalScrubbingRef.current = false;
-                  setIsLocalScrubbing(false);
-                }}
+                onPointerUp={commitLocalRangeScrub}
+                onTouchEnd={commitLocalRangeScrub}
+                onBlur={commitLocalRangeScrub}
                 style={{
                   background: `linear-gradient(to right, #10B981 ${progressPct}%, rgba(255,255,255,0.22) ${progressPct}%)`,
                 }}

@@ -13,8 +13,11 @@ import {
   mapSurfaceCoordinates,
   resolveDesktopClickZone,
   resolveEpisodeInitialPosition,
+  resolveIncrementalSeekBaseTime,
   resolveMobileSwipeZone,
   resolveSurfaceSingleTapAction,
+  shouldAcceptPlaybackTimeUpdate,
+  shouldAdvanceOnEpisodeEnd,
 } from './playerGestureLogic.ts';
 
 describe('playerGestureLogic', () => {
@@ -221,5 +224,132 @@ describe('playerGestureLogic', () => {
       { left: 12, top: 12 }
     );
   });
-});
 
+  it('guards against stale pre-seek timeupdate regressions while seeking or buffering', () => {
+    const lock = { targetSeconds: 420, expiresAtMs: 10_000 };
+
+    // Stale pre-seek tick (at 120s) while lock targets 420s must be ignored
+    assert.equal(
+      shouldAcceptPlaybackTimeUpdate({
+        isScrubbing: false,
+        hasPendingIncrementalSeek: false,
+        isVideoSeeking: false,
+        videoCurrentTime: 120,
+        seekLock: lock,
+        nowMs: 8_000,
+      }),
+      false
+    );
+
+    // Tick near the target (421s) is accepted even before lock expiry
+    assert.equal(
+      shouldAcceptPlaybackTimeUpdate({
+        isScrubbing: false,
+        hasPendingIncrementalSeek: false,
+        isVideoSeeking: false,
+        videoCurrentTime: 421,
+        seekLock: lock,
+        nowMs: 8_000,
+      }),
+      true
+    );
+
+    // Once lock expires, normal timeupdate resumes
+    assert.equal(
+      shouldAcceptPlaybackTimeUpdate({
+        isScrubbing: false,
+        hasPendingIncrementalSeek: false,
+        isVideoSeeking: false,
+        videoCurrentTime: 120,
+        seekLock: lock,
+        nowMs: 10_500,
+      }),
+      true
+    );
+
+    // Active video.seeking must also suppress stale timeupdates
+    assert.equal(
+      shouldAcceptPlaybackTimeUpdate({
+        isScrubbing: false,
+        hasPendingIncrementalSeek: false,
+        isVideoSeeking: true,
+        videoCurrentTime: 420,
+        seekLock: null,
+        nowMs: 8_000,
+      }),
+      false
+    );
+  });
+
+  it('chains incremental +10s seeks from locked target while stream buffers', () => {
+    const lock = { targetSeconds: 300, expiresAtMs: 10_000 };
+
+    // Video still reports 120s while buffering toward 300s -> next +10s advances from 300s to 310s
+    assert.equal(
+      resolveIncrementalSeekBaseTime({
+        pendingIncrementalTarget: null,
+        seekLock: lock,
+        videoCurrentTime: 120,
+        nowMs: 8_500,
+      }),
+      300
+    );
+
+    // Pending debounced target always wins
+    assert.equal(
+      resolveIncrementalSeekBaseTime({
+        pendingIncrementalTarget: 310,
+        seekLock: lock,
+        videoCurrentTime: 120,
+        nowMs: 8_500,
+      }),
+      310
+    );
+
+    // Expired lock falls back to actual video currentTime
+    assert.equal(
+      resolveIncrementalSeekBaseTime({
+        pendingIncrementalTarget: null,
+        seekLock: lock,
+        videoCurrentTime: 305,
+        nowMs: 11_000,
+      }),
+      305
+    );
+  });
+
+  it('advances immediately when episode ends only if autoNext, next episode, and party control allow', () => {
+    assert.equal(
+      shouldAdvanceOnEpisodeEnd({
+        autoNext: true,
+        hasNextEpisode: true,
+        canControlPartyPlayback: true,
+      }),
+      true
+    );
+    assert.equal(
+      shouldAdvanceOnEpisodeEnd({
+        autoNext: false,
+        hasNextEpisode: true,
+        canControlPartyPlayback: true,
+      }),
+      false
+    );
+    assert.equal(
+      shouldAdvanceOnEpisodeEnd({
+        autoNext: true,
+        hasNextEpisode: false,
+        canControlPartyPlayback: true,
+      }),
+      false
+    );
+    assert.equal(
+      shouldAdvanceOnEpisodeEnd({
+        autoNext: true,
+        hasNextEpisode: true,
+        canControlPartyPlayback: false,
+      }),
+      false
+    );
+  });
+});

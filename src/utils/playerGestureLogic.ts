@@ -225,3 +225,77 @@ export function clampContextMenuPosition(params: {
   };
 }
 
+export interface SeekTargetLock {
+  targetSeconds: number;
+  expiresAtMs: number;
+}
+
+/**
+ * Ignores stale pre-seek timeupdate ticks emitted by HLS/browser media elements
+ * while an explicit seek target is still settling or actively seeking.
+ */
+export function shouldAcceptPlaybackTimeUpdate(params: {
+  isScrubbing: boolean;
+  hasPendingIncrementalSeek: boolean;
+  isVideoSeeking: boolean;
+  videoCurrentTime: number;
+  seekLock: SeekTargetLock | null;
+  nowMs: number;
+}): boolean {
+  const {
+    isScrubbing,
+    hasPendingIncrementalSeek,
+    isVideoSeeking,
+    videoCurrentTime,
+    seekLock,
+    nowMs,
+  } = params;
+
+  if (isScrubbing || hasPendingIncrementalSeek || isVideoSeeking) {
+    return false;
+  }
+
+  if (seekLock && nowMs < seekLock.expiresAtMs) {
+    if (Math.abs(videoCurrentTime - seekLock.targetSeconds) > 2.5) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Resolves the starting timestamp for an incremental seek (+10s / -10s),
+ * preserving the active target when rapidly skipping while HLS is buffering.
+ */
+export function resolveIncrementalSeekBaseTime(params: {
+  pendingIncrementalTarget: number | null;
+  seekLock: SeekTargetLock | null;
+  videoCurrentTime: number;
+  nowMs: number;
+}): number {
+  const { pendingIncrementalTarget, seekLock, videoCurrentTime, nowMs } = params;
+  if (pendingIncrementalTarget !== null && Number.isFinite(pendingIncrementalTarget)) {
+    return pendingIncrementalTarget;
+  }
+  if (
+    seekLock &&
+    nowMs < seekLock.expiresAtMs &&
+    Math.abs(videoCurrentTime - seekLock.targetSeconds) > 2
+  ) {
+    return seekLock.targetSeconds;
+  }
+  return Number.isFinite(videoCurrentTime) ? videoCurrentTime : 0;
+}
+
+/**
+ * Determines whether the player should immediately start the next episode
+ * as soon as the current episode finishes playback.
+ */
+export function shouldAdvanceOnEpisodeEnd(params: {
+  autoNext: boolean;
+  hasNextEpisode: boolean;
+  canControlPartyPlayback: boolean;
+}): boolean {
+  return params.autoNext && params.hasNextEpisode && params.canControlPartyPlayback;
+}

@@ -187,8 +187,8 @@ export function inferContentType(targetUrl: string, upstreamContentType: string)
   if (cleanUrl.endsWith('.key')) return 'application/octet-stream';
   if (cleanUrl.endsWith('.aac')) return 'audio/aac';
   if (cleanUrl.endsWith('.webm')) return 'video/webm';
-  // Disguised HLS segments (.jpg, .html, .js, .css, .png, .webp) must be served as raw binary
-  if (/\.(jpg|jpeg|png|webp|gif|html|htm|js|css)$/.test(cleanUrl)) {
+  // Disguised HLS segments (.jpg, .html, .js, .css, .png, .webp, .txt, .ico) must be served as raw binary
+  if (/\.(jpg|jpeg|png|webp|gif|bmp|avif|ico|html|htm|js|css|txt|bin|dat)$/.test(cleanUrl)) {
     return 'application/octet-stream';
   }
   return upstreamContentType || 'application/octet-stream';
@@ -318,7 +318,7 @@ export interface ProxyFetchResult {
 }
 
 const KNOWN_NON_MANIFEST_EXT_RE =
-  /\.(ts|m4s|mp4|webm|aac|mp3|vtt|srt|key|jpg|jpeg|png|webp|gif|html|htm|js|css|woff2?|ico)$/;
+  /\.(ts|m4s|mp4|webm|aac|mp3|vtt|srt|key|jpg|jpeg|png|webp|gif|bmp|avif|html|htm|js|css|txt|bin|dat|woff2?|ico)$/;
 
 function startsWithExtM3uBytes(bytes: Uint8Array): boolean {
   let i = 0;

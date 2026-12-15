@@ -166,6 +166,14 @@ test('inferContentType serves disguised HLS binary segments as application/octet
     'application/octet-stream'
   );
   assert.equal(
+    inferContentType('https://cdn.example.com/seg-f1-00003.txt?mod=1', 'text/plain'),
+    'application/octet-stream'
+  );
+  assert.equal(
+    inferContentType('https://cdn.example.com/seg-f1-00004.ico', 'image/x-icon'),
+    'application/octet-stream'
+  );
+  assert.equal(
     inferContentType('https://cdn.example.com/subs/en.vtt', 'text/plain'),
     'text/vtt; charset=utf-8'
   );
