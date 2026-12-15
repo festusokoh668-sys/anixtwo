@@ -8,7 +8,13 @@ import {
   resolveSafeImageContentType,
   rewriteM3u8Manifest,
 } from './hlsProxyLogic.ts';
-import { normalizeTitleForMatch, scoreTitleMatch } from './streamExtractor.ts';
+import {
+  appendMasterAudioTypeParam,
+  isEnglishAudioMediaLine,
+  isJapaneseAudioMediaLine,
+  normalizeTitleForMatch,
+  scoreTitleMatch,
+} from './streamExtractor.ts';
 import {
   buildSearchQueries,
   decodeLiveChapterId,
@@ -87,6 +93,62 @@ test('rewriteM3u8Manifest rewrites relative segments, nested playlists, and tag 
   assert.match(
     extless,
     /^\/api\/proxy\?url=https%3A%2F%2Fcdn\.example\.com%2Fhls%2Fvariant%3Ftoken%3Dabc&referer=https%3A%2F%2Fprovider\.example\.org%2F$/m
+  );
+});
+
+test('rewriteM3u8Manifest isolates requested Sub or Dub audio track in multi-audio master playlists', () => {
+  const multiAudioManifest = [
+    '#EXTM3U',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="Italian",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE="it",URI="audio/it/index.m3u8"',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="Japanese",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="ja",URI="audio/ja/index.m3u8"',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="English",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE="en",URI="audio/en/index.m3u8"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720,AUDIO="aac"',
+    'index-f1.m3u8',
+  ].join('\n');
+
+  const dubPlaylist = rewriteM3u8Manifest(
+    multiAudioManifest,
+    'https://cdn.example.com/anime/master.m3u8',
+    'https://megaplay.buzz/',
+    'dub'
+  );
+  assert.doesNotMatch(dubPlaylist, /NAME="Japanese"/);
+  assert.doesNotMatch(dubPlaylist, /NAME="Italian"/);
+  assert.match(dubPlaylist, /NAME="English",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="en"/);
+  assert.match(dubPlaylist, /audio%2Fen%2Findex\.m3u8&referer=https%3A%2F%2Fmegaplay\.buzz%2F&audio=dub/);
+
+  const subPlaylist = rewriteM3u8Manifest(
+    multiAudioManifest,
+    'https://cdn.example.com/anime/master.m3u8',
+    'https://megaplay.buzz/',
+    'sub'
+  );
+  assert.doesNotMatch(subPlaylist, /NAME="English"/);
+  assert.doesNotMatch(subPlaylist, /NAME="Italian"/);
+  assert.match(subPlaylist, /NAME="Japanese",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="ja"/);
+  assert.match(subPlaylist, /audio%2Fja%2Findex\.m3u8&referer=https%3A%2F%2Fmegaplay\.buzz%2F&audio=sub/);
+});
+
+test('appendMasterAudioTypeParam and audio media helpers strictly enforce sub vs dub params', () => {
+  assert.equal(
+    appendMasterAudioTypeParam('https://cdn.example.com/ep1/master.m3u8?token=abc&t=sub', 'dub'),
+    'https://cdn.example.com/ep1/master.m3u8?token=abc&t=dub'
+  );
+  assert.equal(
+    appendMasterAudioTypeParam('https://cdn.example.com/ep1/master.m3u8?token=abc&t=dub', 'sub'),
+    'https://cdn.example.com/ep1/master.m3u8?token=abc&t=sub'
+  );
+  assert.equal(
+    isEnglishAudioMediaLine('#EXT-X-MEDIA:TYPE=AUDIO,NAME="English",LANGUAGE="en",URI="audio/en/index.m3u8"'),
+    true
+  );
+  assert.equal(
+    isEnglishAudioMediaLine('#EXT-X-MEDIA:TYPE=AUDIO,NAME="Japanese",LANGUAGE="ja",URI="audio/ja/index.m3u8"'),
+    false
+  );
+  assert.equal(
+    isJapaneseAudioMediaLine('#EXT-X-MEDIA:TYPE=AUDIO,NAME="Japanese",LANGUAGE="ja",URI="audio/ja/index.m3u8"'),
+    true
   );
 });
 

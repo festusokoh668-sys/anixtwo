@@ -322,18 +322,29 @@ interface PlayerHostResult {
   referer: string;
 }
 
-function appendMasterAudioTypeParam(rawUrl: string, audio?: 'sub' | 'dub'): string {
+export function appendMasterAudioTypeParam(rawUrl: string, audio?: 'sub' | 'dub'): string {
   if (!rawUrl || !audio) return rawUrl;
   if (!/\/master\.m3u8(?:\?|$)/i.test(rawUrl)) return rawUrl;
+  if (/[?&]t=(?:sub|dub|hsub)\b/i.test(rawUrl)) {
+    return rawUrl.replace(/([?&])t=(?:sub|dub|hsub)\b/i, `$1t=${encodeURIComponent(audio)}`);
+  }
   if (/[?&]t=/i.test(rawUrl)) return rawUrl;
   return `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}t=${encodeURIComponent(audio)}`;
 }
 
-function isEnglishAudioMediaLine(line: string): boolean {
+export function isEnglishAudioMediaLine(line: string): boolean {
   return (
     /LANGUAGE="(?:en|eng|en-[a-z]+)"/i.test(line) ||
     /NAME="[^"]*(?:english|\beng\b|\bdub\b)[^"]*"/i.test(line) ||
-    /URI="[^"]*\/audio\/(?:en|eng)\//i.test(line)
+    /URI="[^"]*\/audio\/(?:en|eng|english)\//i.test(line)
+  );
+}
+
+export function isJapaneseAudioMediaLine(line: string): boolean {
+  return (
+    /LANGUAGE="(?:ja|jpn|jap|ja-[a-z]+)"/i.test(line) ||
+    /NAME="[^"]*(?:japanese|\bjpn\b|\bjap\b|original)[^"]*"/i.test(line) ||
+    /URI="[^"]*\/audio\/(?:ja|jpn|japanese)\//i.test(line)
   );
 }
 
@@ -357,10 +368,18 @@ async function resolvePlayerEmbedUrl(
     PROVIDER_STEP_TIMEOUT_MS
   );
 
-  // Detect embed page declared audio type (e.g. window.settings = { ..., type: 'dub' })
-  const pageDeclaredType = html.match(/\btype\s*:\s*['"](sub|hsub|dub)['"]/i)?.[1]?.toLowerCase();
+  // Detect embed page declared audio type (e.g. window.settings = { ..., type: 'dub' } or JSON "type":"sub")
+  const pageDeclaredType =
+    (
+      html.match(/\btype\s*:\s*['"](sub|hsub|dub)['"]/i)?.[1] ||
+      html.match(/["']type["']\s*:\s*["'](sub|hsub|dub)["']/i)?.[1] ||
+      html.match(/data-type=["'](sub|hsub|dub)["']/i)?.[1]
+    )?.toLowerCase();
   if (audio === 'dub' && (pageDeclaredType === 'sub' || pageDeclaredType === 'hsub')) {
     throw new Error(`Embed at ${baseOrigin} resolved to SUB instead of requested DUB`);
+  }
+  if (audio === 'sub' && pageDeclaredType === 'dub') {
+    throw new Error(`Embed at ${baseOrigin} resolved to DUB instead of requested SUB`);
   }
   const effectiveAudio: 'sub' | 'dub' | undefined =
     audio || (pageDeclaredType === 'dub' ? 'dub' : pageDeclaredType ? 'sub' : undefined);
@@ -473,8 +492,8 @@ async function resolvePlayerEmbedUrl(
     throw new Error(`No decrypted stream URLs returned by ${baseOrigin}`);
   }
 
-  // If DUB was requested and the playlist is a multi-audio master.m3u8, verify it actually includes an English audio track
-  if (effectiveAudio === 'dub' && extractedSources[0]?.isM3U8) {
+  // When a multi-audio master.m3u8 declares explicit #EXT-X-MEDIA audio tracks, verify the requested language is present
+  if (effectiveAudio && extractedSources[0]?.isM3U8) {
     try {
       const m3u8Text = await fetchText(
         extractedSources[0].url,
@@ -489,13 +508,19 @@ async function resolvePlayerEmbedUrl(
       const audioLines = m3u8Text
         .split(/\r?\n/)
         .filter((l) => l.trim().startsWith('#EXT-X-MEDIA:') && l.includes('TYPE=AUDIO'));
-      if (audioLines.length > 0 && !audioLines.some(isEnglishAudioMediaLine)) {
-        throw new Error(`Multi-audio playlist at ${baseOrigin} does not include an English dub track`);
+      if (audioLines.length > 0) {
+        if (effectiveAudio === 'dub' && !audioLines.some(isEnglishAudioMediaLine)) {
+          throw new Error(`Multi-audio playlist at ${baseOrigin} does not include an English dub track`);
+        }
+        if (effectiveAudio === 'sub' && !audioLines.some(isJapaneseAudioMediaLine)) {
+          throw new Error(`Multi-audio playlist at ${baseOrigin} does not include a Japanese sub track`);
+        }
       }
     } catch (verifyErr) {
       if (
         verifyErr instanceof Error &&
-        verifyErr.message.includes('does not include an English dub track')
+        (verifyErr.message.includes('does not include an English dub track') ||
+          verifyErr.message.includes('does not include a Japanese sub track'))
       ) {
         throw verifyErr;
       }
@@ -669,6 +694,7 @@ async function resolveFromAnikotoTemplateSite(
   }
 
   const embedCandidates: string[] = [];
+  let explicitlyLacksRequestedAudio = false;
 
   if (targetDataIds) {
     try {
@@ -683,15 +709,19 @@ async function resolveFromAnikotoTemplateSite(
         }
       );
       const $srv = load(srvList.result || '');
+      const allListedServers = $srv('li[data-link-id]');
       const matchingType = $srv(
         `.type[data-type="${audio}"] li[data-link-id], [data-type="${audio}"] li[data-link-id]`
       );
+      if (audio === 'dub' && allListedServers.length > 0 && matchingType.length === 0) {
+        explicitlyLacksRequestedAudio = true;
+      }
       // Never fall back to SUB servers when DUB is requested
       const list =
         matchingType.length > 0
           ? matchingType
           : audio === 'sub'
-            ? $srv('li[data-link-id]')
+            ? allListedServers
             : matchingType;
       const linkIds = list
         .map((_, el) => $srv(el).attr('data-link-id'))
@@ -723,7 +753,11 @@ async function resolveFromAnikotoTemplateSite(
     }
   }
 
-  // Always include direct s-2 player endpoints as fast backup
+  if (explicitlyLacksRequestedAudio) {
+    throw new Error(`No English Dub servers available on ${providerId}`);
+  }
+
+  // Always include direct s-2 player endpoints as fast backup when episode server list doesn't rule out the requested audio
   embedCandidates.push(
     `https://megaplay.buzz/stream/s-2/${targetEpId}/${audio}`,
     `https://vidtube.site/stream/s-2/${targetEpId}/${audio}`
@@ -815,6 +849,15 @@ async function resolveFromConsumetProvider(
   );
   const matchedEp = matchConsumetEpisode(info?.episodes || [], episodeNumber);
   if (!matchedEp) throw new Error(`Episode ${episodeNumber} not found on ${providerId}`);
+
+  if (providerId === 'hianime') {
+    if (audio === 'dub' && matchedEp.isDubbed === false) {
+      throw new Error(`Episode ${episodeNumber} is not available in English Dub on ${providerId}`);
+    }
+    if (audio === 'sub' && matchedEp.isSubbed === false) {
+      throw new Error(`Episode ${episodeNumber} is not available in Japanese Sub on ${providerId}`);
+    }
+  }
 
   const rawSource: ISource =
     providerId === 'hianime'
@@ -992,8 +1035,8 @@ export async function extractAnimeStream(params: {
     );
 
     const errors: Array<{ provider: StreamProviderId; reason: string }> = [];
-    const audioOrder: Array<'sub' | 'dub'> =
-      requestedAudio === 'dub' ? ['dub', 'sub'] : ['sub'];
+    // Strictly resolve the requested audio track — never silently fall back to Japanese Sub when English Dub is requested
+    const audioOrder: Array<'sub' | 'dub'> = [requestedAudio];
 
     for (const audioTry of audioOrder) {
       const waves: StreamProviderId[][] = [];
@@ -1065,7 +1108,12 @@ export async function extractAnimeStream(params: {
     return {
       status: 404,
       body: {
-        error: `No playable stream found for "${rawTitle || anilistIdNum}" Episode ${episodeNum}.`,
+        error:
+          requestedAudio === 'dub'
+            ? `English Dub is not available for "${rawTitle || anilistIdNum}" Episode ${episodeNum} yet.`
+            : `No playable stream found for "${rawTitle || anilistIdNum}" Episode ${episodeNum}.`,
+        dubUnavailable: requestedAudio === 'dub',
+        requestedAudio,
         availableProviders: [...PROVIDER_PRIORITY],
         attemptedProviders: errors,
       },

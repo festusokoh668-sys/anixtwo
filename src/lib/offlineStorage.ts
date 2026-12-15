@@ -149,11 +149,7 @@ export async function getOfflineEpisode(
   audioTrack?: 'sub' | 'dub'
 ): Promise<OfflineEpisodeRecord | null> {
   const keysToTry = audioTrack
-    ? [
-        buildOfflineEpisodeKey(animeSlug, episodeId, audioTrack),
-        buildOfflineEpisodeKey(animeSlug, episodeId, 'sub'),
-        buildOfflineEpisodeKey(animeSlug, episodeId, 'dub'),
-      ]
+    ? [buildOfflineEpisodeKey(animeSlug, episodeId, audioTrack)]
     : [
         buildOfflineEpisodeKey(animeSlug, episodeId, 'sub'),
         buildOfflineEpisodeKey(animeSlug, episodeId, 'dub'),

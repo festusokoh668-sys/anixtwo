@@ -3138,6 +3138,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                 <>
                   {effectiveSource.sourceType === 'unavailable' || videoLoadFailed ? (
                     <VideoPlayer
+                      key={`${episode.id}::${resolvedAudioTrack}`}
                       animeSlug={anime.slug}
                       animeTitle={activeSeasonObj?.streamTitle || anime.title}
                       anilistId={activeSeasonObj?.anilistId || anime.anilistId}
@@ -3165,6 +3166,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       }
                       isAdmin={canAccessAdminConsole}
                       onManageSource={() => setAdminModalOpen(true)}
+                      onSwitchToSub={() => handleAudioTrackChange('sub')}
                       onTogglePlay={togglePlay}
                       onAutoplayMutedFallback={() => {
                         setIsMuted(true);

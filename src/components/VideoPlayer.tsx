@@ -59,6 +59,7 @@ export interface StreamApiResponse {
   episodeId?: string;
   episodeNumber?: number;
   audioUsed?: 'sub' | 'dub';
+  dubUnavailable?: boolean;
   error?: string;
 }
 
@@ -88,6 +89,7 @@ export interface VideoPlayerProps {
   autoPlay?: boolean;
   isAdmin?: boolean;
   onManageSource?: () => void;
+  onSwitchToSub?: () => void;
   onTogglePlay?: () => void;
   onSurfaceTap?: (isTouch: boolean) => void;
   onAutoplayMutedFallback?: () => void;
@@ -119,10 +121,17 @@ function buildProxiedUrl(
 
 function selectHlsAudioTrack(hls: Hls, wantedAudio: 'sub' | 'dub'): void {
   const tracks = hls.audioTracks;
-  if (!Array.isArray(tracks) || tracks.length <= 1) return;
+  if (!Array.isArray(tracks) || tracks.length === 0) return;
+  if (tracks.length === 1) {
+    if (hls.audioTrack !== 0) {
+      hls.audioTrack = 0;
+    }
+    return;
+  }
   const matchIndex = tracks.findIndex((t) => {
     const lang = String(t.lang || '').toLowerCase().trim();
     const name = String(t.name || '').toLowerCase().trim();
+    const url = String((t as { url?: string }).url || '').toLowerCase();
     if (wantedAudio === 'dub') {
       return (
         lang === 'en' ||
@@ -130,15 +139,21 @@ function selectHlsAudioTrack(hls: Hls, wantedAudio: 'sub' | 'dub'): void {
         lang.startsWith('en-') ||
         name.includes('english') ||
         name === 'eng' ||
-        name.includes('dub')
+        name.includes('dub') ||
+        url.includes('/audio/en/') ||
+        url.includes('/audio/eng/')
       );
     }
     return (
       lang === 'ja' ||
       lang === 'jpn' ||
       lang === 'jap' ||
+      lang.startsWith('ja-') ||
       name.includes('japanese') ||
-      name.includes('original')
+      name === 'jpn' ||
+      name.includes('original') ||
+      url.includes('/audio/ja/') ||
+      url.includes('/audio/jpn/')
     );
   });
   if (matchIndex !== -1 && hls.audioTrack !== matchIndex) {
@@ -202,6 +217,7 @@ export function VideoPlayer({
   autoPlay = true,
   isAdmin = false,
   onManageSource,
+  onSwitchToSub,
   onTogglePlay,
   onSurfaceTap,
   onAutoplayMutedFallback,
@@ -251,6 +267,7 @@ export function VideoPlayer({
   const [reloadNonce, setReloadNonce] = useState(0);
   const [loadingStream, setLoadingStream] = useState(true);
   const [playerError, setPlayerError] = useState<string | null>(null);
+  const [dubUnavailable, setDubUnavailable] = useState(false);
   const [streamData, setStreamData] = useState<StreamApiResponse | null>(null);
   const [offlineRecord, setOfflineRecord] = useState<OfflineEpisodeRecord | null>(null);
   const [offlineSubtitleUrls, setOfflineSubtitleUrls] = useState<
@@ -320,6 +337,7 @@ export function VideoPlayer({
     setExcludedProviders([]);
     setSourceIndex(0);
     setStreamData(null);
+    setDubUnavailable(false);
     initialSeekDoneRef.current = null;
     autoPlayAttemptedKeyRef.current = null;
     setMutedByAutoplay(false);
@@ -329,9 +347,15 @@ export function VideoPlayer({
       hlsRef.current = null;
     }
     const video = localVideoRef.current;
-    if (video && initialPositionRef.current <= 1) {
+    if (video) {
       try {
-        video.currentTime = 0;
+        video.pause();
+        if (video.getAttribute('src')) {
+          video.removeAttribute('src');
+          video.load();
+        } else if (initialPositionRef.current <= 1) {
+          video.currentTime = 0;
+        }
       } catch {
         // ignore if media not yet initialized
       }
@@ -344,6 +368,7 @@ export function VideoPlayer({
     let cancelled = false;
     setLoadingStream(true);
     setPlayerError(null);
+    setDubUnavailable(false);
     setOfflineRecord(null);
     setStreamData(null);
     setQualityOptions([]);
@@ -351,7 +376,7 @@ export function VideoPlayer({
     onQualityLevelsChangeRef.current?.([]);
 
     const run = async () => {
-      // 1) Check browser-local IndexedDB cache first (zero network & zero Firestore calls)
+      // 1) Check browser-local IndexedDB cache first ONLY for the exact requested audioTrack
       if (animeSlug) {
         try {
           const saved = await getOfflineEpisode(animeSlug, episodeId, audioTrack);
@@ -367,10 +392,18 @@ export function VideoPlayer({
       }
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        let hasOtherOfflineAudio = false;
+        if (animeSlug && audioTrack === 'dub') {
+          const savedSub = await getOfflineEpisode(animeSlug, episodeId, 'sub').catch(() => null);
+          hasOtherOfflineAudio = Boolean(savedSub);
+        }
         if (!cancelled) {
           setStreamData(null);
+          setDubUnavailable(hasOtherOfflineAudio);
           setPlayerError(
-            'You are offline and this episode has not been saved to this device yet.'
+            hasOtherOfflineAudio
+              ? 'Offline English Dub is not saved on this device yet. Only Japanese (Sub) is saved offline.'
+              : 'You are offline and this episode has not been saved to this device yet.'
           );
           setLoadingStream(false);
         }
@@ -391,11 +424,37 @@ export function VideoPlayer({
 
       try {
         const res = await fetch(`/api/stream?${params.toString()}`, { signal: controller.signal });
-        const data = (await res.json()) as StreamApiResponse;
-        if (!res.ok || !data.sources || data.sources.length === 0) {
-          throw new Error('Unable to load video right now.');
+        let data: StreamApiResponse | null = null;
+        try {
+          data = (await res.json()) as StreamApiResponse;
+        } catch {
+          data = null;
         }
         if (controller.signal.aborted || cancelled) return;
+
+        if (
+          (res.status === 404 && (data?.dubUnavailable || audioTrack === 'dub')) ||
+          (audioTrack === 'dub' && data?.audioUsed === 'sub')
+        ) {
+          setStreamData(null);
+          setDubUnavailable(true);
+          setPlayerError(
+            data?.error && audioTrack === 'dub' && data?.audioUsed !== 'sub'
+              ? data.error
+              : 'English Dub is not available for this episode yet.'
+          );
+          setLoadingStream(false);
+          return;
+        }
+
+        if (!res.ok || !data || !data.sources || data.sources.length === 0) {
+          throw new Error('Unable to load video right now.');
+        }
+
+        if (audioTrack === 'sub' && data.audioUsed === 'dub') {
+          throw new Error('Returned dubbed stream when Japanese Sub was requested.');
+        }
+
         setStreamData(data);
         setSourceIndex(0);
         setLocalSubtitleIndex(data.subtitles?.length ? 0 : -1);
@@ -689,10 +748,12 @@ export function VideoPlayer({
     const onlinePlayKey = `online:${episodeId}::${audioTrack}::${proxiedStreamUrl}`;
 
     if (isHls && Hls.isSupported()) {
+      const startPos = initialPositionRef.current > 1 ? initialPositionRef.current : 0;
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
-        startPosition: initialPositionRef.current > 1 ? initialPositionRef.current : 0,
+        autoStartLoad: false,
+        startPosition: startPos,
         startFragPrefetch: true,
         capLevelToPlayerSize: true,
         backBufferLength: 15,
@@ -756,7 +817,9 @@ export function VideoPlayer({
           hls.currentLevel = -1;
           setSelectedQualityIndex(-1);
         }
+        // Lock the target audio track BEFORE loading any audio fragments
         selectHlsAudioTrack(hls, audioTrack);
+        hls.startLoad(startPos > 0 ? startPos : -1);
         tryPlayOnlineHls();
       });
 
@@ -809,6 +872,13 @@ export function VideoPlayer({
         hls.destroy();
         if (hlsRef.current === hls) {
           hlsRef.current = null;
+        }
+        try {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+        } catch {
+          // ignore cleanup errors on unmount
         }
       };
     }
@@ -1434,10 +1504,23 @@ export function VideoPlayer({
           <div className="relative z-10 max-w-sm space-y-4">
             <p className="text-sm text-slate-200 leading-relaxed">{playerError}</p>
             <div className="flex flex-wrap items-center justify-center gap-3">
+              {dubUnavailable && audioTrack === 'dub' && onSwitchToSub && (
+                <button
+                  type="button"
+                  onClick={onSwitchToSub}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition-colors cursor-pointer"
+                >
+                  <span>Watch Japanese (Sub)</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleManualRetry}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white transition-colors cursor-pointer"
+                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white transition-colors cursor-pointer ${
+                  dubUnavailable && audioTrack === 'dub' && onSwitchToSub
+                    ? 'bg-white/10 hover:bg-white/20 border border-white/15'
+                    : 'bg-madder-600 hover:bg-madder-500'
+                }`}
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Retry</span>

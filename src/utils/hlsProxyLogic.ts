@@ -199,14 +199,18 @@ function matchesAudioTrackPreference(line: string, preferredAudio: 'sub' | 'dub'
     return (
       /LANGUAGE="(?:en|eng|en-[a-z]+)"/i.test(line) ||
       /NAME="[^"]*(?:english|\beng\b|\bdub\b)[^"]*"/i.test(line) ||
-      /URI="[^"]*\/audio\/(?:en|eng)\//i.test(line)
+      /URI="[^"]*\/audio\/(?:en|eng|english)\//i.test(line)
     );
   }
   return (
-    /LANGUAGE="(?:ja|jpn|jap)"/i.test(line) ||
+    /LANGUAGE="(?:ja|jpn|jap|ja-[a-z]+)"/i.test(line) ||
     /NAME="[^"]*(?:japanese|\bjpn\b|\bjap\b|original)[^"]*"/i.test(line) ||
-    /URI="[^"]*\/audio\/(?:ja|jpn)\//i.test(line)
+    /URI="[^"]*\/audio\/(?:ja|jpn|japanese)\//i.test(line)
   );
+}
+
+function extractAudioGroupId(line: string): string {
+  return line.match(/GROUP-ID="([^"]+)"/i)?.[1] || '__default__';
 }
 
 function setAudioLineDefaultFlags(line: string, isDefault: boolean): string {
@@ -233,15 +237,20 @@ export function rewriteM3u8Manifest(
 ): string {
   const lines = manifestText.split(/\r?\n/);
 
-  // Check if this master manifest has a matching #EXT-X-MEDIA:TYPE=AUDIO track for preferredAudio
-  const hasMatchingAudioTrack =
-    preferredAudio &&
-    lines.some(
-      (l) =>
-        l.trim().startsWith('#EXT-X-MEDIA:') &&
-        l.includes('TYPE=AUDIO') &&
-        matchesAudioTrackPreference(l, preferredAudio)
-    );
+  // Track which AUDIO GROUP-IDs have an explicit match for preferredAudio so we can isolate ONLY the requested language
+  const matchedGroups = new Set<string>();
+  if (preferredAudio) {
+    for (const l of lines) {
+      const t = l.trim();
+      if (
+        t.startsWith('#EXT-X-MEDIA:') &&
+        t.includes('TYPE=AUDIO') &&
+        matchesAudioTrackPreference(t, preferredAudio)
+      ) {
+        matchedGroups.add(extractAudioGroupId(t));
+      }
+    }
+  }
 
   const toProxied = (rawUri: string): string => {
     const trimmed = rawUri.trim();
@@ -254,33 +263,49 @@ export function rewriteM3u8Manifest(
     }
   };
 
-  return lines
-    .map((line) => {
-      const trimmed = line.trim();
-      if (!trimmed) return line;
+  const outputLines: string[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      outputLines.push(line);
+      continue;
+    }
 
-      // Rewrite URI="..." inside tags such as #EXT-X-KEY, #EXT-X-MAP, #EXT-X-MEDIA, #EXT-X-I-FRAME-STREAM-INF
-      if (trimmed.startsWith('#')) {
-        let processedLine = line;
-        if (
-          hasMatchingAudioTrack &&
-          preferredAudio &&
-          trimmed.startsWith('#EXT-X-MEDIA:') &&
-          trimmed.includes('TYPE=AUDIO')
-        ) {
+    // Rewrite URI="..." inside tags such as #EXT-X-KEY, #EXT-X-MAP, #EXT-X-MEDIA, #EXT-X-I-FRAME-STREAM-INF
+    if (trimmed.startsWith('#')) {
+      let processedLine = line;
+      if (
+        preferredAudio &&
+        trimmed.startsWith('#EXT-X-MEDIA:') &&
+        trimmed.includes('TYPE=AUDIO')
+      ) {
+        const groupId = extractAudioGroupId(trimmed);
+        if (matchedGroups.has(groupId)) {
           const isTarget = matchesAudioTrackPreference(trimmed, preferredAudio);
-          processedLine = setAudioLineDefaultFlags(processedLine, isTarget);
+          if (!isTarget) {
+            // Strip non-matching audio tracks from the rewritten master manifest so neither hls.js nor native mobile <video> can pick Japanese when Dub is chosen (or vice versa)
+            continue;
+          }
+          processedLine = setAudioLineDefaultFlags(processedLine, true);
         }
-        if (!processedLine.includes('URI=')) return processedLine;
-        return processedLine.replace(/URI="([^"]+)"/g, (_match, uriValue: string) => {
-          return `URI="${toProxied(uriValue)}"`;
-        });
       }
+      if (!processedLine.includes('URI=')) {
+        outputLines.push(processedLine);
+        continue;
+      }
+      outputLines.push(
+        processedLine.replace(/URI="([^"]+)"/g, (_match, uriValue: string) => {
+          return `URI="${toProxied(uriValue)}"`;
+        })
+      );
+      continue;
+    }
 
-      // Segment or nested playlist URL (relative or absolute)
-      return toProxied(trimmed);
-    })
-    .join('\n');
+    // Segment or nested playlist URL (relative or absolute)
+    outputLines.push(toProxied(trimmed));
+  }
+
+  return outputLines.join('\n');
 }
 
 export interface ProxyFetchResult {
