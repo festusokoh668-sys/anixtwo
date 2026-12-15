@@ -36,6 +36,7 @@ import {
 import { mapHlsLevelsToQualityOptions } from '../utils/videoQualityLogic';
 import {
   shouldAcceptPlaybackTimeUpdate,
+  shouldSeekToInitialPosition,
   type SeekTargetLock,
 } from '../utils/playerGestureLogic';
 
@@ -165,6 +166,50 @@ function selectHlsAudioTrack(hls: Hls, wantedAudio: 'sub' | 'dub'): void {
   }
 }
 
+/**
+ * Mutes and pauses the HTMLVideoElement BEFORE detaching/destroying Hls & MediaSource.
+ * Prevents MSE hardware audio sinks (especially on mobile Chromium) from draining stale
+ * decoded samples with audible crackling while tearing down the previous audio track.
+ */
+function teardownMediaPipeline(
+  video: HTMLVideoElement | null,
+  hls: Hls | null,
+  restoreMuted?: boolean
+): void {
+  const prevMuted = video ? video.muted : false;
+  if (video) {
+    try {
+      video.muted = true;
+      video.pause();
+    } catch {
+      // ignore pause errors
+    }
+  }
+  if (hls) {
+    try {
+      hls.detachMedia();
+    } catch {
+      // ignore detach errors
+    }
+    try {
+      hls.destroy();
+    } catch {
+      // ignore destroy errors
+    }
+  }
+  if (video) {
+    try {
+      if (video.getAttribute('src')) {
+        video.removeAttribute('src');
+        video.load();
+      }
+      video.muted = typeof restoreMuted === 'boolean' ? restoreMuted : prevMuted;
+    } catch {
+      // ignore reset errors on unmount
+    }
+  }
+}
+
 function formatTime(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return '0:00';
   const total = Math.floor(sec);
@@ -249,6 +294,8 @@ export function VideoPlayer({
   const failedProvidersRef = useRef<string[]>([]);
   const initialPositionRef = useRef<number>(initialPositionSeconds);
   initialPositionRef.current = initialPositionSeconds;
+  const preferredQualityRef = useRef<string>(preferredQuality);
+  preferredQualityRef.current = preferredQuality;
   const autoPlayRef = useRef<boolean>(autoPlay);
   autoPlayRef.current = autoPlay;
   const autoPlayAttemptedKeyRef = useRef<string | null>(null);
@@ -294,6 +341,8 @@ export function VideoPlayer({
   const [localScrubTime, setLocalScrubTime] = useState(0);
   const [localVolume, setLocalVolume] = useState(0.85);
   const [localMuted, setLocalMuted] = useState(false);
+  const localMutedRef = useRef(false);
+  localMutedRef.current = localMuted;
   const [mutedByAutoplay, setMutedByAutoplay] = useState(false);
   const [localFullscreen, setLocalFullscreen] = useState(false);
   const [localPseudoFullscreen, setLocalPseudoFullscreen] = useState(false);
@@ -352,25 +401,15 @@ export function VideoPlayer({
     autoPlayAttemptedKeyRef.current = null;
     setMutedByAutoplay(false);
     onSubtitleCueChangeRef.current?.('');
-    if (hlsRef.current) {
-      hlsRef.current.destroy();
-      hlsRef.current = null;
-    }
     const video = localVideoRef.current;
-    if (video) {
-      try {
-        video.pause();
-        if (video.getAttribute('src')) {
-          video.removeAttribute('src');
-          video.load();
-        } else if (initialPositionRef.current <= 1) {
-          video.currentTime = 0;
-        }
-      } catch {
-        // ignore if media not yet initialized
-      }
-    }
-  }, [animeTitle, episodeId, seasonNumber, episodeNumber, audioTrack]);
+    const prevHls = hlsRef.current;
+    hlsRef.current = null;
+    teardownMediaPipeline(
+      video,
+      prevHls,
+      controlsMode === 'custom' ? localMutedRef.current : undefined
+    );
+  }, [animeTitle, episodeId, seasonNumber, episodeNumber, audioTrack, controlsMode]);
 
   // Fetch stream metadata silently — preferring local IndexedDB cache when saved offline
   useEffect(() => {
@@ -560,7 +599,11 @@ export function VideoPlayer({
     if (!video || !offlineRecord) return;
 
     if (hlsRef.current) {
-      hlsRef.current.destroy();
+      teardownMediaPipeline(
+        video,
+        hlsRef.current,
+        controlsMode === 'custom' ? localMutedRef.current : undefined
+      );
       hlsRef.current = null;
     }
 
@@ -572,27 +615,34 @@ export function VideoPlayer({
     const applyInitialPosition = () => {
       if (initialSeekDoneRef.current === offlineSeekKey || userInteractedSeekRef.current) return;
       const targetPos = initialPositionRef.current;
-      if (targetPos <= 1) return;
-      if (Number.isFinite(video.duration) && video.duration > 0) {
-        if (targetPos < video.duration - 1 && Math.abs(video.currentTime - targetPos) > 1.5) {
-          try {
-            video.currentTime = targetPos;
-          } catch {
-            return;
-          }
+      if (
+        shouldSeekToInitialPosition({
+          currentTime: video.currentTime,
+          targetSeconds: targetPos,
+          durationSeconds: video.duration,
+          toleranceSeconds: 2.5,
+        })
+      ) {
+        try {
+          video.currentTime = targetPos;
+        } catch {
+          return;
         }
+      }
+      if (Number.isFinite(video.duration) && video.duration > 0) {
         initialSeekDoneRef.current = offlineSeekKey;
       }
     };
 
     if (offlineRecord.isHls && Hls.isSupported()) {
       const OfflineLoader = createIndexedDBHlsLoaderClass(offlineRecord);
+      const startPos = initialPositionRef.current > 1 ? initialPositionRef.current : -1;
       const hls = new Hls({
         loader: OfflineLoader as any,
         enableWorker: false,
         lowLatencyMode: false,
-        startPosition: initialPositionRef.current > 1 ? initialPositionRef.current : -1,
-        startFragPrefetch: true,
+        startPosition: startPos,
+        startFragPrefetch: false,
         backBufferLength: 60,
         maxBufferLength: 30,
         maxMaxBufferLength: 60,
@@ -605,26 +655,31 @@ export function VideoPlayer({
 
       const offlinePlayKey = `offline:${offlineRecord.id}`;
 
+      const onOfflineLoadedData = () => {
+        setLoadingStream(false);
+        if (controlsMode === 'custom') {
+          video.muted = localMutedRef.current;
+        }
+      };
+
       const tryPlayOffline = () => {
+        setLoadingStream(false);
+        if (controlsMode === 'custom') {
+          video.muted = localMutedRef.current;
+        }
         applyInitialPosition();
         attemptAutoPlay(video, offlinePlayKey);
       };
 
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        setLoadingStream(false);
         const label = offlineRecord.quality || 'Offline';
         const height = Number(label.replace(/[^0-9]/g, '')) || 720;
         const offlineOpts: QualityLevelOption[] = [{ label, levelIndex: 0, height }];
         setQualityOptions(offlineOpts);
         onQualityLevelsChangeRef.current?.(offlineOpts);
-        tryPlayOffline();
       });
 
-      hls.on(Hls.Events.LEVEL_LOADED, () => {
-        applyInitialPosition();
-      });
-
-      video.addEventListener('loadedmetadata', tryPlayOffline);
+      video.addEventListener('loadeddata', onOfflineLoadedData);
       video.addEventListener('canplay', tryPlayOffline);
 
       hls.on(Hls.Events.ERROR, (_evt, data) => {
@@ -633,7 +688,7 @@ export function VideoPlayer({
           hls.recoverMediaError();
           return;
         }
-        hls.destroy();
+        teardownMediaPipeline(video, hls);
         if (hlsRef.current === hls) hlsRef.current = null;
         setLoadingStream(false);
         if (offlineRecord.status === 'partial') {
@@ -647,9 +702,9 @@ export function VideoPlayer({
       hls.attachMedia(video);
 
       return () => {
-        video.removeEventListener('loadedmetadata', tryPlayOffline);
+        video.removeEventListener('loadeddata', onOfflineLoadedData);
         video.removeEventListener('canplay', tryPlayOffline);
-        hls.destroy();
+        teardownMediaPipeline(video, hls);
         if (hlsRef.current === hls) hlsRef.current = null;
       };
     }
@@ -719,7 +774,11 @@ export function VideoPlayer({
     }
 
     if (hlsRef.current) {
-      hlsRef.current.destroy();
+      teardownMediaPipeline(
+        video,
+        hlsRef.current,
+        controlsMode === 'custom' ? localMutedRef.current : undefined
+      );
       hlsRef.current = null;
     }
 
@@ -734,25 +793,21 @@ export function VideoPlayer({
     const applyInitialPosition = () => {
       if (initialSeekDoneRef.current === seekKey || userInteractedSeekRef.current) return;
       const targetPos = initialPositionRef.current;
-      if (targetPos <= 1) {
-        if (video.currentTime > 1 && video.currentTime < 3) {
-          try {
-            video.currentTime = 0;
-          } catch {
-            return;
-          }
+      if (
+        shouldSeekToInitialPosition({
+          currentTime: video.currentTime,
+          targetSeconds: targetPos,
+          durationSeconds: video.duration,
+          toleranceSeconds: 2.5,
+        })
+      ) {
+        try {
+          video.currentTime = targetPos;
+        } catch {
+          return;
         }
-        initialSeekDoneRef.current = seekKey;
-        return;
       }
       if (Number.isFinite(video.duration) && video.duration > 0) {
-        if (targetPos < video.duration - 1 && Math.abs(video.currentTime - targetPos) > 1.5) {
-          try {
-            video.currentTime = targetPos;
-          } catch {
-            return;
-          }
-        }
         initialSeekDoneRef.current = seekKey;
       }
     };
@@ -760,19 +815,22 @@ export function VideoPlayer({
     const onlinePlayKey = `online:${episodeId}::${audioTrack}::${proxiedStreamUrl}`;
 
     if (isHls && Hls.isSupported()) {
-      const startPos = initialPositionRef.current > 1 ? initialPositionRef.current : 0;
+      const startPos = initialPositionRef.current > 1 ? initialPositionRef.current : -1;
+      const initialPrefQuality = preferredQualityRef.current;
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
         autoStartLoad: false,
         startPosition: startPos,
-        startFragPrefetch: true,
-        capLevelToPlayerSize: true,
+        startFragPrefetch: false,
+        capLevelToPlayerSize: !initialPrefQuality || initialPrefQuality === 'auto',
         backBufferLength: 60,
         maxBufferLength: 30,
         maxMaxBufferLength: 60,
         maxBufferSize: 60 * 1000 * 1000,
         maxBufferHole: 0.5,
+        maxAudioFramesDrift: 1,
+        stretchShortVideoTrack: true,
         nudgeOffset: 0.1,
         nudgeMaxRetry: 4,
         maxFragLookUpTolerance: 0.25,
@@ -784,13 +842,23 @@ export function VideoPlayer({
       });
       hlsRef.current = hls;
 
-      const tryPlayOnlineHls = () => {
+      const onOnlineLoadedData = () => {
+        setLoadingStream(false);
+        if (controlsMode === 'custom') {
+          video.muted = localMutedRef.current;
+        }
+      };
+
+      const onOnlineCanPlay = () => {
         applyInitialPosition();
+        setLoadingStream(false);
+        if (controlsMode === 'custom') {
+          video.muted = localMutedRef.current;
+        }
         attemptAutoPlay(video, onlinePlayKey);
       };
 
       hls.on(Hls.Events.MANIFEST_PARSED, (_evt, data) => {
-        setLoadingStream(false);
         const levels = data.levels || [];
         let mapped: QualityLevelOption[] = mapHlsLevelsToQualityOptions(levels);
 
@@ -811,14 +879,18 @@ export function VideoPlayer({
         setQualityOptions(mapped);
         onQualityLevelsChangeRef.current?.(mapped);
 
-        if (preferredQuality && preferredQuality !== 'auto') {
+        const activePrefQuality = preferredQualityRef.current;
+        if (activePrefQuality && activePrefQuality !== 'auto') {
           const initialMatch =
-            mapped.find((opt) => opt.label.toLowerCase() === preferredQuality.toLowerCase()) ||
+            mapped.find((opt) => opt.label.toLowerCase() === activePrefQuality.toLowerCase()) ||
             mapped[0];
           const explicitLevel = initialMatch ? initialMatch.levelIndex : -1;
           setSelectedQualityIndex(explicitLevel);
           if (explicitLevel >= 0) {
+            hls.startLevel = explicitLevel;
+            hls.loadLevel = explicitLevel;
             hls.currentLevel = explicitLevel;
+            hls.nextLevel = explicitLevel;
           }
         } else {
           // Adaptive bitrate mode: start cleanly near 720p but adapt down smoothly to prevent lag
@@ -832,7 +904,6 @@ export function VideoPlayer({
         // Lock the target audio track BEFORE loading any audio fragments
         selectHlsAudioTrack(hls, audioTrack);
         hls.startLoad(startPos > 0 ? startPos : -1);
-        tryPlayOnlineHls();
       });
 
       hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
@@ -841,11 +912,10 @@ export function VideoPlayer({
 
       hls.on(Hls.Events.LEVEL_LOADED, () => {
         selectHlsAudioTrack(hls, audioTrack);
-        applyInitialPosition();
       });
 
-      video.addEventListener('loadedmetadata', tryPlayOnlineHls);
-      video.addEventListener('canplay', tryPlayOnlineHls);
+      video.addEventListener('loadeddata', onOnlineLoadedData);
+      video.addEventListener('canplay', onOnlineCanPlay);
 
       hls.on(Hls.Events.ERROR, (_evt, data) => {
         if (!data.fatal) {
@@ -862,7 +932,7 @@ export function VideoPlayer({
           return;
         }
 
-        hls.destroy();
+        teardownMediaPipeline(video, hls);
         if (hlsRef.current === hls) {
           hlsRef.current = null;
         }
@@ -873,18 +943,11 @@ export function VideoPlayer({
       hls.attachMedia(video);
 
       return () => {
-        video.removeEventListener('loadedmetadata', tryPlayOnlineHls);
-        video.removeEventListener('canplay', tryPlayOnlineHls);
-        hls.destroy();
+        video.removeEventListener('loadeddata', onOnlineLoadedData);
+        video.removeEventListener('canplay', onOnlineCanPlay);
+        teardownMediaPipeline(video, hls);
         if (hlsRef.current === hls) {
           hlsRef.current = null;
-        }
-        try {
-          video.pause();
-          video.removeAttribute('src');
-          video.load();
-        } catch {
-          // ignore cleanup errors on unmount
         }
       };
     }
@@ -899,16 +962,21 @@ export function VideoPlayer({
     }
 
     const onReady = () => {
-      setLoadingStream(false);
       if (video.videoHeight > 0) {
         const mapped = mapHlsLevelsToQualityOptions([{ height: video.videoHeight }]);
         setQualityOptions(mapped);
         onQualityLevelsChangeRef.current?.(mapped);
       }
+      if (controlsMode === 'custom') {
+        video.muted = localMutedRef.current;
+      }
       applyInitialPosition();
-      attemptAutoPlay(video, onlinePlayKey);
     };
     const onNativeCanPlay = () => {
+      setLoadingStream(false);
+      if (controlsMode === 'custom') {
+        video.muted = localMutedRef.current;
+      }
       applyInitialPosition();
       attemptAutoPlay(video, onlinePlayKey);
     };
@@ -926,10 +994,9 @@ export function VideoPlayer({
       video.removeEventListener('loadedmetadata', onReady);
       video.removeEventListener('canplay', onNativeCanPlay);
       video.removeEventListener('error', onNativeError);
-      video.removeAttribute('src');
-      video.load();
+      teardownMediaPipeline(video, null);
     };
-  }, [offlineRecord, proxiedStreamUrl, activeSource, episodeId, audioTrack, triggerSilentFailover, attemptAutoPlay]);
+  }, [offlineRecord, proxiedStreamUrl, activeSource, episodeId, audioTrack, controlsMode, triggerSilentFailover, attemptAutoPlay]);
 
   // Apply late-hydrated Continue Watching timestamp (e.g. after Firestore watchHistory loads)
   useEffect(() => {
@@ -943,8 +1010,12 @@ export function VideoPlayer({
       if (Number.isFinite(video.duration) && video.duration > 0) {
         if (
           video.currentTime < 3 &&
-          initialPositionSeconds < video.duration - 1 &&
-          Math.abs(video.currentTime - initialPositionSeconds) > 1.5
+          shouldSeekToInitialPosition({
+            currentTime: video.currentTime,
+            targetSeconds: initialPositionSeconds,
+            durationSeconds: video.duration,
+            toleranceSeconds: 2.5,
+          })
         ) {
           try {
             video.currentTime = initialPositionSeconds;
@@ -956,13 +1027,11 @@ export function VideoPlayer({
       }
     };
 
-    if (video.readyState >= 1) {
+    if (video.readyState >= 3) {
       tryLateResume();
     }
-    video.addEventListener('loadedmetadata', tryLateResume);
     video.addEventListener('canplay', tryLateResume);
     return () => {
-      video.removeEventListener('loadedmetadata', tryLateResume);
       video.removeEventListener('canplay', tryLateResume);
     };
   }, [initialPositionSeconds, episodeId, audioTrack]);
@@ -977,7 +1046,7 @@ export function VideoPlayer({
     const wasPlaying = video ? !video.paused : false;
 
     const restorePositionIfNeeded = () => {
-      if (!video || savedTime <= 1) return;
+      if (!video || savedTime <= 1 || video.readyState < 1) return;
       if (Math.abs(video.currentTime - savedTime) > 1.5) {
         try {
           video.currentTime = savedTime;
@@ -1004,6 +1073,7 @@ export function VideoPlayer({
         (opt) => opt.label.toLowerCase() === preferredQuality.toLowerCase()
       ) || qualityOptions[0];
     if (matched && hls.currentLevel !== matched.levelIndex) {
+      hls.loadLevel = matched.levelIndex;
       hls.currentLevel = matched.levelIndex;
       hls.nextLevel = matched.levelIndex;
       setSelectedQualityIndex(matched.levelIndex);

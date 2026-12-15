@@ -299,3 +299,51 @@ export function shouldAdvanceOnEpisodeEnd(params: {
 }): boolean {
   return params.autoNext && params.hasNextEpisode && params.canControlPartyPlayback;
 }
+
+/**
+ * Determines whether an explicit initial currentTime seek is actually required.
+ * Avoids redundant seeks when hls.js startPosition has already positioned playback
+ * near the target timestamp (or when starting near 0s on a stream whose first frame PTS is > 0s),
+ * preventing MSE audio buffer flushes and startup cracking.
+ */
+export function shouldSeekToInitialPosition(params: {
+  currentTime: number;
+  targetSeconds: number;
+  durationSeconds?: number;
+  toleranceSeconds?: number;
+}): boolean {
+  const { currentTime, targetSeconds, durationSeconds, toleranceSeconds = 2.5 } = params;
+  if (!Number.isFinite(targetSeconds) || targetSeconds <= 1) {
+    return false;
+  }
+  if (
+    typeof durationSeconds === 'number' &&
+    Number.isFinite(durationSeconds) &&
+    durationSeconds > 0 &&
+    targetSeconds >= durationSeconds - 1
+  ) {
+    return false;
+  }
+  if (!Number.isFinite(currentTime)) {
+    return true;
+  }
+  return Math.abs(currentTime - targetSeconds) > toleranceSeconds;
+}
+
+/**
+ * Resolves whether the player should auto-play after mounting/switching audio or quality tracks
+ * on the same episode, respecting whether the user was paused or playing before the switch.
+ */
+export function resolveTrackSwitchAutoPlay(params: {
+  pendingTrackSwitch: PendingTrackSwitchPosition | null;
+  episodeId: string;
+  baseAutoPlay: boolean;
+}): boolean {
+  const { pendingTrackSwitch, episodeId, baseAutoPlay } = params;
+  if (!baseAutoPlay) return false;
+  if (pendingTrackSwitch && pendingTrackSwitch.episodeId === episodeId) {
+    return pendingTrackSwitch.wasPlaying;
+  }
+  return true;
+}
+

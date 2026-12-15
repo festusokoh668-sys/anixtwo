@@ -16,8 +16,10 @@ import {
   resolveIncrementalSeekBaseTime,
   resolveMobileSwipeZone,
   resolveSurfaceSingleTapAction,
+  resolveTrackSwitchAutoPlay,
   shouldAcceptPlaybackTimeUpdate,
   shouldAdvanceOnEpisodeEnd,
+  shouldSeekToInitialPosition,
 } from './playerGestureLogic.ts';
 
 describe('playerGestureLogic', () => {
@@ -350,6 +352,93 @@ describe('playerGestureLogic', () => {
         canControlPartyPlayback: false,
       }),
       false
+    );
+  });
+
+  it('only forces an initial seek when currentTime differs meaningfully from target', () => {
+    // When target is <= 1s (fresh start), never force currentTime=0 even if first frame PTS is 1.4s
+    assert.equal(
+      shouldSeekToInitialPosition({
+        currentTime: 1.4,
+        targetSeconds: 0,
+        durationSeconds: 1440,
+      }),
+      false
+    );
+
+    // When hls.js startPosition already placed currentTime within tolerance (e.g. 329.2 vs 330), skip redundant seek
+    assert.equal(
+      shouldSeekToInitialPosition({
+        currentTime: 329.2,
+        targetSeconds: 330,
+        durationSeconds: 1440,
+      }),
+      false
+    );
+
+    // When stream started at 0s while target is 330s, require initial seek
+    assert.equal(
+      shouldSeekToInitialPosition({
+        currentTime: 0.4,
+        targetSeconds: 330,
+        durationSeconds: 1440,
+      }),
+      true
+    );
+
+    // Never seek past the end of the episode
+    assert.equal(
+      shouldSeekToInitialPosition({
+        currentTime: 0,
+        targetSeconds: 1439.5,
+        durationSeconds: 1440,
+      }),
+      false
+    );
+  });
+
+  it('respects pre-switch play/pause state when switching Sub/Dub on the same episode', () => {
+    assert.equal(
+      resolveTrackSwitchAutoPlay({
+        pendingTrackSwitch: {
+          episodeId: 'ep-5',
+          positionSeconds: 210,
+          wasPlaying: false,
+          rate: 1,
+        },
+        episodeId: 'ep-5',
+        baseAutoPlay: true,
+      }),
+      false
+    );
+
+    assert.equal(
+      resolveTrackSwitchAutoPlay({
+        pendingTrackSwitch: {
+          episodeId: 'ep-5',
+          positionSeconds: 210,
+          wasPlaying: true,
+          rate: 1,
+        },
+        episodeId: 'ep-5',
+        baseAutoPlay: true,
+      }),
+      true
+    );
+
+    // Different episode ignores stale track-switch state and uses baseAutoPlay
+    assert.equal(
+      resolveTrackSwitchAutoPlay({
+        pendingTrackSwitch: {
+          episodeId: 'ep-5',
+          positionSeconds: 210,
+          wasPlaying: false,
+          rate: 1,
+        },
+        episodeId: 'ep-6',
+        baseAutoPlay: true,
+      }),
+      true
     );
   });
 });

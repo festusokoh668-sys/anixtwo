@@ -125,10 +125,12 @@ import {
   resolveIncrementalSeekBaseTime,
   resolveMobileSwipeZone,
   resolveSurfaceSingleTapAction,
+  resolveTrackSwitchAutoPlay,
   SEEK_ACCUMULATE_WINDOW_MS,
   SEEK_STEP_SECONDS,
   shouldAcceptPlaybackTimeUpdate,
   shouldAdvanceOnEpisodeEnd,
+  shouldSeekToInitialPosition,
   type DesktopClickZone,
   type MobileSwipeZone,
   type PendingTrackSwitchPosition,
@@ -1027,6 +1029,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     const epId = episode?.id ?? '';
     if (!epId) return 0;
     if (pendingTrackSwitch && pendingTrackSwitch.episodeId === epId) {
+      lockedInitialResumeRef.current = { episodeId: epId, seconds: resolved };
       return resolved;
     }
     if (
@@ -1994,8 +1997,26 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     const v = videoRef.current;
     const savedTime = v && Number.isFinite(v.currentTime) ? v.currentTime : currentTime;
     const wasPlaying = v ? !v.paused : isPlaying;
+    if (incrementalSeekCommitTimerRef.current !== null) {
+      window.clearTimeout(incrementalSeekCommitTimerRef.current);
+      incrementalSeekCommitTimerRef.current = null;
+    }
+    pendingIncrementalTargetRef.current = null;
+    activeSeekLockRef.current = null;
+    if (v) {
+      try {
+        v.muted = true;
+        v.pause();
+      } catch {
+        // ignore
+      }
+    }
+    setIsPlaying(false);
+    setIsDirectBuffering(true);
+    const epId = episode?.id ?? '';
+    lockedInitialResumeRef.current = { episodeId: epId, seconds: savedTime };
     const switchState: PendingTrackSwitchPosition = {
-      episodeId: episode?.id ?? '',
+      episodeId: epId,
       positionSeconds: savedTime,
       wasPlaying,
       rate: playbackRate,
@@ -2012,8 +2033,31 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     const savedTime = v && Number.isFinite(v.currentTime) ? v.currentTime : currentTime;
     const wasPlaying = v ? !v.paused : isPlaying;
 
+    // Immediately silence & pause the outgoing audio track and clear pending seek timers
+    // so zero residual audio frames leak or crackle while the new track loads.
+    if (incrementalSeekCommitTimerRef.current !== null) {
+      window.clearTimeout(incrementalSeekCommitTimerRef.current);
+      incrementalSeekCommitTimerRef.current = null;
+    }
+    pendingIncrementalTargetRef.current = null;
+    activeSeekLockRef.current = null;
+    if (v) {
+      try {
+        v.muted = true;
+        v.pause();
+      } catch {
+        // ignore
+      }
+    }
+    setIsPlaying(false);
+    if (!(effectiveSource?.sourceType === 'unavailable' || videoLoadFailed)) {
+      setIsDirectBuffering(true);
+    }
+
+    const epId = episode?.id ?? '';
+    lockedInitialResumeRef.current = { episodeId: epId, seconds: savedTime };
     const switchState: PendingTrackSwitchPosition = {
-      episodeId: episode?.id ?? '',
+      episodeId: epId,
       positionSeconds: savedTime,
       wasPlaying,
       rate: playbackRate,
@@ -3303,15 +3347,18 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       initialPositionSeconds={videoPlayerInitialPosition}
                       videoBrightness={brightness}
                       disableInternalClick
-                      autoPlay={
-                        !(partyState && partyState.episodeId === episode.id) &&
-                        !shouldRequireGuestWatchSignIn({
-                          isAuthenticated: Boolean(firebaseUser),
-                          isOnline,
-                          isPlayingSavedOffline: isPlayingSavedOfflineRef.current,
-                          currentTimeSeconds: videoPlayerInitialPosition,
-                        })
-                      }
+                      autoPlay={resolveTrackSwitchAutoPlay({
+                        pendingTrackSwitch,
+                        episodeId: episode.id,
+                        baseAutoPlay:
+                          !(partyState && partyState.episodeId === episode.id) &&
+                          !shouldRequireGuestWatchSignIn({
+                            isAuthenticated: Boolean(firebaseUser),
+                            isOnline,
+                            isPlayingSavedOffline: isPlayingSavedOfflineRef.current,
+                            currentTimeSeconds: videoPlayerInitialPosition,
+                          }),
+                      })}
                       isAdmin={canAccessAdminConsole}
                       onManageSource={() => setAdminModalOpen(true)}
                       onSwitchToSub={() => handleAudioTrackChange('sub')}
@@ -3336,21 +3383,33 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         if (pendingQualitySwitchRef.current) {
                           const pending = pendingQualitySwitchRef.current;
                           pendingQualitySwitchRef.current = null;
+                          setPendingTrackSwitch(null);
                           if (pending.episodeId === episode.id) {
+                            lockedInitialResumeRef.current = {
+                              episodeId: episode.id,
+                              seconds: pending.positionSeconds,
+                            };
+                            v.playbackRate = pending.rate || playbackRate;
+                            restoredPositionRef.current = episode.id;
                             if (
-                              pending.positionSeconds > 0.5 &&
-                              (!Number.isFinite(v.duration) || pending.positionSeconds < v.duration - 0.5)
+                              shouldSeekToInitialPosition({
+                                currentTime: v.currentTime,
+                                targetSeconds: pending.positionSeconds,
+                                durationSeconds: v.duration,
+                                toleranceSeconds: 2.5,
+                              }) &&
+                              v.readyState >= 3
                             ) {
                               try {
                                 v.currentTime = pending.positionSeconds;
                                 setCurrentTime(pending.positionSeconds);
                               } catch {
-                                // ignore if HLS startPosition will seek on canplay
+                                // VideoPlayer startPosition + canplay handles HLS seek cleanly
                               }
+                            } else if (pending.positionSeconds > 0.5) {
+                              setCurrentTime(pending.positionSeconds);
                             }
-                            v.playbackRate = pending.rate || playbackRate;
-                            restoredPositionRef.current = episode.id;
-                            if (pending.wasPlaying) {
+                            if (pending.wasPlaying && v.readyState >= 3 && v.paused) {
                               void v.play().catch(() => {});
                             }
                             return;
@@ -3365,7 +3424,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         if (resumeTargetRef.current <= 1) {
                           restoredPositionRef.current = episode.id;
                         }
-                        if (autoPlayNextEpisodeRef.current) {
+                        if (autoPlayNextEpisodeRef.current && v.readyState >= 3) {
                           if (enforceGuestWatchGate(v, resumeTargetRef.current > 1 ? resumeTargetRef.current : v.currentTime)) {
                             autoPlayNextEpisodeRef.current = false;
                             return;
@@ -3431,6 +3490,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                     />
                   ) : (
                     <video
+                      key={`${episode.id}::${resolvedAudioTrack}`}
                       ref={videoRef}
                       src={activeVideoUrl}
                       poster={episode.thumbnail || anime.coverImage}
@@ -3459,9 +3519,17 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           pendingQualitySwitchRef.current = null;
                           setPendingTrackSwitch(null);
                           if (pending.episodeId === episode.id) {
+                            lockedInitialResumeRef.current = {
+                              episodeId: episode.id,
+                              seconds: pending.positionSeconds,
+                            };
                             if (
-                              pending.positionSeconds > 0.5 &&
-                              (!Number.isFinite(v.duration) || pending.positionSeconds < v.duration - 0.5)
+                              shouldSeekToInitialPosition({
+                                currentTime: v.currentTime,
+                                targetSeconds: pending.positionSeconds,
+                                durationSeconds: v.duration,
+                                toleranceSeconds: 1.5,
+                              })
                             ) {
                               try {
                                 v.currentTime = pending.positionSeconds;
@@ -3473,7 +3541,13 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                             v.playbackRate = pending.rate || playbackRate;
                             restoredPositionRef.current = episode.id;
                             if (pending.wasPlaying) {
-                              void v.play().catch(() => {});
+                              if (v.readyState >= 3) {
+                                void v.play().catch(() => {});
+                              } else {
+                                autoPlayNextEpisodeRef.current = true;
+                              }
+                            } else {
+                              autoPlayNextEpisodeRef.current = false;
                             }
                             return;
                           }
