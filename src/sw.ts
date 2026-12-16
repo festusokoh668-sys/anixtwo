@@ -47,6 +47,7 @@ import {
   buildBgFetchId,
   computeResumedProgress,
   filterMissingIndices,
+  getAutoRequeueDelayMs,
   hasBlockingSwTakeoverEpisode,
   hasEarlierPausedEpisode,
   isSoraBgFetchId,
@@ -110,9 +111,11 @@ interface SyncEventLike extends ExtendableEventLike {
 
 interface ExtendableMessageEventLike extends ExtendableEventLike {
   data: unknown;
+  source?: { id?: string } | null;
 }
 
 interface SwWindowClientLike {
+  id?: string;
   url: string;
   visibilityState?: string;
   focus?: () => Promise<SwWindowClientLike>;
@@ -253,6 +256,7 @@ interface SwEpisodePayload {
   estimatedTotalBytes?: number;
   audioTrack?: 'sub' | 'dub';
   quality?: string;
+  pinnedPlan?: SwResolvedEpisodeStreamPlan;
 }
 
 interface SwMangaPayload {
@@ -286,6 +290,14 @@ interface SwResolvedEpisodeStreamPlan {
 async function resolveEpisodeStreamPlanInSw(
   payload: SwEpisodePayload
 ): Promise<SwResolvedEpisodeStreamPlan> {
+  if (
+    payload.pinnedPlan &&
+    ((!payload.pinnedPlan.isHls && payload.pinnedPlan.entryUrl) ||
+      (payload.pinnedPlan.isHls && payload.pinnedPlan.segmentUrls?.length > 0))
+  ) {
+    return payload.pinnedPlan;
+  }
+
   const audioTrack = payload.audioTrack || 'sub';
   const quality = payload.quality || '720p';
   const apiSeason = payload.streamSeasonNumber ?? payload.seasonNumber;
@@ -657,165 +669,245 @@ async function downloadEpisodeDirectInSw(
     return;
   }
 
+  let activePlan = plan;
+  let usedPinnedPlan = Boolean(payload.pinnedPlan && payload.pinnedPlan === plan);
+
   const existingSummary = await getExistingEpisodeSegmentSummary(episodeKey);
   let totalBytes = existingSummary.totalBytes;
 
-  const missingKeyIndices = filterMissingIndices(plan.keyUrls.length, existingSummary.keyIndices);
-  if (missingKeyIndices.length > 0) {
-    const keyRecords: StoredVideoSegment[] = [];
-    for (const i of missingKeyIndices) {
-      const keyRes = await fetchWithTimeout(plan.keyUrls[i], { timeoutMs: 15_000 });
-      if (!keyRes.ok) throw new Error('Unable to download stream decryption key.');
-      const buf = await keyRes.arrayBuffer();
-      totalBytes += buf.byteLength;
-      keyRecords.push({
-        key: buildSegmentStorageKey(episodeKey, 'key', i),
-        episodeKey,
-        kind: 'key',
-        index: i,
-        data: buf,
-        mimeType: 'application/octet-stream',
-      });
+  const ensureKeysAndMaps = async (
+    currentPlan: SwResolvedEpisodeStreamPlan,
+    summary: Awaited<ReturnType<typeof getExistingEpisodeSegmentSummary>>
+  ) => {
+    const missingKeyIndices = filterMissingIndices(currentPlan.keyUrls.length, summary.keyIndices);
+    if (missingKeyIndices.length > 0) {
+      const keyRecords: StoredVideoSegment[] = [];
+      for (const i of missingKeyIndices) {
+        const keyRes = await fetchWithTimeout(currentPlan.keyUrls[i], { timeoutMs: 15_000 });
+        if (!keyRes.ok) {
+          const keyErr = new Error('Unable to download stream decryption key.') as Error & {
+            statusCode?: number;
+          };
+          keyErr.statusCode = keyRes.status;
+          throw keyErr;
+        }
+        const buf = await keyRes.arrayBuffer();
+        totalBytes += buf.byteLength;
+        keyRecords.push({
+          key: buildSegmentStorageKey(episodeKey, 'key', i),
+          episodeKey,
+          kind: 'key',
+          index: i,
+          data: buf,
+          mimeType: 'application/octet-stream',
+        });
+      }
+      await putVideoSegmentsBatch(keyRecords);
     }
-    await putVideoSegmentsBatch(keyRecords);
-  }
 
-  const missingMapIndices = filterMissingIndices(plan.mapUrls.length, existingSummary.mapIndices);
-  if (missingMapIndices.length > 0) {
-    const mapRecords: StoredVideoSegment[] = [];
-    for (const i of missingMapIndices) {
-      const mapRes = await fetchWithTimeout(plan.mapUrls[i], { timeoutMs: 15_000 });
-      if (!mapRes.ok) throw new Error('Unable to download stream initialization segment.');
-      const buf = await mapRes.arrayBuffer();
-      totalBytes += buf.byteLength;
-      mapRecords.push({
-        key: buildSegmentStorageKey(episodeKey, 'map', i),
-        episodeKey,
-        kind: 'map',
-        index: i,
-        data: buf,
-        mimeType: mapRes.headers.get('content-type') || 'video/mp4',
-      });
+    const missingMapIndices = filterMissingIndices(currentPlan.mapUrls.length, summary.mapIndices);
+    if (missingMapIndices.length > 0) {
+      const mapRecords: StoredVideoSegment[] = [];
+      for (const i of missingMapIndices) {
+        const mapRes = await fetchWithTimeout(currentPlan.mapUrls[i], { timeoutMs: 15_000 });
+        if (!mapRes.ok) {
+          const mapErr = new Error('Unable to download stream initialization segment.') as Error & {
+            statusCode?: number;
+          };
+          mapErr.statusCode = mapRes.status;
+          throw mapErr;
+        }
+        const buf = await mapRes.arrayBuffer();
+        totalBytes += buf.byteLength;
+        mapRecords.push({
+          key: buildSegmentStorageKey(episodeKey, 'map', i),
+          episodeKey,
+          kind: 'map',
+          index: i,
+          data: buf,
+          mimeType: mapRes.headers.get('content-type') || 'video/mp4',
+        });
+      }
+      await putVideoSegmentsBatch(mapRecords);
     }
-    await putVideoSegmentsBatch(mapRecords);
-  }
+  };
 
-  const totalSegments = plan.segmentUrls.length;
-  const missingSegIndices = filterMissingIndices(totalSegments, existingSummary.segIndices);
+  let totalSegments = activePlan.segmentUrls.length;
+  let missingSegIndices = filterMissingIndices(totalSegments, existingSummary.segIndices);
   let completedSegments = totalSegments - missingSegIndices.length;
 
-  const initialCompleted = completedSegments;
-  const initialExistingBytes = totalBytes;
   const controller = new AbortController();
   let stoppedForForegroundOrCancel = false;
   let lastProgressAt = 0;
   let progressUpdateInFlight = false;
 
-  const poolResult = await runAdaptiveSegmentPool<StoredVideoSegment>({
-    indices: missingSegIndices,
-    signal: controller.signal,
-    fetchItem: async (segIndex, segSignal) => {
-      const segUrl = plan.segmentUrls[segIndex];
-      const segRes = await fetchWithTimeout(segUrl, { signal: segSignal, timeoutMs: 15_000 });
-      if (!segRes.ok) throw new Error(`Segment ${segIndex} returned ${segRes.status}`);
-      const buf = await segRes.arrayBuffer();
-      return {
-        item: {
-          key: buildSegmentStorageKey(episodeKey, 'seg', segIndex),
-          episodeKey,
-          kind: 'seg' as const,
-          index: segIndex,
-          data: buf,
-          mimeType: segRes.headers.get('content-type') || 'video/mp2t',
-        },
-        byteLength: buf.byteLength,
-      };
-    },
-    onFlushBatch: async (batchRecords) => {
-      const [stillQueued, windowClients] = await Promise.all([
-        getDownloadQueueJob(job.id),
-        self.clients.matchAll({ type: 'window', includeUncontrolled: true }),
-      ]);
-      if (!stillQueued || !shouldServiceWorkerTakeOverDownloads(windowClients)) {
-        stoppedForForegroundOrCancel = true;
-        controller.abort();
-        return;
-      }
-      await putVideoSegmentsBatch(batchRecords);
-    },
-    onProgress: (poolProg) => {
-      const currentBytes = initialExistingBytes + poolProg.totalBytesAdded;
-      const currentCompleted = initialCompleted + poolProg.completedMissing;
-      totalBytes = currentBytes;
-      completedSegments = currentCompleted;
-
-      const now = Date.now();
-      if (poolProg.completedMissing < poolProg.totalMissing && now - lastProgressAt < 250) {
-        return;
-      }
-      lastProgressAt = now;
-
-      const computed = computeResumedProgress(
-        currentCompleted,
-        totalSegments,
-        currentBytes,
-        fallbackEstimate
-      );
-      const estTotal = computed.estimatedTotalBytes || fallbackEstimate;
-      const remainingBytes =
-        estTotal && estTotal > currentBytes ? estTotal - currentBytes : undefined;
-      const etaSeconds = computeEtaSeconds(remainingBytes, poolProg.speedBytesPerSec);
-
-      broadcastDownloadEvent({
-        type: 'sw_download_progress',
-        queueJobId: job.id,
-        phase: 'downloading',
-        progress: computed.progress,
-        receivedBytes: currentBytes,
-        estimatedTotalBytes: estTotal,
-        completedSegments: currentCompleted,
-        totalSegments,
-        speedBytesPerSec: poolProg.speedBytesPerSec,
-        etaSeconds,
-        networkLabel: poolProg.profile.label,
-      });
-
-      if (progressUpdateInFlight) return;
-      progressUpdateInFlight = true;
-      void getDownloadQueueJob(job.id)
-        .then((stillQueued) => {
-          if (!stillQueued) {
-            stoppedForForegroundOrCancel = true;
-            controller.abort();
-            return;
-          }
-          const updatedJob: PersistedDownloadJob = {
-            ...stillQueued,
-            phase: 'downloading',
-            progress: computed.progress,
-            receivedBytes: currentBytes,
-            estimatedTotalBytes: estTotal,
-            completedSegments: currentCompleted,
-            totalSegments,
-            errorMessage: undefined,
-            updatedAt: Date.now(),
+  const runHlsSegmentPassInSw = async (
+    currentPlan: SwResolvedEpisodeStreamPlan,
+    indices: number[],
+    startBytes: number,
+    startCompleted: number
+  ) => {
+    const segTotal = currentPlan.segmentUrls.length;
+    return runAdaptiveSegmentPool<StoredVideoSegment>({
+      indices,
+      signal: controller.signal,
+      fetchItem: async (segIndex, segSignal) => {
+        const segUrl = currentPlan.segmentUrls[segIndex];
+        const segRes = await fetchWithTimeout(segUrl, { signal: segSignal, timeoutMs: 15_000 });
+        if (!segRes.ok) {
+          const segErr = new Error(`Segment ${segIndex} returned ${segRes.status}`) as Error & {
+            statusCode?: number;
           };
-          return upsertDownloadQueueJob(updatedJob);
-        })
-        .catch(() => {})
-        .finally(() => {
-          progressUpdateInFlight = false;
-        });
-    },
-  }).catch((err) => {
-    if (stoppedForForegroundOrCancel) return null;
-    throw err;
-  });
+          segErr.statusCode = segRes.status;
+          throw segErr;
+        }
+        const buf = await segRes.arrayBuffer();
+        return {
+          item: {
+            key: buildSegmentStorageKey(episodeKey, 'seg', segIndex),
+            episodeKey,
+            kind: 'seg' as const,
+            index: segIndex,
+            data: buf,
+            mimeType: segRes.headers.get('content-type') || 'video/mp2t',
+          },
+          byteLength: buf.byteLength,
+        };
+      },
+      onFlushBatch: async (batchRecords) => {
+        const [stillQueued, windowClients] = await Promise.all([
+          getDownloadQueueJob(job.id),
+          self.clients.matchAll({ type: 'window', includeUncontrolled: true }),
+        ]);
+        if (
+          !stillQueued ||
+          stillQueued.pausedByUser ||
+          !shouldServiceWorkerTakeOverDownloads(windowClients, getActiveExcludedClientIds())
+        ) {
+          stoppedForForegroundOrCancel = true;
+          controller.abort();
+          return;
+        }
+        await putVideoSegmentsBatch(batchRecords);
+      },
+      onProgress: (poolProg) => {
+        const currentBytes = startBytes + poolProg.totalBytesAdded;
+        const currentCompleted = startCompleted + poolProg.completedMissing;
+        totalBytes = currentBytes;
+        completedSegments = currentCompleted;
 
-  if (!poolResult || controller.signal.aborted || !(await getDownloadQueueJob(job.id))) {
+        const now = Date.now();
+        if (poolProg.completedMissing < poolProg.totalMissing && now - lastProgressAt < 250) {
+          return;
+        }
+        lastProgressAt = now;
+
+        const computed = computeResumedProgress(
+          currentCompleted,
+          segTotal,
+          currentBytes,
+          fallbackEstimate
+        );
+        const estTotal = computed.estimatedTotalBytes || fallbackEstimate;
+        const remainingBytes =
+          estTotal && estTotal > currentBytes ? estTotal - currentBytes : undefined;
+        const etaSeconds = computeEtaSeconds(remainingBytes, poolProg.speedBytesPerSec);
+
+        broadcastDownloadEvent({
+          type: 'sw_download_progress',
+          queueJobId: job.id,
+          phase: 'downloading',
+          progress: computed.progress,
+          receivedBytes: currentBytes,
+          estimatedTotalBytes: estTotal,
+          completedSegments: currentCompleted,
+          totalSegments: segTotal,
+          speedBytesPerSec: poolProg.speedBytesPerSec,
+          etaSeconds,
+          networkLabel: poolProg.profile.label,
+        });
+
+        if (progressUpdateInFlight) return;
+        progressUpdateInFlight = true;
+        void getDownloadQueueJob(job.id)
+          .then((stillQueued) => {
+            if (!stillQueued || stillQueued.pausedByUser) {
+              stoppedForForegroundOrCancel = true;
+              controller.abort();
+              return;
+            }
+            const updatedJob: PersistedDownloadJob = {
+              ...stillQueued,
+              phase: 'downloading',
+              progress: computed.progress,
+              receivedBytes: currentBytes,
+              estimatedTotalBytes: estTotal,
+              completedSegments: currentCompleted,
+              totalSegments: segTotal,
+              errorMessage: undefined,
+              updatedAt: Date.now(),
+            };
+            return upsertDownloadQueueJob(updatedJob);
+          })
+          .catch(() => {})
+          .finally(() => {
+            progressUpdateInFlight = false;
+          });
+      },
+    });
+  };
+
+  let poolResult: { totalBytesAdded: number } | null = null;
+  try {
+    await ensureKeysAndMaps(activePlan, existingSummary);
+    poolResult = await runHlsSegmentPassInSw(
+      activePlan,
+      missingSegIndices,
+      totalBytes,
+      completedSegments
+    );
+  } catch (err) {
+    if (stoppedForForegroundOrCancel || controller.signal.aborted) {
+      return;
+    }
+    const statusCode = (err as { statusCode?: number } | null)?.statusCode;
+    if (
+      usedPinnedPlan &&
+      (statusCode === 401 || statusCode === 403 || statusCode === 404 || statusCode === 410)
+    ) {
+      usedPinnedPlan = false;
+      activePlan = await resolveEpisodeStreamPlanInSw({ ...payload, pinnedPlan: undefined });
+      const refreshedSummary = await getExistingEpisodeSegmentSummary(episodeKey);
+      totalBytes = refreshedSummary.totalBytes;
+      totalSegments = activePlan.segmentUrls.length;
+      missingSegIndices = filterMissingIndices(totalSegments, refreshedSummary.segIndices);
+      completedSegments = totalSegments - missingSegIndices.length;
+      await ensureKeysAndMaps(activePlan, refreshedSummary);
+      poolResult = await runHlsSegmentPassInSw(
+        activePlan,
+        missingSegIndices,
+        totalBytes,
+        completedSegments
+      ).catch((retryErr) => {
+        if (stoppedForForegroundOrCancel || controller.signal.aborted) return null;
+        throw retryErr;
+      });
+    } else {
+      throw err;
+    }
+  }
+
+  if (!poolResult || stoppedForForegroundOrCancel || controller.signal.aborted) {
     return;
   }
-  totalBytes = initialExistingBytes + poolResult.totalBytesAdded;
+  const latestQueuedJob = await getDownloadQueueJob(job.id);
+  if (!latestQueuedJob || latestQueuedJob.pausedByUser) {
+    return;
+  }
+  const latestSummary = await getExistingEpisodeSegmentSummary(episodeKey).catch(() => null);
+  totalBytes = latestSummary && latestSummary.totalBytes > 0
+    ? Math.max(totalBytes, latestSummary.totalBytes)
+    : totalBytes + poolResult.totalBytesAdded;
 
   const record: OfflineEpisodeRecord = {
     id: episodeKey,
@@ -828,9 +920,9 @@ async function downloadEpisodeDirectInSw(
     episodeNumber: payload.episodeNumber,
     episodeTitle: payload.episodeTitle,
     audioTrack,
-    quality: plan.resolvedQuality,
+    quality: activePlan.resolvedQuality,
     isHls: true,
-    manifestText: plan.manifestText,
+    manifestText: activePlan.manifestText,
     segmentCount: totalSegments,
     subtitles,
     totalBytes,
@@ -956,6 +1048,60 @@ async function downloadMangaDirectInSw(
   });
 }
 
+const recentlyClosingClients = new Map<string, number>();
+
+function markClientAsClosing(clientId: string): void {
+  if (!clientId) return;
+  recentlyClosingClients.set(clientId, Date.now() + 6000);
+}
+
+function unmarkClientAsClosing(clientId: string): void {
+  if (!clientId) return;
+  recentlyClosingClients.delete(clientId);
+}
+
+function getActiveExcludedClientIds(): Set<string> {
+  const now = Date.now();
+  const active = new Set<string>();
+  for (const [id, expiresAt] of recentlyClosingClients.entries()) {
+    if (expiresAt > now) {
+      active.add(id);
+    } else {
+      recentlyClosingClients.delete(id);
+    }
+  }
+  return active;
+}
+
+async function mergeIncomingHandoffJobsToIdb(incoming: PersistedDownloadJob[]): Promise<void> {
+  if (!incoming || incoming.length === 0) return;
+  for (const job of incoming) {
+    if (!job?.id || (job.kind !== 'episode' && job.kind !== 'manga')) continue;
+    const existing = await getDownloadQueueJob(job.id).catch(() => null);
+    if (existing?.pausedByUser && (existing.updatedAt || 0) >= (job.updatedAt || 0)) {
+      continue;
+    }
+    const merged: PersistedDownloadJob = existing
+      ? {
+          ...job,
+          payload: job.payload ?? existing.payload,
+          progress: Math.max(job.progress || 0, existing.progress || 0),
+          receivedBytes:
+            Math.max(job.receivedBytes || 0, existing.receivedBytes || 0) ||
+            job.receivedBytes ||
+            existing.receivedBytes,
+          completedSegments:
+            Math.max(job.completedSegments || 0, existing.completedSegments || 0) ||
+            job.completedSegments ||
+            existing.completedSegments,
+          pausedByUser: job.pausedByUser ?? existing.pausedByUser,
+          updatedAt: Math.max(job.updatedAt || 0, Date.now()),
+        }
+      : { ...job, updatedAt: Math.max(job.updatedAt || 0, Date.now()) };
+    await upsertDownloadQueueJob(merged).catch(() => {});
+  }
+}
+
 let swPumpRunning = false;
 let swPumpRequested = false;
 
@@ -977,7 +1123,10 @@ async function pumpDownloadQueueInSw(): Promise<void> {
         type: 'window',
         includeUncontrolled: true,
       });
-      const canTakeOver = shouldServiceWorkerTakeOverDownloads(clients);
+      const canTakeOver = shouldServiceWorkerTakeOverDownloads(
+        clients,
+        getActiveExcludedClientIds()
+      );
       if (!canTakeOver) {
         break;
       }
@@ -993,9 +1142,6 @@ async function pumpDownloadQueueInSw(): Promise<void> {
 
       for (const job of jobs) {
         if (job.pausedByUser) {
-          if (job.kind === 'episode') {
-            break;
-          }
           continue;
         }
         if (job.kind === 'episode') {
@@ -1014,26 +1160,72 @@ async function pumpDownloadQueueInSw(): Promise<void> {
           type: 'window',
           includeUncontrolled: true,
         });
-        if (!shouldServiceWorkerTakeOverDownloads(liveClients)) {
+        if (
+          !shouldServiceWorkerTakeOverDownloads(liveClients, getActiveExcludedClientIds())
+        ) {
           break;
         }
 
         if (job.kind === 'episode' && job.payload) {
           const payload = job.payload as SwEpisodePayload;
-          try {
-            const plan = await resolveEpisodeStreamPlanInSw(payload);
-            if (!plan.isHls) {
-              const handedOffToBg = await tryStartEpisodeBgFetchInSw(job, payload, plan);
-              if (handedOffToBg) {
+          let retryAttempt = 0;
+          let handledCleanly = false;
+          let handedOffToBgFetch = false;
+          while (!handledCleanly) {
+            try {
+              const plan = await resolveEpisodeStreamPlanInSw(payload);
+              if (!plan.isHls) {
+                const handedOffToBg = await tryStartEpisodeBgFetchInSw(job, payload, plan);
+                if (handedOffToBg) {
+                  handledCleanly = true;
+                  handedOffToBgFetch = true;
+                  break;
+                }
+              }
+              await downloadEpisodeDirectInSw(job, payload, plan);
+              handledCleanly = true;
+            } catch (err) {
+              const [latestJob, clientsOnErr] = await Promise.all([
+                getDownloadQueueJob(job.id),
+                self.clients.matchAll({ type: 'window', includeUncontrolled: true }),
+              ]);
+              if (!latestJob || latestJob.pausedByUser) {
+                handledCleanly = true;
                 break;
               }
-            }
-            await downloadEpisodeDirectInSw(job, payload, plan);
-          } catch (err) {
-            const msg =
-              err instanceof Error ? err.message : 'Paused in background — waiting to resume.';
-            const latestJob = await getDownloadQueueJob(job.id);
-            if (latestJob) {
+              const stillOwnsBg = shouldServiceWorkerTakeOverDownloads(
+                clientsOnErr,
+                getActiveExcludedClientIds()
+              );
+              if (!stillOwnsBg) {
+                handledCleanly = true;
+                break;
+              }
+              const onlineNow = typeof navigator === 'undefined' || navigator.onLine !== false;
+              const retryDelay = onlineNow ? getAutoRequeueDelayMs(retryAttempt) : null;
+              if (retryDelay !== null) {
+                retryAttempt += 1;
+                await new Promise((r) => setTimeout(r, retryDelay));
+                const [recheckJob, recheckClients] = await Promise.all([
+                  getDownloadQueueJob(job.id),
+                  self.clients.matchAll({ type: 'window', includeUncontrolled: true }),
+                ]);
+                if (
+                  !recheckJob ||
+                  recheckJob.pausedByUser ||
+                  !shouldServiceWorkerTakeOverDownloads(
+                    recheckClients,
+                    getActiveExcludedClientIds()
+                  )
+                ) {
+                  handledCleanly = true;
+                  break;
+                }
+                continue;
+              }
+
+              const msg =
+                err instanceof Error ? err.message : 'Paused in background — waiting to resume.';
               await upsertDownloadQueueJob({
                 ...latestJob,
                 phase: 'paused',
@@ -1041,14 +1233,17 @@ async function pumpDownloadQueueInSw(): Promise<void> {
                 errorMessage: msg,
                 updatedAt: Date.now(),
               });
+              broadcastDownloadEvent({
+                type: 'sw_download_paused',
+                queueJobId: job.id,
+                errorMessage: msg,
+              });
+              await self.registration?.sync?.register('sora-resume-downloads').catch(() => {});
+              // Strict 1->10 sequential ordering: stop here rather than skipping to Episode N+1
+              break;
             }
-            broadcastDownloadEvent({
-              type: 'sw_download_paused',
-              queueJobId: job.id,
-              errorMessage: msg,
-            });
-            await self.registration?.sync?.register('sora-resume-downloads').catch(() => {});
-            // Strict 1->10 sequential ordering: stop here rather than skipping to Episode N+1
+          }
+          if (!handledCleanly || handedOffToBgFetch) {
             break;
           }
         } else if (job.kind === 'manga' && job.payload && canTakeOver) {
@@ -1059,7 +1254,7 @@ async function pumpDownloadQueueInSw(): Promise<void> {
             const msg =
               err instanceof Error ? err.message : 'Paused in background — waiting to resume.';
             const latestJob = await getDownloadQueueJob(job.id);
-            if (latestJob) {
+            if (latestJob && !latestJob.pausedByUser) {
               await upsertDownloadQueueJob({
                 ...latestJob,
                 phase: 'paused',
@@ -1067,12 +1262,12 @@ async function pumpDownloadQueueInSw(): Promise<void> {
                 errorMessage: msg,
                 updatedAt: Date.now(),
               });
+              broadcastDownloadEvent({
+                type: 'sw_download_paused',
+                queueJobId: job.id,
+                errorMessage: msg,
+              });
             }
-            broadcastDownloadEvent({
-              type: 'sw_download_paused',
-              queueJobId: job.id,
-              errorMessage: msg,
-            });
             await self.registration?.sync?.register('sora-resume-downloads').catch(() => {});
             break;
           }
@@ -1273,9 +1468,29 @@ async function persistPartialOrFullBackgroundFetch(
 
 self.addEventListener('message', (rawEvent) => {
   const event = rawEvent as ExtendableMessageEventLike;
-  const data = event.data as { type?: string } | null;
+  const data = event.data as {
+    type?: string;
+    closing?: boolean;
+    jobs?: PersistedDownloadJob[];
+  } | null;
+  const sourceId = event.source?.id;
+  if (data?.type === 'SW_CLIENT_VISIBLE' && sourceId) {
+    unmarkClientAsClosing(sourceId);
+    return;
+  }
   if (data?.type === 'SW_PUMP_DOWNLOADS') {
-    event.waitUntil(pumpDownloadQueueInSw());
+    if (data.closing && sourceId) {
+      markClientAsClosing(sourceId);
+    }
+    const jobs = Array.isArray(data.jobs) ? data.jobs : [];
+    event.waitUntil(
+      (async () => {
+        if (jobs.length > 0) {
+          await mergeIncomingHandoffJobsToIdb(jobs);
+        }
+        await pumpDownloadQueueInSw();
+      })()
+    );
   }
 });
 

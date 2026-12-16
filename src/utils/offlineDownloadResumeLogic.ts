@@ -251,10 +251,18 @@ export function calculateDeviceStorageBreakdown(
  * so the Service Worker knows when to take over downloads after the user leaves or closes Sora.
  */
 export function shouldServiceWorkerTakeOverDownloads(
-  clients: ReadonlyArray<{ visibilityState?: string }>
+  clients: ReadonlyArray<{ id?: string; visibilityState?: string }>,
+  excludeClientIds?: ReadonlySet<string> | ReadonlyArray<string>
 ): boolean {
   if (!clients || clients.length === 0) return true;
-  return clients.every((c) => c.visibilityState !== 'visible');
+  const excluded = excludeClientIds
+    ? excludeClientIds instanceof Set
+      ? excludeClientIds
+      : new Set(excludeClientIds)
+    : null;
+  return clients.every(
+    (c) => (excluded && c.id && excluded.has(c.id)) || c.visibilityState !== 'visible'
+  );
 }
 
 export interface SortableEpisodeQueueItem {

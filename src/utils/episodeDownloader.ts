@@ -76,46 +76,6 @@ function parseRewrittenManifestUrls(manifestText: string): {
   return { isMaster, urls };
 }
 
-async function waitUntilForegroundAndOnline(signal?: AbortSignal): Promise<void> {
-  if (typeof document === 'undefined' || typeof navigator === 'undefined') return;
-  if (document.visibilityState === 'visible' && navigator.onLine) return;
-
-  await new Promise<void>((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new Error('Download cancelled.'));
-      return;
-    }
-
-    const cleanup = () => {
-      document.removeEventListener('visibilitychange', check);
-      window.removeEventListener('focus', check);
-      window.removeEventListener('online', check);
-      signal?.removeEventListener('abort', onAbort);
-    };
-
-    const onAbort = () => {
-      cleanup();
-      reject(new Error('Download cancelled.'));
-    };
-
-    const check = () => {
-      if (signal?.aborted) {
-        onAbort();
-        return;
-      }
-      if (document.visibilityState === 'visible' && navigator.onLine) {
-        cleanup();
-        resolve();
-      }
-    };
-
-    document.addEventListener('visibilitychange', check);
-    window.addEventListener('focus', check);
-    window.addEventListener('online', check);
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
-
 async function fetchWithBackgroundRetry(url: string, signal?: AbortSignal): Promise<Response> {
   let lastError: unknown;
   for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -129,8 +89,10 @@ async function fetchWithBackgroundRetry(url: string, signal?: AbortSignal): Prom
     } catch (err) {
       if (signal?.aborted) throw err;
       lastError = err;
-      if (typeof document !== 'undefined' && (document.visibilityState === 'hidden' || !navigator.onLine)) {
-        await waitUntilForegroundAndOnline(signal);
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        await waitUntilOnline(signal);
+      } else if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        await Promise.resolve();
       } else {
         await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
       }
@@ -242,7 +204,7 @@ async function downloadViaClientFallback(options: EpisodeDownloadOptions): Promi
     indices,
     signal,
     fetchItem: async (segIndex, segSignal) => {
-      await waitUntilForegroundAndOnline(segSignal);
+      await waitUntilOnline(segSignal);
       const segRes = await fetchWithBackgroundRetry(parsed.urls[segIndex], segSignal);
       if (!segRes.ok) throw new Error('Episode download interrupted.');
       const buffer = await segRes.arrayBuffer();

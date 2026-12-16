@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import {
   resolveGlobalShortcut,
   shouldIgnoreShortcutTarget,
+  type HelpModalTab,
 } from '../utils/keyboardShortcutsLogic';
 
 export const PLAYER_SHORTCUT_EVENT = 'anix:player-shortcut';
@@ -10,7 +11,7 @@ export const READER_SHORTCUT_EVENT = 'anix:reader-shortcut';
 interface UseKeyboardShortcutsOptions {
   pathname: string;
   onOpenSearch: () => void;
-  onToggleHelp: () => void;
+  onToggleHelp: (tab?: HelpModalTab) => void;
   onCloseModals: () => void;
   onNavigate: (path: string) => void;
 }
@@ -39,6 +40,7 @@ export function useKeyboardShortcuts({
       const targetInfo = target
         ? {
             tagName: target.tagName,
+            inputType: (target as HTMLInputElement).type || undefined,
             isContentEditable: target.isContentEditable,
             role: target.getAttribute?.('role') || undefined,
           }
@@ -86,7 +88,7 @@ export function useKeyboardShortcuts({
           break;
         case 'open_help':
           e.preventDefault();
-          onToggleHelp();
+          onToggleHelp(result.action.tab);
           break;
         case 'close_modals':
           onCloseModals();
@@ -95,23 +97,36 @@ export function useKeyboardShortcuts({
           e.preventDefault();
           onNavigate(result.action.path);
           break;
-        case 'player':
+        case 'player': {
           // Prevent page scrolling on Space or Arrow keys when controlling video playback
           if (result.action.command === 'toggle_play' && (e.code === 'Space' || e.key === ' ')) {
-            // Avoid double toggle if focus is directly on a button that handles Space natively
-            if (target?.tagName?.toUpperCase() !== 'BUTTON') {
-              e.preventDefault();
-            } else {
+            const isButton = target?.tagName?.toUpperCase() === 'BUTTON';
+            const insidePlayer = Boolean(target?.closest?.('.sora-player-fullscreen-root'));
+            // Outside the player, keep native Space click on focused buttons
+            if (isButton && !insidePlayer) {
               return;
             }
+            e.preventDefault();
           }
-          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          if (
+            e.key === 'ArrowLeft' ||
+            e.key === 'ArrowRight' ||
+            e.key === 'ArrowUp' ||
+            e.key === 'ArrowDown' ||
+            e.key === 'Home'
+          ) {
             e.preventDefault();
           }
           window.dispatchEvent(
-            new CustomEvent(PLAYER_SHORTCUT_EVENT, { detail: { command: result.action.command } })
+            new CustomEvent(PLAYER_SHORTCUT_EVENT, {
+              detail: {
+                command: result.action.command,
+                percent: result.action.percent,
+              },
+            })
           );
           break;
+        }
         case 'reader':
           if (e.code === 'Space' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
             e.preventDefault();

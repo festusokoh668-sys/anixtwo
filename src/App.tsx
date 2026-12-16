@@ -39,6 +39,7 @@ import {
   findHorizontalScrollContainer,
 } from './utils/horizontalWheelScroll';
 import { resolveSearchReturnPath, shouldHideNavChrome } from './utils/routeChromeLogic';
+import type { HelpModalTab } from './utils/keyboardShortcutsLogic';
 
 const WATCH_ORIGIN_STORAGE_KEY = 'anix_watch_origin';
 
@@ -86,6 +87,7 @@ function AppShell() {
   });
   const [searchOverlayOpen, setSearchOverlayOpen] = useState(false);
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
+  const [shortcutsModalTab, setShortcutsModalTab] = useState<HelpModalTab>('about');
   const [locationState, setLocationState] = useState(() => ({
     pathname: window.location.pathname || '/',
     search: window.location.search || '',
@@ -208,12 +210,26 @@ function AppShell() {
 
   const { pathname, search } = locationState;
 
+  const handleToggleHelp = useCallback(
+    (tab?: HelpModalTab) => {
+      const requestedTab: HelpModalTab = tab || 'about';
+      setShortcutsModalOpen((prevOpen) => {
+        if (prevOpen && shortcutsModalTab === requestedTab) {
+          return false;
+        }
+        setShortcutsModalTab(requestedTab);
+        return true;
+      });
+    },
+    [shortcutsModalTab]
+  );
+
   useKeyboardShortcuts({
     pathname,
     onOpenSearch: () => {
       if (pathname !== '/search') setSearchOverlayOpen(true);
     },
-    onToggleHelp: () => setShortcutsModalOpen((prev) => !prev),
+    onToggleHelp: handleToggleHelp,
     onCloseModals: () => {
       setSearchOverlayOpen(false);
       setShortcutsModalOpen(false);
@@ -336,6 +352,10 @@ function AppShell() {
           currentPath={pathname}
           onNavigate={navigate}
           onOpenSearch={() => setSearchOverlayOpen(true)}
+          onOpenHelp={() => {
+            setShortcutsModalTab('about');
+            setShortcutsModalOpen(true);
+          }}
         />
       )}
       <div className="flex-1">{renderRoute()}</div>
@@ -348,6 +368,9 @@ function AppShell() {
       />
       <KeyboardShortcutsModal
         open={shortcutsModalOpen}
+        activeTab={shortcutsModalTab}
+        onTabChange={setShortcutsModalTab}
+        onNavigate={navigate}
         onClose={() => setShortcutsModalOpen(false)}
       />
       <SignInGateModal onNavigate={navigate} />

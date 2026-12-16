@@ -2,7 +2,9 @@ import fs from 'fs';
 import path from 'path';
 import {
   EMPTY_SKIP_TIMES,
+  selectBestAniSkipSegments,
   validateSkipSegment,
+  type AniSkipCandidate,
   type EpisodeSkipTimes,
   type SkipSegment,
 } from './skipTimesLogic.ts';
@@ -27,7 +29,10 @@ const OVERRIDES_FILE =
     : path.resolve(process.cwd(), '.twintails-skip-overrides.json');
 
 const episodeCache = new Map<string, CacheEntry<EpisodeSkipTimes>>();
-const seasonOpCache = new Map<string, CacheEntry<{ intro: SkipSegment | null; outro: SkipSegment | null }>>();
+const seasonOpCache = new Map<
+  string,
+  CacheEntry<{ intro: SkipSegment | null; outro: SkipSegment | null; durationSeconds?: number }>
+>();
 const malIdCache = new Map<string, CacheEntry<number | null>>();
 let overridesStore: Record<string, StoredOverrideRecord> | null = null;
 
@@ -158,10 +163,15 @@ async function fetchJsonWithTimeout<T>(
 async function resolveMalId(params: {
   anilistId?: number;
   title?: string;
+  seasonNumber?: number;
 }): Promise<number | null> {
+  const seasonNum =
+    params.seasonNumber && Number.isInteger(params.seasonNumber) && params.seasonNumber > 1
+      ? params.seasonNumber
+      : 1;
   const cacheKey = params.anilistId
-    ? `al:${params.anilistId}`
-    : `t:${(params.title || '').trim().toLowerCase()}`;
+    ? `al:${params.anilistId}:s${seasonNum}`
+    : `t:${(params.title || '').trim().toLowerCase()}:s${seasonNum}`;
   const cached = malIdCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.value;
@@ -169,7 +179,60 @@ async function resolveMalId(params: {
 
   let malId: number | null = null;
 
-  if (params.anilistId && Number.isInteger(params.anilistId) && params.anilistId > 0) {
+  // When watching Season 2+, resolve that season's own MAL entry first (Season 1's anilistId has Season 1's OP/ED!)
+  if (seasonNum > 1 && params.title && params.title.trim().length > 1) {
+    const cleanTitle = params.title
+      .trim()
+      .replace(/\s*(season|part|cour)\s+\d+/gi, '')
+      .trim();
+    const seasonSearch = `${cleanTitle || params.title.trim()} Season ${seasonNum}`;
+    const query = `query ($search: String) {
+      Page(perPage: 5) {
+        media(search: $search, type: ANIME, status_in: [FINISHED, RELEASING]) {
+          idMal
+          format
+          title { english romaji userPreferred }
+        }
+      }
+    }`;
+    const res = await fetchJsonWithTimeout<{
+      data?: {
+        Page?: {
+          media?: Array<{
+            idMal?: number | null;
+            format?: string;
+            title?: { english?: string; romaji?: string; userPreferred?: string };
+          }>;
+        };
+      };
+    }>(
+      'https://graphql.anilist.co',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ query, variables: { search: seasonSearch } }),
+      },
+      3500
+    );
+    const list = res.data?.data?.Page?.media || [];
+    const seasonMatch =
+      list.find((m) => {
+        if (!m.idMal || m.idMal <= 0) return false;
+        const combined = `${m.title?.english || ''} ${m.title?.romaji || ''} ${m.title?.userPreferred || ''}`.toLowerCase();
+        return (
+          combined.includes(`season ${seasonNum}`) ||
+          combined.includes(`${seasonNum}nd season`) ||
+          combined.includes(`${seasonNum}rd season`) ||
+          combined.includes(`${seasonNum}th season`)
+        );
+      }) || list.find((m) => m.idMal && m.idMal > 0 && m.format === 'TV');
+
+    if (seasonMatch?.idMal && seasonMatch.idMal > 0) {
+      malId = seasonMatch.idMal;
+    }
+  }
+
+  if (!malId && params.anilistId && Number.isInteger(params.anilistId) && params.anilistId > 0) {
     const query = `query ($id: Int) { Media(id: $id, type: ANIME) { idMal format } }`;
     const res = await fetchJsonWithTimeout<{
       data?: { Media?: { idMal?: number | null; format?: string } };
@@ -214,58 +277,51 @@ async function resolveMalId(params: {
   return malId;
 }
 
-interface AniSkipResultItem {
-  skipType: string;
-  interval?: {
-    startTime?: number;
-    endTime?: number;
-  };
-  episodeLength?: number;
-}
-
 interface AniSkipResponse {
   found?: boolean;
-  results?: AniSkipResultItem[];
+  results?: AniSkipCandidate[];
 }
 
 async function queryAniSkipEpisode(
   malId: number,
   episodeNumber: number,
   episodeLength?: number
-): Promise<{ intro: SkipSegment | null; outro: SkipSegment | null }> {
+): Promise<{ intro: SkipSegment | null; outro: SkipSegment | null; matchedLength?: number }> {
   const lengthParam =
     episodeLength && Number.isFinite(episodeLength) && episodeLength > 60
       ? Math.round(episodeLength)
       : 0;
-  const url = `https://api.aniskip.com/v2/skip-times/${malId}/${episodeNumber}?types[]=op&types[]=ed&episodeLength=${lengthParam}`;
-
-  const res = await fetchJsonWithTimeout<AniSkipResponse>(
-    url,
-    { headers: { Accept: 'application/json' } },
-    3500
-  );
-
-  if (!res.ok || !res.data?.found || !Array.isArray(res.data.results)) {
-    return { intro: null, outro: null };
-  }
-
-  let intro: SkipSegment | null = null;
-  let outro: SkipSegment | null = null;
-
-  for (const item of res.data.results) {
-    const start = Number(item.interval?.startTime);
-    const end = Number(item.interval?.endTime);
-    const seg = validateSkipSegment(start, end, episodeLength || item.episodeLength);
-    if (!seg) continue;
-
-    if (item.skipType === 'op' && !intro) {
-      intro = seg;
-    } else if (item.skipType === 'ed' && !outro) {
-      outro = seg;
+  const fetchCandidates = async (len: number): Promise<AniSkipCandidate[]> => {
+    const url = `https://api.aniskip.com/v2/skip-times/${malId}/${episodeNumber}?types[]=op&types[]=ed&episodeLength=${len}`;
+    const res = await fetchJsonWithTimeout<AniSkipResponse>(
+      url,
+      { headers: { Accept: 'application/json' } },
+      3500
+    );
+    if (!res.ok || !res.data?.found || !Array.isArray(res.data.results)) {
+      return [];
     }
+    return res.data.results;
+  };
+
+  let candidates = await fetchCandidates(lengthParam);
+  let selected = selectBestAniSkipSegments(candidates, episodeLength);
+
+  // If strict episodeLength query missed due to >5s sub/dub encode variance, retry un-filtered and match closest length (<=25s diff)
+  if (!selected.intro && !selected.outro && lengthParam > 0) {
+    candidates = await fetchCandidates(0);
+    selected = selectBestAniSkipSegments(candidates, episodeLength);
   }
 
-  return { intro, outro };
+  const matchedLength = candidates.find(
+    (c) => typeof c.episodeLength === 'number' && c.episodeLength > 60
+  )?.episodeLength;
+
+  return {
+    intro: selected.intro,
+    outro: selected.outro,
+    matchedLength: matchedLength || (lengthParam > 0 ? lengthParam : undefined),
+  };
 }
 
 export async function resolveEpisodeSkipTimes(params: {
@@ -300,8 +356,8 @@ export async function resolveEpisodeSkipTimes(params: {
   }
 
   const epNum = Math.max(1, Math.floor(params.episodeNumber || 1));
-  const durBucket = params.durationSeconds ? Math.round(params.durationSeconds / 30) : 0;
-  const cacheKey = `${episodeKey}|${params.anilistId || 0}|${epNum}|${durBucket}`;
+  const durBucket = params.durationSeconds ? Math.round(params.durationSeconds / 4) * 4 : 0;
+  const cacheKey = `${episodeKey}|${params.anilistId || 0}|s${params.seasonNumber || 1}|${epNum}|${durBucket}`;
 
   // 2) Return cached episode result when fresh
   const cached = episodeCache.get(cacheKey);
@@ -316,6 +372,7 @@ export async function resolveEpisodeSkipTimes(params: {
       : await resolveMalId({
           anilistId: params.anilistId,
           title: params.animeTitle,
+          seasonNumber: params.seasonNumber,
         });
 
   if (!malId) {
@@ -330,12 +387,13 @@ export async function resolveEpisodeSkipTimes(params: {
   const direct = await queryAniSkipEpisode(malId, epNum, params.durationSeconds);
 
   if (direct.intro || direct.outro) {
-    // Store verified OP/ED timing for intelligent season reuse across sibling episodes
+    // Store verified OP/ED timing + reference duration for safe season reuse
     const existingSeason = seasonOpCache.get(seasonCacheKey)?.value;
     seasonOpCache.set(seasonCacheKey, {
       value: {
         intro: direct.intro || existingSeason?.intro || null,
         outro: direct.outro || existingSeason?.outro || null,
+        durationSeconds: direct.matchedLength || params.durationSeconds || existingSeason?.durationSeconds,
       },
       expiresAt: Date.now() + EPISODE_CACHE_TTL_MS,
     });
@@ -351,28 +409,54 @@ export async function resolveEpisodeSkipTimes(params: {
     return result;
   }
 
-  // 5) Intelligent season reuse: if this episode isn't indexed yet, check cached or neighboring verified episodes
-  const cachedSeason = seasonOpCache.get(seasonCacheKey);
-  if (cachedSeason && cachedSeason.expiresAt > Date.now() && (cachedSeason.value.intro || cachedSeason.value.outro)) {
-    const reusedIntro = cachedSeason.value.intro
-      ? validateSkipSegment(
-          cachedSeason.value.intro.start,
-          cachedSeason.value.intro.end,
-          params.durationSeconds
-        )
-      : null;
-    const reusedOutro = cachedSeason.value.outro
-      ? validateSkipSegment(
-          cachedSeason.value.outro.start,
-          cachedSeason.value.outro.end,
-          params.durationSeconds
-        )
+  const validateReusedForTarget = (sourceData: {
+    intro: SkipSegment | null;
+    outro: SkipSegment | null;
+    durationSeconds?: number;
+  }) => {
+    const targetDur = params.durationSeconds;
+    const sourceDur = sourceData.durationSeconds;
+    const durationDelta =
+      targetDur && sourceDur && targetDur > 60 && sourceDur > 60
+        ? Math.abs(targetDur - sourceDur)
+        : 0;
+
+    // Never reuse intro/outro across episodes whose lengths differ > 20s (specials, recaps, post-credits cuts)
+    if (durationDelta > 20) {
+      return { intro: null, outro: null };
+    }
+
+    const reusedIntro = sourceData.intro
+      ? validateSkipSegment(sourceData.intro.start, sourceData.intro.end, targetDur)
       : null;
 
-    if (reusedIntro || reusedOutro) {
+    // For outro reuse, keep timing aligned relative to episode end when source & target lengths match closely (<=12s)
+    let reusedOutro: SkipSegment | null = null;
+    if (sourceData.outro && durationDelta <= 12) {
+      const shift =
+        targetDur && sourceDur && targetDur > 60 && sourceDur > 60 ? targetDur - sourceDur : 0;
+      reusedOutro = validateSkipSegment(
+        sourceData.outro.start + shift,
+        sourceData.outro.end + shift,
+        targetDur
+      );
+    }
+
+    return { intro: reusedIntro, outro: reusedOutro };
+  };
+
+  // 5) Intelligent season reuse: if this episode isn't indexed yet, check cached or neighboring verified episodes
+  const cachedSeason = seasonOpCache.get(seasonCacheKey);
+  if (
+    cachedSeason &&
+    cachedSeason.expiresAt > Date.now() &&
+    (cachedSeason.value.intro || cachedSeason.value.outro)
+  ) {
+    const reused = validateReusedForTarget(cachedSeason.value);
+    if (reused.intro || reused.outro) {
       const reusedResult: EpisodeSkipTimes = {
-        intro: reusedIntro,
-        outro: reusedOutro,
+        intro: reused.intro,
+        outro: reused.outro,
         confidence: 'medium',
         source: 'season-reused',
         episodeKey,
@@ -393,21 +477,20 @@ export async function resolveEpisodeSkipTimes(params: {
   for (const neighborEp of neighborCandidates) {
     const neighbor = await queryAniSkipEpisode(malId, neighborEp, params.durationSeconds);
     if (neighbor.intro || neighbor.outro) {
+      const seasonEntry = {
+        intro: neighbor.intro,
+        outro: neighbor.outro,
+        durationSeconds: neighbor.matchedLength || params.durationSeconds,
+      };
       seasonOpCache.set(seasonCacheKey, {
-        value: neighbor,
+        value: seasonEntry,
         expiresAt: Date.now() + EPISODE_CACHE_TTL_MS,
       });
-      const reusedIntro = neighbor.intro
-        ? validateSkipSegment(neighbor.intro.start, neighbor.intro.end, params.durationSeconds)
-        : null;
-      const reusedOutro = neighbor.outro
-        ? validateSkipSegment(neighbor.outro.start, neighbor.outro.end, params.durationSeconds)
-        : null;
-
-      if (reusedIntro || reusedOutro) {
+      const reused = validateReusedForTarget(seasonEntry);
+      if (reused.intro || reused.outro) {
         const reusedResult: EpisodeSkipTimes = {
-          intro: reusedIntro,
-          outro: reusedOutro,
+          intro: reused.intro,
+          outro: reused.outro,
           confidence: 'medium',
           source: 'season-reused',
           episodeKey,

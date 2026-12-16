@@ -8,6 +8,8 @@ import {
 describe('keyboardShortcutsLogic', () => {
   it('ignores shortcuts inside input, textarea, select, and contentEditable elements', () => {
     assert.equal(shouldIgnoreShortcutTarget({ tagName: 'INPUT' }), true);
+    assert.equal(shouldIgnoreShortcutTarget({ tagName: 'INPUT', inputType: 'text' }), true);
+    assert.equal(shouldIgnoreShortcutTarget({ tagName: 'INPUT', inputType: 'range' }), false);
     assert.equal(shouldIgnoreShortcutTarget({ tagName: 'textarea' }), true);
     assert.equal(shouldIgnoreShortcutTarget({ tagName: 'SELECT' }), true);
     assert.equal(shouldIgnoreShortcutTarget({ tagName: 'DIV', isContentEditable: true }), true);
@@ -16,14 +18,22 @@ describe('keyboardShortcutsLogic', () => {
     assert.equal(shouldIgnoreShortcutTarget({ tagName: 'BUTTON' }), false);
   });
 
-  it('handles global /, ?, and Escape across pages', () => {
+  it('handles global /, ?, H, F1, and Escape across pages', () => {
     assert.deepEqual(
       resolveGlobalShortcut({ key: '/', pathname: '/' }),
       { action: { type: 'open_search' } }
     );
     assert.deepEqual(
       resolveGlobalShortcut({ key: '?', shiftKey: true, pathname: '/manga' }),
-      { action: { type: 'open_help' } }
+      { action: { type: 'open_help', tab: 'shortcuts' } }
+    );
+    assert.deepEqual(
+      resolveGlobalShortcut({ key: 'h', pathname: '/watch/naruto/nar-s1e1' }),
+      { action: { type: 'open_help', tab: 'about' } }
+    );
+    assert.deepEqual(
+      resolveGlobalShortcut({ key: 'F1', pathname: '/' }),
+      { action: { type: 'open_help', tab: 'about' } }
     );
     assert.deepEqual(
       resolveGlobalShortcut({ key: 'Escape', pathname: '/watch/naruto/nar-s1e1' }),
@@ -31,7 +41,7 @@ describe('keyboardShortcutsLogic', () => {
     );
   });
 
-  it('maps WatchPage playback shortcuts Space, K, J, L, ArrowLeft, ArrowRight, M, F', () => {
+  it('maps WatchPage playback, volume, speed, captions, episode, and seek shortcuts', () => {
     const watchPath = '/watch/solo-leveling/sl-s1e1';
     assert.deepEqual(
       resolveGlobalShortcut({ key: ' ', code: 'Space', pathname: watchPath }),
@@ -58,12 +68,60 @@ describe('keyboardShortcutsLogic', () => {
       { action: { type: 'player', command: 'seek_forward' } }
     );
     assert.deepEqual(
+      resolveGlobalShortcut({ key: 'ArrowUp', pathname: watchPath }),
+      { action: { type: 'player', command: 'volume_up' } }
+    );
+    assert.deepEqual(
+      resolveGlobalShortcut({ key: 'ArrowDown', pathname: watchPath }),
+      { action: { type: 'player', command: 'volume_down' } }
+    );
+    assert.deepEqual(
       resolveGlobalShortcut({ key: 'm', pathname: watchPath }),
       { action: { type: 'player', command: 'toggle_mute' } }
     );
     assert.deepEqual(
       resolveGlobalShortcut({ key: 'f', pathname: watchPath }),
       { action: { type: 'player', command: 'toggle_fullscreen' } }
+    );
+    assert.deepEqual(
+      resolveGlobalShortcut({ key: 'c', pathname: watchPath }),
+      { action: { type: 'player', command: 'toggle_captions' } }
+    );
+    assert.deepEqual(
+      resolveGlobalShortcut({ key: '>', shiftKey: true, pathname: watchPath }),
+      { action: { type: 'player', command: 'speed_up' } }
+    );
+    assert.deepEqual(
+      resolveGlobalShortcut({ key: '<', shiftKey: true, pathname: watchPath }),
+      { action: { type: 'player', command: 'speed_down' } }
+    );
+    assert.deepEqual(
+      resolveGlobalShortcut({ key: 'N', shiftKey: true, pathname: watchPath }),
+      { action: { type: 'player', command: 'next_episode' } }
+    );
+    assert.deepEqual(
+      resolveGlobalShortcut({ key: 'P', shiftKey: true, pathname: watchPath }),
+      { action: { type: 'player', command: 'prev_episode' } }
+    );
+    assert.deepEqual(
+      resolveGlobalShortcut({ key: 'p', pathname: watchPath }),
+      { action: { type: 'player', command: 'toggle_pip' } }
+    );
+    assert.deepEqual(
+      resolveGlobalShortcut({ key: 's', pathname: watchPath }),
+      { action: { type: 'player', command: 'skip_segment' } }
+    );
+    assert.deepEqual(
+      resolveGlobalShortcut({ key: 'a', pathname: watchPath }),
+      { action: { type: 'player', command: 'toggle_audio' } }
+    );
+    assert.deepEqual(
+      resolveGlobalShortcut({ key: '5', pathname: watchPath }),
+      { action: { type: 'player', command: 'seek_percent', percent: 50 } }
+    );
+    assert.deepEqual(
+      resolveGlobalShortcut({ key: 'Home', pathname: watchPath }),
+      { action: { type: 'player', command: 'seek_percent', percent: 0 } }
     );
   });
 

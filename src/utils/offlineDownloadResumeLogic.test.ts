@@ -147,6 +147,26 @@ test('offlineDownloadResumeLogic', async (t) => {
       ]),
       false
     );
+    assert.equal(
+      shouldServiceWorkerTakeOverDownloads(
+        [
+          { id: 'tab-closing', visibilityState: 'visible' },
+          { id: 'tab-hidden', visibilityState: 'hidden' },
+        ],
+        new Set(['tab-closing'])
+      ),
+      true
+    );
+    assert.equal(
+      shouldServiceWorkerTakeOverDownloads(
+        [
+          { id: 'tab-closing', visibilityState: 'visible' },
+          { id: 'tab-other', visibilityState: 'visible' },
+        ],
+        ['tab-closing']
+      ),
+      false
+    );
   });
 
   await t.test('computes Storage Usage breakdown across episodes, manga, novels, and partial downloads', () => {

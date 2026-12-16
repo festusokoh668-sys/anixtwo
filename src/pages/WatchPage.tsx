@@ -140,6 +140,7 @@ import {
   EMPTY_SKIP_TIMES,
   formatTimestampMmSs,
   isWithinSkipSegment,
+  mergeStreamAndApiSkipTimes,
   parseTimestampInput,
   resolveSkipOutroAction,
   shouldShowEndOfSeriesOverlay,
@@ -480,6 +481,10 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     percent: number;
   } | null>(null);
   const [swipeHudVisible, setSwipeHudVisible] = useState(false);
+  const [shortcutHud, setShortcutHud] = useState<{ label: string; nonce: number } | null>(null);
+  const shortcutHudTimerRef = useRef<number | null>(null);
+  const lastActiveSubtitleLangRef = useRef<Exclude<SubtitleLang, 'off'>>('en');
+  const playerShortcutRef = useRef<(command: string, percent?: number) => void>(() => {});
 
   const [quality, setQuality] = useState<VideoQuality>(
     profile?.preferredQuality && profile.preferredQuality !== 'auto'
@@ -501,6 +506,11 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     return 'sub';
   });
   const [subtitleLang, setSubtitleLang] = useState<SubtitleLang>('en');
+  useEffect(() => {
+    if (subtitleLang !== 'off') {
+      lastActiveSubtitleLangRef.current = subtitleLang;
+    }
+  }, [subtitleLang]);
   const [captionMenuOpen, setCaptionMenuOpen] = useState(false);
   const [playerSettingsMenuOpen, setPlayerSettingsMenuOpen] = useState(false);
   const [captionSize, setCaptionSize] = useState<'sm' | 'md' | 'lg' | 'xl'>(() => {
@@ -553,7 +563,12 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
   const [videoLoadFailed, setVideoLoadFailed] = useState(false);
 
   // Automated Intro/Outro Detection & Admin Override State
-  const [skipTimes, setSkipTimes] = useState<EpisodeSkipTimes>(EMPTY_SKIP_TIMES);
+  const [apiSkipTimes, setApiSkipTimes] = useState<EpisodeSkipTimes>(EMPTY_SKIP_TIMES);
+  const [streamSkipTimes, setStreamSkipTimes] = useState<{
+    intro?: { start: number; end: number };
+    outro?: { start: number; end: number };
+  } | null>(null);
+  const [realVideoDuration, setRealVideoDuration] = useState<number | null>(null);
   const [adminSkipForm, setAdminSkipForm] = useState({
     introStart: '',
     introEnd: '',
@@ -1058,6 +1073,8 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     setSeekFeedback(null);
     setAutoplayMutedBanner(false);
     setIsHoldSpeedActive(false);
+    setStreamSkipTimes(null);
+    setRealVideoDuration(null);
     isHoldSpeedActiveRef.current = false;
     autoPlayNextEpisodeRef.current = true;
     lastSavedSecRef.current = -1;
@@ -1141,30 +1158,43 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     };
   }, [resumeTargetSeconds, episode?.id]);
 
-  // Automated Intro/Outro detection per episode (with client-side cache)
+  useEffect(() => {
+    setRealVideoDuration(null);
+    setStreamSkipTimes(null);
+  }, [resolvedAudioTrack]);
+
+  const realDurationBucket = realVideoDuration && realVideoDuration > 30
+    ? Math.round(realVideoDuration / 4) * 4
+    : 0;
+
+  // Automated Intro/Outro detection per episode (with true video duration matching & client cache)
   useEffect(() => {
     if (!anime || !episode || !isOnline) {
-      setSkipTimes(EMPTY_SKIP_TIMES);
+      setApiSkipTimes(EMPTY_SKIP_TIMES);
       return;
     }
-    const cacheKey = `${anime.slug}__${episode.id}`;
+    const queryDuration =
+      realDurationBucket > 0
+        ? realDurationBucket
+        : Math.round(episode.durationSeconds || 1440);
+    const effectiveSeason = activeSeasonObj?.anilistId ? 1 : episode.seasonNumber;
+    const cacheKey = `${anime.slug}__${episode.id}__s${effectiveSeason}__ep${episode.episodeNumber}__d${Math.round(queryDuration / 4) * 4}`;
     const cached = clientSkipTimesCache.get(cacheKey);
     if (cached) {
-      setSkipTimes(cached);
+      setApiSkipTimes(cached);
       return;
     }
 
     let cancelled = false;
     const controller = new AbortController();
-    setSkipTimes(EMPTY_SKIP_TIMES);
 
     const params = new URLSearchParams({
       animeSlug: anime.slug,
       title: activeSeasonObj?.streamTitle || anime.title,
-      season: String(activeSeasonObj?.anilistId ? 1 : episode.seasonNumber),
+      season: String(effectiveSeason),
       episode: String(episode.episodeNumber),
       episodeId: episode.id,
-      duration: String(Math.round(duration || episode.durationSeconds || 1440)),
+      duration: String(queryDuration),
       mediaType: anime.type,
     });
     const resolvedAnilistId = activeSeasonObj?.anilistId || anime.anilistId;
@@ -1177,10 +1207,10 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       .then((data) => {
         if (cancelled) return;
         clientSkipTimesCache.set(cacheKey, data);
-        setSkipTimes(data);
+        setApiSkipTimes(data);
       })
       .catch(() => {
-        if (!cancelled) setSkipTimes(EMPTY_SKIP_TIMES);
+        if (!cancelled) setApiSkipTimes(EMPTY_SKIP_TIMES);
       });
 
     return () => {
@@ -1198,8 +1228,23 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     episode?.seasonNumber,
     episode?.episodeNumber,
     episode?.durationSeconds,
+    realDurationBucket,
     isOnline,
   ]);
+
+  const skipTimes = useMemo(
+    () =>
+      mergeStreamAndApiSkipTimes({
+        apiSkip: apiSkipTimes,
+        streamIntro: streamSkipTimes?.intro || null,
+        streamOutro: streamSkipTimes?.outro || null,
+        durationSeconds:
+          realVideoDuration && realVideoDuration > 30
+            ? realVideoDuration
+            : duration || episode?.durationSeconds,
+      }),
+    [apiSkipTimes, streamSkipTimes, realVideoDuration, duration, episode?.durationSeconds]
+  );
 
   // Keep admin skip timestamp form synchronized with current episode skip times
   useEffect(() => {
@@ -1386,6 +1431,9 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
   useEffect(() => {
     return () => {
       clearHideControlsTimer();
+      if (shortcutHudTimerRef.current !== null) {
+        window.clearTimeout(shortcutHudTimerRef.current);
+      }
       unlockScreenOrientation();
     };
   }, [clearHideControlsTimer]);
@@ -1447,6 +1495,8 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       void v.play().catch(() => {});
     } else {
       v.pause();
+      setIsPlaying(false);
+      setControlsVisible(true);
     }
   }, [enforceGuestWatchGate]);
 
@@ -1969,25 +2019,30 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     [stopHoldSpeed, scheduleHideSwipeHud]
   );
 
+  const showShortcutHud = useCallback((label: string) => {
+    if (shortcutHudTimerRef.current !== null) {
+      window.clearTimeout(shortcutHudTimerRef.current);
+    }
+    setShortcutHud({ label, nonce: Date.now() });
+    shortcutHudTimerRef.current = window.setTimeout(() => {
+      shortcutHudTimerRef.current = null;
+      setShortcutHud(null);
+    }, 1150);
+  }, []);
+
   useEffect(() => {
-    const handlePlayerShortcut = (e: CustomEvent<{ command: string }>) => {
+    const handlePlayerShortcut = (
+      e: CustomEvent<{ command: string; percent?: number }>
+    ) => {
       const cmd = e.detail?.command;
-      if (cmd === 'toggle_play') {
-        togglePlay();
-      } else if (cmd === 'seek_back') {
-        performIncrementalSeek(-SEEK_STEP_SECONDS);
-      } else if (cmd === 'seek_forward') {
-        performIncrementalSeek(SEEK_STEP_SECONDS);
-      } else if (cmd === 'toggle_mute') {
-        toggleMute();
-      } else if (cmd === 'toggle_fullscreen') {
-        void toggleFullscreen();
+      if (cmd) {
+        playerShortcutRef.current(cmd, e.detail?.percent);
       }
     };
 
     window.addEventListener(PLAYER_SHORTCUT_EVENT as any, handlePlayerShortcut);
     return () => window.removeEventListener(PLAYER_SHORTCUT_EVENT as any, handlePlayerShortcut);
-  }, [togglePlay, performIncrementalSeek, toggleMute, toggleFullscreen]);
+  }, []);
 
   const handleQualityChange = (newQuality: string) => {
     if (effectiveSource?.sourceType === 'unavailable' || videoLoadFailed) {
@@ -2786,6 +2841,8 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     } catch {
       return;
     }
+    lastUiSecondRef.current = Math.floor(target);
+    setSeekFeedback(null);
     setCurrentTime(target);
     emitPartyPlayback('seek', { positionSeconds: target, isPlaying: !v.paused });
   }, [skipTimes.intro, emitPartyPlayback]);
@@ -2810,6 +2867,8 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       } catch {
         // ignore
       }
+      lastUiSecondRef.current = Math.floor(decision.targetSeconds);
+      setSeekFeedback(null);
       setCurrentTime(decision.targetSeconds);
       emitPartyPlayback('seek', { positionSeconds: decision.targetSeconds, isPlaying: !v.paused });
     } else if (decision.action === 'next_episode' && adjacent.next) {
@@ -2819,6 +2878,159 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       setEndCardDismissed(false);
     }
   }, [skipTimes.outro, duration, adjacent.next, emitPartyPlayback, goToEpisode]);
+
+  playerShortcutRef.current = (cmd: string, percent?: number) => {
+    const v = videoRef.current;
+    if (cmd === 'toggle_play') {
+      togglePlay();
+      revealControls();
+      return;
+    }
+    if (cmd === 'seek_back') {
+      performIncrementalSeek(-SEEK_STEP_SECONDS);
+      revealControls();
+      return;
+    }
+    if (cmd === 'seek_forward') {
+      performIncrementalSeek(SEEK_STEP_SECONDS);
+      revealControls();
+      return;
+    }
+    if (cmd === 'volume_up' || cmd === 'volume_down') {
+      const baseVol = isMuted ? 0 : volume;
+      const delta = cmd === 'volume_up' ? 0.05 : -0.05;
+      const nextVol = Math.max(0, Math.min(1, Math.round((baseVol + delta) * 20) / 20));
+      setVolume(nextVol);
+      setIsMuted(nextVol === 0);
+      if (nextVol > 0) setAutoplayMutedBanner(false);
+      if (v) {
+        v.volume = nextVol;
+        v.muted = nextVol === 0;
+      }
+      showShortcutHud(nextVol === 0 ? 'Muted' : `Volume ${Math.round(nextVol * 100)}%`);
+      return;
+    }
+    if (cmd === 'toggle_mute') {
+      const nextMuted = v ? !v.muted : !isMuted;
+      toggleMute();
+      showShortcutHud(
+        nextMuted ? 'Muted' : `Volume ${Math.round((v?.volume ?? volume) * 100)}%`
+      );
+      return;
+    }
+    if (cmd === 'toggle_fullscreen') {
+      void toggleFullscreen();
+      return;
+    }
+    if (cmd === 'toggle_captions') {
+      if (subtitleLang !== 'off') {
+        lastActiveSubtitleLangRef.current = subtitleLang;
+        setSubtitleLang('off');
+        showShortcutHud('Captions: Off');
+      } else {
+        const nextLang = lastActiveSubtitleLangRef.current || 'en';
+        setSubtitleLang(nextLang);
+        showShortcutHud(
+          nextLang === 'ja'
+            ? 'Captions: Japanese'
+            : nextLang === 'es'
+            ? 'Captions: Spanish'
+            : 'Captions: English'
+        );
+      }
+      return;
+    }
+    if (cmd === 'speed_up' || cmd === 'speed_down') {
+      const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
+      let nearestIdx = 2;
+      let bestDiff = Infinity;
+      for (let i = 0; i < speeds.length; i += 1) {
+        const diff = Math.abs(speeds[i] - playbackRate);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          nearestIdx = i;
+        }
+      }
+      const nextIdx =
+        cmd === 'speed_up'
+          ? Math.min(speeds.length - 1, nearestIdx + 1)
+          : Math.max(0, nearestIdx - 1);
+      const nextSpeed = speeds[nextIdx];
+      handleSpeedChange(nextSpeed);
+      showShortcutHud(`Speed ${nextSpeed}x`);
+      return;
+    }
+    if (cmd === 'next_episode') {
+      if (adjacent.next && canControlPartyPlayback) {
+        goToEpisode(adjacent.next, true);
+      }
+      return;
+    }
+    if (cmd === 'prev_episode') {
+      if (adjacent.previous && canControlPartyPlayback) {
+        goToEpisode(adjacent.previous, true);
+      }
+      return;
+    }
+    if (cmd === 'skip_segment') {
+      if (showSkipIntro) {
+        handleSkipIntro();
+        showShortcutHud('Skipped Intro');
+      } else if (showSkipOutro) {
+        handleSkipOutro();
+        showShortcutHud('Skipped Outro');
+      }
+      return;
+    }
+    if (cmd === 'toggle_audio') {
+      if (hasDubStream) {
+        const nextTrack: AudioTrack = resolvedAudioTrack === 'sub' ? 'dub' : 'sub';
+        handleAudioTrackChange(nextTrack);
+        showShortcutHud(nextTrack === 'dub' ? 'Audio: English Dub' : 'Audio: Japanese Sub');
+      }
+      return;
+    }
+    if (cmd === 'toggle_pip') {
+      if (v && typeof document !== 'undefined' && 'pictureInPictureEnabled' in document) {
+        const doc = document as Document & {
+          pictureInPictureElement?: Element | null;
+          exitPictureInPicture?: () => Promise<void>;
+        };
+        const vid = v as HTMLVideoElement & {
+          requestPictureInPicture?: () => Promise<unknown>;
+        };
+        if (doc.pictureInPictureElement && doc.exitPictureInPicture) {
+          void doc.exitPictureInPicture().catch(() => {});
+          showShortcutHud('Exited Picture-in-Picture');
+        } else if (vid.requestPictureInPicture) {
+          void vid.requestPictureInPicture().catch(() => {});
+          showShortcutHud('Picture-in-Picture');
+        }
+      }
+      return;
+    }
+    if (cmd === 'seek_percent' && v) {
+      const effectiveDur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : duration;
+      if (effectiveDur <= 0) return;
+      const pct = Math.max(0, Math.min(90, percent ?? 0));
+      const target = (pct / 100) * effectiveDur;
+      if (enforceGuestWatchGate(v, target)) return;
+      userHasSeekedRef.current = true;
+      activeSeekLockRef.current = {
+        targetSeconds: target,
+        expiresAtMs: Date.now() + 3000,
+      };
+      try {
+        v.currentTime = target;
+      } catch {
+        // ignore if metadata not yet seekable
+      }
+      setCurrentTime(target);
+      setEpisodeEnded(false);
+      revealControls();
+      showShortcutHud(pct === 0 ? 'Restarted' : `Jump to ${pct}%`);
+    }
+  };
 
   const handleVideoTimeUpdate = useCallback(
     (v: HTMLVideoElement) => {
@@ -2837,8 +3049,16 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
         nowMs: now,
       });
       const floored = Math.floor(v.currentTime);
+      const introBoundaryChanged =
+        Boolean(skipTimes.intro) &&
+        isWithinSkipSegment(v.currentTime, skipTimes.intro) !==
+          isWithinSkipSegment(currentTime, skipTimes.intro);
+      const outroBoundaryChanged =
+        Boolean(skipTimes.outro) &&
+        isWithinSkipSegment(v.currentTime, skipTimes.outro) !==
+          isWithinSkipSegment(currentTime, skipTimes.outro);
       if (acceptTimeUpdate) {
-        if (floored !== lastUiSecondRef.current) {
+        if (floored !== lastUiSecondRef.current || introBoundaryChanged || outroBoundaryChanged) {
           lastUiSecondRef.current = floored;
           setCurrentTime(v.currentTime);
         }
@@ -2850,15 +3070,20 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       ) {
         restoredPositionRef.current = episode.id;
       }
-      if (Number.isFinite(v.duration) && v.duration > 0 && Math.abs(v.duration - duration) > 1) {
-        setDuration(v.duration);
+      if (Number.isFinite(v.duration) && v.duration > 30) {
+        if (Math.abs(v.duration - duration) > 1) {
+          setDuration(v.duration);
+        }
+        setRealVideoDuration((prev) =>
+          prev !== null && Math.abs(prev - v.duration) < 1 ? prev : v.duration
+        );
       }
       if (acceptTimeUpdate && floored > 0 && floored % 15 === 0 && floored !== lastSavedSecRef.current) {
         lastSavedSecRef.current = floored;
         persistProgress(v.currentTime, v.duration || episode.durationSeconds);
       }
     },
-    [episode, duration, enforceGuestWatchGate, persistProgress]
+    [episode, duration, currentTime, skipTimes.intro, skipTimes.outro, enforceGuestWatchGate, persistProgress]
   );
 
   const handleVideoSeeked = useCallback(
@@ -3369,10 +3594,16 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       }}
                       onQualityLevelsChange={setStreamQualityOptions}
                       onSubtitleCueChange={setStreamSubtitleText}
+                      onStreamSkipTimes={setStreamSkipTimes}
                       onLoadedMetadata={(e) => {
                         const v = e.currentTarget;
                         if (Number.isFinite(v.duration) && v.duration > 0) {
                           setDuration(v.duration);
+                          if (v.duration > 30) {
+                            setRealVideoDuration((prev) =>
+                              prev !== null && Math.abs(prev - v.duration) < 1 ? prev : v.duration
+                            );
+                          }
                         } else {
                           setDuration(episode.durationSeconds);
                         }
@@ -3509,6 +3740,11 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       onLoadedMetadata={(e) => {
                         const v = e.currentTarget;
                         setDuration(v.duration || episode.durationSeconds);
+                        if (Number.isFinite(v.duration) && v.duration > 30) {
+                          setRealVideoDuration((prev) =>
+                            prev !== null && Math.abs(prev - v.duration) < 1 ? prev : v.duration
+                          );
+                        }
                         v.volume = volume;
                         v.muted = isMuted;
                         v.playbackRate = playbackRate;
@@ -3626,8 +3862,14 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       onSeeking={() => setIsDirectBuffering(true)}
                       onPlaying={() => setIsDirectBuffering(false)}
                       onDurationChange={(e) => {
-                        if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
-                          setDuration(e.currentTarget.duration);
+                        const d = e.currentTarget.duration;
+                        if (Number.isFinite(d) && d > 0) {
+                          setDuration(d);
+                          if (d > 30) {
+                            setRealVideoDuration((prev) =>
+                              prev !== null && Math.abs(prev - d) < 1 ? prev : d
+                            );
+                          }
                         }
                       }}
                       onTimeUpdate={(e) => {
@@ -3718,6 +3960,16 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                     <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)]">
                       <FastForward className="w-3.5 h-3.5 text-madder-400" />
                       <span>2x Speed</span>
+                    </div>
+                  )}
+
+                  {/* Keyboard Shortcut Confirmation HUD */}
+                  {shortcutHud && !isHoldSpeedActive && (
+                    <div
+                      key={shortcutHud.nonce}
+                      className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-lg bg-[#020303]/80 border border-emerald-400/20 text-xs font-mono font-semibold text-white backdrop-blur-sm shadow-lg animate-fade-in"
+                    >
+                      {shortcutHud.label}
                     </div>
                   )}
 
@@ -5361,11 +5613,13 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                 <span className="text-[11px] font-mono text-slate-400">
                   {skipTimes.source === 'admin'
                     ? 'Admin Override'
-                    : skipTimes.source === 'detected'
-                      ? 'Auto-Detected'
-                      : skipTimes.source === 'season-reused'
-                        ? 'Season Reused'
-                        : 'Not Detected'}
+                    : skipTimes.source === 'stream'
+                      ? 'Stream Exact'
+                      : skipTimes.source === 'detected'
+                        ? 'Auto-Detected'
+                        : skipTimes.source === 'season-reused'
+                          ? 'Season Reused'
+                          : 'Not Detected'}
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -5448,8 +5702,12 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           }
                         );
                         if (!res.ok) throw new Error('Unable to reset timestamps.');
-                        clientSkipTimesCache.delete(`${anime.slug}__${episode.id}`);
-                        setSkipTimes(EMPTY_SKIP_TIMES);
+                        for (const key of Array.from(clientSkipTimesCache.keys())) {
+                          if (key.startsWith(`${anime.slug}__${episode.id}__`)) {
+                            clientSkipTimesCache.delete(key);
+                          }
+                        }
+                        setApiSkipTimes(EMPTY_SKIP_TIMES);
                         notify('info', 'Reset episode skip timestamps to automatic detection.');
                       } catch {
                         notify('error', 'Could not reset skip timestamps.');
@@ -5488,8 +5746,12 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       });
                       if (!res.ok) throw new Error('Failed to save timestamps');
                       const saved = (await res.json()) as EpisodeSkipTimes;
-                      clientSkipTimesCache.set(`${anime.slug}__${episode.id}`, saved);
-                      setSkipTimes(saved);
+                      for (const key of Array.from(clientSkipTimesCache.keys())) {
+                        if (key.startsWith(`${anime.slug}__${episode.id}__`)) {
+                          clientSkipTimesCache.delete(key);
+                        }
+                      }
+                      setApiSkipTimes(saved);
                       notify('success', 'Saved Intro/Outro skip timestamps.');
                     } catch {
                       notify('error', 'Could not save Intro/Outro timestamps.');

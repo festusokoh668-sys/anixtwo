@@ -66,6 +66,8 @@ export interface StreamApiResponse {
   audioUsed?: 'sub' | 'dub';
   dubUnavailable?: boolean;
   error?: string;
+  intro?: { start: number; end: number };
+  outro?: { start: number; end: number };
 }
 
 export interface QualityLevelOption {
@@ -100,6 +102,7 @@ export interface VideoPlayerProps {
   onAutoplayMutedFallback?: () => void;
   onQualityLevelsChange?: (levels: QualityLevelOption[]) => void;
   onSubtitleCueChange?: (text: string) => void;
+  onStreamSkipTimes?: (data: { intro?: { start: number; end: number }; outro?: { start: number; end: number } } | null) => void;
   onLoadedMetadata?: (e: React.SyntheticEvent<HTMLVideoElement>) => void;
   onDurationChange?: (e: React.SyntheticEvent<HTMLVideoElement>) => void;
   onTimeUpdate?: (e: React.SyntheticEvent<HTMLVideoElement>) => void;
@@ -272,6 +275,7 @@ export function VideoPlayer({
   onAutoplayMutedFallback,
   onQualityLevelsChange,
   onSubtitleCueChange,
+  onStreamSkipTimes,
   onLoadedMetadata,
   onDurationChange,
   onTimeUpdate,
@@ -305,6 +309,8 @@ export function VideoPlayer({
   onQualityLevelsChangeRef.current = onQualityLevelsChange;
   const onSubtitleCueChangeRef = useRef(onSubtitleCueChange);
   onSubtitleCueChangeRef.current = onSubtitleCueChange;
+  const onStreamSkipTimesRef = useRef(onStreamSkipTimes);
+  onStreamSkipTimesRef.current = onStreamSkipTimes;
 
   const setCombinedVideoRef = useCallback(
     (el: HTMLVideoElement | null) => {
@@ -401,6 +407,7 @@ export function VideoPlayer({
     autoPlayAttemptedKeyRef.current = null;
     setMutedByAutoplay(false);
     onSubtitleCueChangeRef.current?.('');
+    onStreamSkipTimesRef.current?.(null);
     const video = localVideoRef.current;
     const prevHls = hlsRef.current;
     hlsRef.current = null;
@@ -423,6 +430,7 @@ export function VideoPlayer({
     setQualityOptions([]);
     setSelectedQualityIndex(-1);
     onQualityLevelsChangeRef.current?.([]);
+    onStreamSkipTimesRef.current?.(null);
 
     const run = async () => {
       // 1) Check browser-local IndexedDB cache first ONLY for the exact requested audioTrack
@@ -505,6 +513,9 @@ export function VideoPlayer({
         }
 
         setStreamData(data);
+        onStreamSkipTimesRef.current?.(
+          data.intro || data.outro ? { intro: data.intro, outro: data.outro } : null
+        );
         setSourceIndex(0);
         setLocalSubtitleIndex(data.subtitles?.length ? 0 : -1);
       } catch {
@@ -1294,6 +1305,7 @@ export function VideoPlayer({
       void v.play().catch(() => {});
     } else {
       v.pause();
+      setLocalPlaying(false);
     }
     if (controlsMode === 'custom') {
       revealLocalControls();
@@ -1311,6 +1323,10 @@ export function VideoPlayer({
       void v.play().catch(() => {});
     } else {
       v.pause();
+      setLocalPlaying(false);
+      if (controlsMode === 'custom') {
+        revealLocalControls();
+      }
     }
   };
 

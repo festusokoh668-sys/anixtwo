@@ -1,10 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  EMPTY_SKIP_TIMES,
   formatTimestampMmSs,
   isWithinSkipSegment,
+  mergeStreamAndApiSkipTimes,
   parseTimestampInput,
   resolveSkipOutroAction,
+  selectBestAniSkipSegments,
   shouldShowEndOfSeriesOverlay,
   shouldShowNextEpisodePreview,
   validateSkipSegment,
@@ -35,6 +38,55 @@ describe('skipTimesLogic', () => {
     assert.equal(isWithinSkipSegment(179.6, intro), false);
     assert.equal(isWithinSkipSegment(180, intro), false);
     assert.equal(isWithinSkipSegment(100, null), false);
+  });
+
+  it('picks closest-duration AniSkip segments and rejects mismatched episode lengths', () => {
+    const picked = selectBestAniSkipSegments(
+      [
+        { skipType: 'op', interval: { startTime: 30, endTime: 120 }, episodeLength: 1475 },
+        { skipType: 'op', interval: { startTime: 92, endTime: 182 }, episodeLength: 1421 },
+        { skipType: 'ed', interval: { startTime: 1300, endTime: 1390 }, episodeLength: 1420 },
+      ],
+      1420
+    );
+    assert.deepEqual(picked.intro, { start: 92, end: 182, duration: 90 });
+    assert.deepEqual(picked.outro, { start: 1300, end: 1390, duration: 90 });
+
+    // Rejects entry > 25s off from real duration
+    const rejected = selectBestAniSkipSegments(
+      [{ skipType: 'op', interval: { startTime: 80, endTime: 170 }, episodeLength: 1600 }],
+      1420
+    );
+    assert.equal(rejected.intro, null);
+  });
+
+  it('merges stream-exact intro/outro timestamps while keeping admin overrides priority', () => {
+    const streamMerged = mergeStreamAndApiSkipTimes({
+      apiSkip: {
+        intro: { start: 90, end: 180, duration: 90 },
+        outro: { start: 1305, end: 1395, duration: 90 },
+        confidence: 'high',
+        source: 'detected',
+      },
+      streamIntro: { start: 84, end: 174 },
+      durationSeconds: 1420,
+    });
+    assert.equal(streamMerged.source, 'stream');
+    assert.deepEqual(streamMerged.intro, { start: 84, end: 174, duration: 90 });
+    assert.deepEqual(streamMerged.outro, { start: 1305, end: 1395, duration: 90 });
+
+    const adminPreserved = mergeStreamAndApiSkipTimes({
+      apiSkip: {
+        ...EMPTY_SKIP_TIMES,
+        intro: { start: 10, end: 100, duration: 90 },
+        confidence: 'verified',
+        source: 'admin',
+      },
+      streamIntro: { start: 84, end: 174 },
+      durationSeconds: 1420,
+    });
+    assert.equal(adminPreserved.source, 'admin');
+    assert.deepEqual(adminPreserved.intro, { start: 10, end: 100, duration: 90 });
   });
 
   it('triggers Next Episode preview at outro start or fallback threshold when no outro exists', () => {

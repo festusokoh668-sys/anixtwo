@@ -5,7 +5,7 @@ export interface SkipSegment {
 }
 
 export type SkipConfidence = 'verified' | 'high' | 'medium' | 'none';
-export type SkipSource = 'admin' | 'detected' | 'season-reused' | 'none';
+export type SkipSource = 'admin' | 'stream' | 'detected' | 'season-reused' | 'none';
 
 export interface EpisodeSkipTimes {
   intro: SkipSegment | null;
@@ -22,6 +22,15 @@ export const EMPTY_SKIP_TIMES: EpisodeSkipTimes = {
   source: 'none',
 };
 
+export interface AniSkipCandidate {
+  skipType: string;
+  interval?: {
+    startTime?: number;
+    endTime?: number;
+  };
+  episodeLength?: number;
+}
+
 export function validateSkipSegment(
   start: number,
   end: number,
@@ -36,8 +45,8 @@ export function validateSkipSegment(
   if (segDuration <= 0) return null;
 
   if (!allowCustomRange) {
-    // Standard anime OP/ED runs ~45s to ~150s; reject bogus short/long automatic spans
-    if (segDuration < 25 || segDuration > 180) return null;
+    // Anime OP/ED typically runs ~15s–180s; reject tiny/absurd automatic spans
+    if (segDuration < 15 || segDuration > 180) return null;
   } else if (segDuration < 3 || segDuration > 600) {
     return null;
   }
@@ -46,7 +55,7 @@ export function validateSkipSegment(
     if (cleanStart >= episodeDuration - 2) return null;
     const boundedEnd = Math.min(cleanEnd, episodeDuration);
     const boundedDuration = Math.round((boundedEnd - cleanStart) * 10) / 10;
-    if (boundedDuration < (allowCustomRange ? 3 : 20)) return null;
+    if (boundedDuration < (allowCustomRange ? 3 : 15)) return null;
     return {
       start: cleanStart,
       end: boundedEnd,
@@ -58,6 +67,105 @@ export function validateSkipSegment(
     start: cleanStart,
     end: cleanEnd,
     duration: segDuration,
+  };
+}
+
+export function selectBestAniSkipSegments(
+  results: AniSkipCandidate[] | null | undefined,
+  targetDuration?: number
+): { intro: SkipSegment | null; outro: SkipSegment | null } {
+  if (!Array.isArray(results) || results.length === 0) {
+    return { intro: null, outro: null };
+  }
+  const hasRealTarget = Boolean(targetDuration && Number.isFinite(targetDuration) && targetDuration > 60);
+
+  let bestIntro: { seg: SkipSegment; diff: number; hasLength: boolean } | null = null;
+  let bestOutro: { seg: SkipSegment; diff: number; hasLength: boolean } | null = null;
+
+  for (const item of results) {
+    if (!item || (item.skipType !== 'op' && item.skipType !== 'ed')) continue;
+    const start = Number(item.interval?.startTime);
+    const end = Number(item.interval?.endTime);
+    const itemLen = Number(item.episodeLength);
+    const hasItemLen = Number.isFinite(itemLen) && itemLen > 60;
+
+    if (hasRealTarget && hasItemLen && Math.abs(itemLen - (targetDuration as number)) > 25) {
+      // Reject crowdsourced timestamps recorded against a significantly different episode cut/length
+      continue;
+    }
+
+    const effectiveDur = hasRealTarget ? targetDuration : hasItemLen ? itemLen : undefined;
+    const seg = validateSkipSegment(start, end, effectiveDur);
+    if (!seg) continue;
+
+    // For OP, reject clearly misplaced openings starting past the first 45% of a full episode
+    if (item.skipType === 'op' && effectiveDur && effectiveDur > 120 && seg.start > effectiveDur * 0.45) {
+      continue;
+    }
+    // For ED, reject outros starting in the first half of a full episode
+    if (item.skipType === 'ed' && effectiveDur && effectiveDur > 120 && seg.start < effectiveDur * 0.5) {
+      continue;
+    }
+
+    const diff =
+      hasRealTarget && hasItemLen ? Math.abs(itemLen - (targetDuration as number)) : 999;
+
+    if (item.skipType === 'op') {
+      if (
+        !bestIntro ||
+        diff < bestIntro.diff ||
+        (diff === bestIntro.diff && hasItemLen && !bestIntro.hasLength)
+      ) {
+        bestIntro = { seg, diff, hasLength: hasItemLen };
+      }
+    } else if (item.skipType === 'ed') {
+      if (
+        !bestOutro ||
+        diff < bestOutro.diff ||
+        (diff === bestOutro.diff && hasItemLen && !bestOutro.hasLength)
+      ) {
+        bestOutro = { seg, diff, hasLength: hasItemLen };
+      }
+    }
+  }
+
+  return {
+    intro: bestIntro ? bestIntro.seg : null,
+    outro: bestOutro ? bestOutro.seg : null,
+  };
+}
+
+export function mergeStreamAndApiSkipTimes(params: {
+  apiSkip: EpisodeSkipTimes;
+  streamIntro?: { start: number; end: number } | null;
+  streamOutro?: { start: number; end: number } | null;
+  durationSeconds?: number;
+}): EpisodeSkipTimes {
+  const { apiSkip, streamIntro, streamOutro, durationSeconds } = params;
+  if (apiSkip.source === 'admin') {
+    return apiSkip;
+  }
+
+  const validStreamIntro = streamIntro
+    ? validateSkipSegment(streamIntro.start, streamIntro.end, durationSeconds, true)
+    : null;
+  const validStreamOutro = streamOutro
+    ? validateSkipSegment(streamOutro.start, streamOutro.end, durationSeconds, true)
+    : null;
+
+  if (!validStreamIntro && !validStreamOutro) {
+    return apiSkip;
+  }
+
+  const intro = validStreamIntro || apiSkip.intro;
+  const outro = validStreamOutro || apiSkip.outro;
+
+  return {
+    intro,
+    outro,
+    confidence: 'verified',
+    source: 'stream',
+    episodeKey: apiSkip.episodeKey,
   };
 }
 

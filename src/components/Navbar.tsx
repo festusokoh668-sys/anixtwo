@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, LogIn, Menu, Search, Shield, User, X } from 'lucide-react';
+import { Bell, HelpCircle, LogIn, Menu, Search, Shield, User, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useLibrary } from '../context/LibraryContext';
 import { useOffline } from '../context/OfflineContext';
@@ -10,6 +10,7 @@ interface NavbarProps {
   currentPath: string;
   onNavigate: (path: string) => void;
   onOpenSearch: () => void;
+  onOpenHelp?: () => void;
 }
 
 const NAV_LINKS = [
@@ -23,7 +24,7 @@ const NAV_LINKS = [
   { label: 'Profile', path: '/profile' },
 ];
 
-export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
+export function Navbar({ currentPath, onNavigate, onOpenSearch, onOpenHelp }: NavbarProps) {
   const { firebaseUser, profile, canAccessAdminConsole, isVerifiedStudent, logout } = useAuth();
   const { notifications, markNotificationRead, markAllNotificationsRead } = useLibrary();
   const { offlineEpisodes, offlineChapters } = useOffline();
@@ -166,6 +167,18 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch }: NavbarProps) {
           >
             <Search className="w-4 h-4" />
           </button>
+
+          {onOpenHelp && (
+            <button
+              type="button"
+              aria-label="Help & About Sora Two (H)"
+              title="Help & About Sora Two (H / F1)"
+              onClick={onOpenHelp}
+              className="min-w-[36px] min-h-[36px] p-1.5 bg-transparent border-0 inline-flex items-center justify-center text-slate-300 hover:text-white transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-madder-500"
+            >
+              <HelpCircle className="w-4 h-4" />
+            </button>
+          )}
 
           {/* Notifications Popover */}
           <div className="relative" ref={notifRef}>

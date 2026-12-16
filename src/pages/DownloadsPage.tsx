@@ -552,126 +552,148 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                       dl.phase === 'queued' ? 'opacity-90' : ''
                     }`}
                   >
-                    {/* Thumbnail */}
-                    <div className="w-10 h-14 rounded-md overflow-hidden bg-[#121B16] shrink-0 hidden xs:block sm:block">
-                      {dl.posterImage ? (
-                        <img
-                          src={dl.posterImage}
-                          alt={dl.title}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-slate-500">
-                          <Film className="w-4 h-4" />
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-start justify-between gap-2 text-xs">
-                        <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                          <span className="font-semibold text-white truncate max-w-full">{dl.title}</span>
-                          <span className="text-slate-400 font-mono text-[11px] shrink-0">
-                            {dl.subtitle}
-                            {dl.quality ? ` · ${dl.quality}` : ''}
-                          </span>
-                        </div>
-                        <span
-                          className={`font-mono text-[11px] tabular-nums shrink-0 font-semibold ${
-                            dl.phase === 'failed' || dl.phase === 'paused'
-                              ? 'text-amber-300'
-                              : dl.phase === 'queued'
-                              ? 'text-slate-400'
-                              : 'text-madder-400'
-                          }`}
-                        >
-                          {dl.phase === 'queued'
-                            ? 'Queued'
-                            : dl.phase === 'preparing'
-                            ? `Preparing ${dl.progress}%`
-                            : dl.phase === 'saving'
-                            ? 'Saving'
-                            : dl.phase === 'paused'
-                            ? `Paused · ${dl.progress}%`
-                            : dl.phase === 'failed'
-                            ? 'Failed'
-                            : dl.phase === 'background'
-                            ? `Background · ${dl.progress}%`
-                            : `${dl.progress}%`}
-                        </span>
-                      </div>
-
-                      <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
-                        <div
-                          className={`h-full transition-all duration-200 ${
-                            dl.phase === 'failed' || dl.phase === 'paused'
-                              ? 'bg-amber-500'
-                              : dl.phase === 'queued'
-                              ? 'bg-slate-500/40'
-                              : 'bg-madder-500'
-                          }`}
-                          style={{
-                            width: `${dl.phase === 'queued' ? 0 : dl.progress}%`,
-                          }}
-                        />
-                      </div>
-
-                      {/* Detailed Telemetry Row */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
-                        {dl.phase === 'failed' || dl.phase === 'paused' ? (
-                          <span className="inline-flex items-center gap-1 text-amber-300/90 truncate">
-                            <AlertCircle className="w-3 h-3 shrink-0" />
-                            <span className="truncate">
-                              {dl.errorMessage || (dl.phase === 'paused' ? 'Paused' : 'Interrupted')}
-                            </span>
-                          </span>
-                        ) : dl.phase === 'queued' ? (
-                          <span className="inline-flex items-center gap-1 text-slate-400">
-                            <Clock className="w-3 h-3" />
-                            <span>
-                              Queued
-                              {dl.estimatedTotalBytes ? ` · ${formatMbSize(dl.estimatedTotalBytes)}` : ''}
-                            </span>
-                          </span>
+                    <div
+                      onClick={
+                        canWatchPartial
+                          ? () =>
+                              handleOpenEpisodeOffline(
+                                dl.animeSlug!,
+                                targetEpisodeId,
+                                dl.audioTrack || 'sub'
+                              )
+                          : undefined
+                      }
+                      onKeyDown={
+                        canWatchPartial
+                          ? (e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                handleOpenEpisodeOffline(
+                                  dl.animeSlug!,
+                                  targetEpisodeId,
+                                  dl.audioTrack || 'sub'
+                                );
+                              }
+                            }
+                          : undefined
+                      }
+                      role={canWatchPartial ? 'button' : undefined}
+                      tabIndex={canWatchPartial ? 0 : undefined}
+                      title={canWatchPartial ? 'Watch while downloading' : undefined}
+                      className={`min-w-0 flex-1 flex items-center gap-2.5 ${
+                        canWatchPartial ? 'cursor-pointer group/watch' : ''
+                      }`}
+                    >
+                      {/* Thumbnail */}
+                      <div className="w-10 h-14 rounded-md overflow-hidden bg-[#121B16] shrink-0 hidden xs:block sm:block">
+                        {dl.posterImage ? (
+                          <img
+                            src={dl.posterImage}
+                            alt={dl.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
                         ) : (
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                            {receivedLabel ? (
-                              <span>
-                                {receivedLabel}
-                                {totalEstLabel ? ` / ${totalEstLabel}` : ''}
-                              </span>
-                            ) : dl.estimatedTotalBytes ? (
-                              <span className="text-emerald-300">
-                                {formatMbSize(dl.estimatedTotalBytes)}
-                              </span>
-                            ) : null}
-                            {speedLabel && <span className="text-emerald-300">{speedLabel}</span>}
-                            {etaLabel && <span>{etaLabel}</span>}
+                          <div className="w-full h-full flex items-center justify-center text-slate-500">
+                            <Film className="w-4 h-4" />
                           </div>
                         )}
                       </div>
+
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-start justify-between gap-2 text-xs">
+                          <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                            <span
+                              className={`font-semibold text-white truncate max-w-full ${
+                                canWatchPartial ? 'group-hover/watch:text-emerald-300 transition-colors' : ''
+                              }`}
+                            >
+                              {dl.title}
+                            </span>
+                            <span className="text-slate-400 font-mono text-[11px] shrink-0">
+                              {dl.subtitle}
+                              {dl.quality ? ` · ${dl.quality}` : ''}
+                            </span>
+                          </div>
+                          <span
+                            className={`font-mono text-[11px] tabular-nums shrink-0 font-semibold ${
+                              dl.phase === 'failed' || dl.phase === 'paused'
+                                ? 'text-amber-300'
+                                : dl.phase === 'queued'
+                                ? 'text-slate-400'
+                                : 'text-madder-400'
+                            }`}
+                          >
+                            {dl.phase === 'queued'
+                              ? 'Queued'
+                              : dl.phase === 'preparing'
+                              ? `Preparing ${dl.progress}%`
+                              : dl.phase === 'saving'
+                              ? 'Saving'
+                              : dl.phase === 'paused'
+                              ? `Paused · ${dl.progress}%`
+                              : dl.phase === 'failed'
+                              ? 'Failed'
+                              : dl.phase === 'background'
+                              ? `Background · ${dl.progress}%`
+                              : `${dl.progress}%`}
+                          </span>
+                        </div>
+
+                        <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                          <div
+                            className={`h-full transition-all duration-200 ${
+                              dl.phase === 'failed' || dl.phase === 'paused'
+                                ? 'bg-amber-500'
+                                : dl.phase === 'queued'
+                                ? 'bg-slate-500/40'
+                                : 'bg-madder-500'
+                            }`}
+                            style={{
+                              width: `${dl.phase === 'queued' ? 0 : dl.progress}%`,
+                            }}
+                          />
+                        </div>
+
+                        {/* Detailed Telemetry Row */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+                          {dl.phase === 'failed' || dl.phase === 'paused' ? (
+                            <span className="inline-flex items-center gap-1 text-amber-300/90 truncate">
+                              <AlertCircle className="w-3 h-3 shrink-0" />
+                              <span className="truncate">
+                                {dl.errorMessage || (dl.phase === 'paused' ? 'Paused' : 'Interrupted')}
+                              </span>
+                            </span>
+                          ) : dl.phase === 'queued' ? (
+                            <span className="inline-flex items-center gap-1 text-slate-400">
+                              <Clock className="w-3 h-3" />
+                              <span>
+                                Queued
+                                {dl.estimatedTotalBytes ? ` · ${formatMbSize(dl.estimatedTotalBytes)}` : ''}
+                              </span>
+                            </span>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                              {receivedLabel ? (
+                                <span>
+                                  {receivedLabel}
+                                  {totalEstLabel ? ` / ${totalEstLabel}` : ''}
+                                </span>
+                              ) : dl.estimatedTotalBytes ? (
+                                <span className="text-emerald-300">
+                                  {formatMbSize(dl.estimatedTotalBytes)}
+                                </span>
+                              ) : null}
+                              {speedLabel && <span className="text-emerald-300">{speedLabel}</span>}
+                              {etaLabel && <span>{etaLabel}</span>}
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     </div>
 
-                    {/* Right-hand side Watch Partial + Pause/Resume + Cancel controls */}
+                    {/* Right-hand side Pause/Resume + Cancel controls (single Play/Pause toggle) */}
                     <div className="flex items-center gap-0.5 shrink-0">
-                      {canWatchPartial && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleOpenEpisodeOffline(
-                              dl.animeSlug!,
-                              targetEpisodeId,
-                              dl.audioTrack || 'sub'
-                            )
-                          }
-                          aria-label={`Watch partial download for ${dl.title}`}
-                          title="Watch while downloading"
-                          className="min-w-[38px] min-h-[40px] inline-flex items-center justify-center bg-transparent border-0 text-emerald-300 hover:text-white cursor-pointer"
-                        >
-                          <Play className="w-4 h-4 fill-current" />
-                        </button>
-                      )}
                       {canPauseItem ? (
                         <button
                           type="button"

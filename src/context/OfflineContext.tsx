@@ -1646,19 +1646,39 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        const isMobileHidden =
-          isMobileDeviceRef.current &&
-          typeof document !== 'undefined' &&
-          document.visibilityState === 'hidden';
+        const isHidden =
+          typeof document !== 'undefined' && document.visibilityState === 'hidden';
         const isHandingOff = handingOffToSwRef.current;
         const transient = isTransientBackgroundSuspensionError(err, {
-          isHidden: isMobileHidden || isHandingOff,
+          isHidden: isHidden || isHandingOff,
           isOnline: isOnlineRef.current,
           abortedByUser: false,
         });
 
         if (transient) {
-          const canResumeImmediately = !isMobileHidden && !isHandingOff && isOnlineRef.current;
+          if (isHandingOff) {
+            updateActiveDownloadsSync((prev) => {
+              const existing = prev[id];
+              if (!existing) return prev;
+              const syncedBytes = Math.max(
+                existing.receivedBytes || 0,
+                segSummaryOnInterrupt?.totalBytes || 0
+              );
+              const handedOff: ActiveOfflineDownload = {
+                ...existing,
+                phase: existing.phase === 'paused' ? 'queued' : existing.phase,
+                receivedBytes: syncedBytes > 0 ? syncedBytes : existing.receivedBytes,
+                speedBytesPerSec: undefined,
+                etaSeconds: undefined,
+                errorMessage: undefined,
+              };
+              return { ...prev, [id]: handedOff };
+            });
+            return;
+          }
+
+          const canResumeImmediately =
+            (!isMobileDeviceRef.current || !isHidden) && isOnlineRef.current;
           const retryAttempt = autoRetryCountByIdRef.current.get(id) ?? 0;
           const retryDelayMs = canResumeImmediately ? getAutoRequeueDelayMs(retryAttempt) : null;
 
@@ -1723,9 +1743,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
                 etaSeconds: undefined,
                 errorMessage: fallbackMsg,
               };
-              if (!isHandingOff) {
-                persistJobSnapshot(paused, latestParams);
-              }
+              persistJobSnapshot(paused, latestParams);
               return { ...prev, [id]: paused };
             });
           }
@@ -2010,6 +2028,9 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             abortedByUser: false,
           })
         ) {
+          if (isHandingOff) {
+            return;
+          }
           updateActiveDownloadsSync((prev) => {
             const existing = prev[id];
             if (!existing) return prev;
@@ -2018,9 +2039,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
               phase: 'paused',
               errorMessage: 'Paused',
             };
-            if (!isHandingOff) {
-              persistJobSnapshot(paused, params);
-            }
+            persistJobSnapshot(paused, params);
             return { ...prev, [id]: paused };
           });
         } else {
@@ -2884,7 +2903,19 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         }
 
         const swJob = persistedById.get(dl.id);
-        if (swJob && (swJob.progress > dl.progress || (swJob.receivedBytes || 0) > (dl.receivedBytes || 0))) {
+        const needsRequeueInPage =
+          (dl.kind === 'episode' || dl.kind === 'manga') &&
+          !dl.pausedByUser &&
+          !userPausedIdsRef.current.has(dl.id) &&
+          !abortControllersRef.current.has(dl.id) &&
+          (dl.phase === 'preparing' || dl.phase === 'downloading' || dl.phase === 'saving');
+
+        if (
+          needsRequeueInPage ||
+          (swJob &&
+            (swJob.progress > dl.progress ||
+              (swJob.receivedBytes || 0) > (dl.receivedBytes || 0)))
+        ) {
           updateActiveDownloadsSync((prev) => {
             const existing = prev[dl.id];
             if (!existing) return prev;
@@ -2892,69 +2923,114 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
               ...prev,
               [dl.id]: {
                 ...existing,
-                progress: Math.max(existing.progress || 0, swJob.progress || 0),
+                phase: needsRequeueInPage ? 'queued' : existing.phase,
+                progress: Math.max(existing.progress || 0, swJob?.progress || 0),
                 receivedBytes:
-                  Math.max(existing.receivedBytes || 0, swJob.receivedBytes || 0) ||
+                  Math.max(existing.receivedBytes || 0, swJob?.receivedBytes || 0) ||
                   existing.receivedBytes,
-                estimatedTotalBytes: swJob.estimatedTotalBytes || existing.estimatedTotalBytes,
+                estimatedTotalBytes: swJob?.estimatedTotalBytes || existing.estimatedTotalBytes,
                 completedSegments:
-                  Math.max(existing.completedSegments || 0, swJob.completedSegments || 0) ||
+                  Math.max(existing.completedSegments || 0, swJob?.completedSegments || 0) ||
                   existing.completedSegments,
-                totalSegments: swJob.totalSegments || existing.totalSegments,
+                totalSegments: swJob?.totalSegments || existing.totalSegments,
               },
             };
           });
         }
       }
 
-      resumePausedDownloadsInternal(false);
-    };
-
-    const handoffToServiceWorker = () => {
-      const items = Object.values(activeDownloadsRef.current);
-      if (items.length === 0) return;
-
-      handingOffToSwRef.current = true;
-      flushQueueMirrorToLocalStorage(activeDownloadsRef.current, true);
-
-      for (const dl of items) {
-        if (dl.phase === 'failed') continue;
-        if (dl.kind === 'episode') {
-          const payload = episodeParamsByIdRef.current.get(dl.id);
-          if (payload) persistJobSnapshot(dl, payload);
-        } else if (dl.kind === 'manga') {
-          const payload = mangaParamsByIdRef.current.get(dl.id);
-          if (payload) persistJobSnapshot(dl, payload);
-        } else if (dl.kind === 'novel') {
-          const payload = novelParamsByIdRef.current.get(dl.id);
-          if (payload) persistJobSnapshot(dl, payload);
-        } else if (dl.kind === 'novel_batch') {
-          const payload = novelBatchParamsByIdRef.current.get(dl.id);
-          if (payload) persistJobSnapshot(dl, payload);
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        try {
+          navigator.serviceWorker.controller?.postMessage({ type: 'SW_CLIENT_VISIBLE' });
+        } catch {
+          // Non-fatal
         }
       }
 
-      // Abort in-page writers immediately so Page and Service Worker never contend on the same storage
-      for (const ctrl of abortControllersRef.current.values()) {
-        ctrl.abort();
+      resumePausedDownloadsInternal(false);
+    };
+
+    const handoffToServiceWorker = (closing: boolean) => {
+      const items = Object.values(activeDownloadsRef.current);
+      if (items.length === 0) return;
+
+      flushQueueMirrorToLocalStorage(activeDownloadsRef.current, true);
+
+      const swHandoffJobs: PersistedDownloadJob[] = [];
+      let hasActiveSwEligibleWork = false;
+
+      for (const dl of items) {
+        if (dl.phase === 'failed') continue;
+        let payload: unknown = null;
+        if (dl.kind === 'episode') {
+          payload = episodeParamsByIdRef.current.get(dl.id) ?? null;
+        } else if (dl.kind === 'manga') {
+          payload = mangaParamsByIdRef.current.get(dl.id) ?? null;
+        } else if (dl.kind === 'novel') {
+          payload = novelParamsByIdRef.current.get(dl.id) ?? null;
+        } else if (dl.kind === 'novel_batch') {
+          payload = novelBatchParamsByIdRef.current.get(dl.id) ?? null;
+        }
+        if (payload) {
+          persistJobSnapshot(dl, payload);
+        }
+        if ((dl.kind === 'episode' || dl.kind === 'manga') && payload) {
+          const isPausedByUser = Boolean(dl.pausedByUser || userPausedIdsRef.current.has(dl.id));
+          if (!isPausedByUser) {
+            hasActiveSwEligibleWork = true;
+          }
+          const job = toPersistedJob(dl, payload, dl.startedAt || Date.now());
+          swHandoffJobs.push({
+            ...job,
+            pausedByUser: isPausedByUser ? true : undefined,
+            phase: isPausedByUser
+              ? 'paused'
+              : dl.phase === 'background'
+              ? 'background'
+              : 'queued',
+          });
+        }
       }
 
-      void triggerServiceWorkerDownloadPump();
+      const hasSwController =
+        typeof navigator !== 'undefined' &&
+        'serviceWorker' in navigator &&
+        Boolean(navigator.serviceWorker.controller);
+
+      if (!closing && (!hasSwController || !hasActiveSwEligibleWork)) {
+        // Keep in-page downloads running uninterrupted when no controlling SW exists
+        // or when only novel/user-paused jobs are in the queue.
+        return;
+      }
+
+      if (hasSwController && hasActiveSwEligibleWork) {
+        handingOffToSwRef.current = true;
+        // Abort in-page episode/manga writers when SW takes over so both never contend
+        for (const [id, ctrl] of abortControllersRef.current.entries()) {
+          const itemKind = activeDownloadsRef.current[id]?.kind;
+          if (closing || itemKind === 'episode' || itemKind === 'manga') {
+            ctrl.abort();
+          }
+        }
+      }
+
+      if (hasActiveSwEligibleWork) {
+        void triggerServiceWorkerDownloadPump({
+          closing,
+          jobs: swHandoffJobs,
+        });
+      }
     };
 
     const onVisibilityOrFocus = () => {
       if (document.visibilityState === 'hidden') {
-        // Keep desktop/laptop in-tab downloads running uninterrupted when user switches windows/tabs.
-        // Only hand off to Service Worker on mobile backgrounding or full page unload.
-        if (isMobileDeviceRef.current) {
-          handoffToServiceWorker();
-        }
+        handoffToServiceWorker(false);
       } else if (document.visibilityState === 'visible') {
         void syncAndResumeOnReturn();
       }
     };
     const onPageHide = () => {
-      handoffToServiceWorker();
+      handoffToServiceWorker(true);
     };
     const onOnline = () => {
       void syncAndResumeOnReturn();

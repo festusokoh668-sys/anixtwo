@@ -36,6 +36,11 @@ export interface ExtractedSubtitleTrack {
   lang: string;
 }
 
+export interface StreamSkipWindow {
+  start: number;
+  end: number;
+}
+
 export interface StreamExtractionPayload {
   sources: ExtractedVideoSource[];
   subtitles: ExtractedSubtitleTrack[];
@@ -49,6 +54,8 @@ export interface StreamExtractionPayload {
   episodeId?: string;
   episodeNumber?: number;
   audioUsed?: 'sub' | 'dub';
+  intro?: StreamSkipWindow;
+  outro?: StreamSkipWindow;
 }
 
 interface AniListResolvedIds {
@@ -320,6 +327,30 @@ interface PlayerHostResult {
   sources: ExtractedVideoSource[];
   subtitles: ExtractedSubtitleTrack[];
   referer: string;
+  intro?: StreamSkipWindow;
+  outro?: StreamSkipWindow;
+}
+
+function parseStreamSkipWindow(raw: unknown): StreamSkipWindow | undefined {
+  if (!raw) return undefined;
+  let start = NaN;
+  let end = NaN;
+  if (Array.isArray(raw) && raw.length >= 2) {
+    start = Number(raw[0]);
+    end = Number(raw[1]);
+  } else if (typeof raw === 'object') {
+    const rec = raw as Record<string, unknown>;
+    start = Number(rec.start ?? rec.startTime);
+    end = Number(rec.end ?? rec.endTime);
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return undefined;
+  if (start < 0 || end <= start) return undefined;
+  const span = end - start;
+  if (span < 3 || span > 300) return undefined;
+  return {
+    start: Math.round(start * 10) / 10,
+    end: Math.round(end * 10) / 10,
+  };
 }
 
 export function appendMasterAudioTypeParam(rawUrl: string, audio?: 'sub' | 'dub'): string {
@@ -411,6 +442,8 @@ async function resolvePlayerEmbedUrl(
   const sourceJson = await fetchJson<{
     enc?: string;
     file?: string;
+    intro?: unknown;
+    outro?: unknown;
     sources?: Array<{ file?: string; url?: string; label?: string }>;
     tracks?: Array<{ file?: string; url?: string; label?: string; kind?: string }>;
   }>(
@@ -428,12 +461,16 @@ async function resolvePlayerEmbedUrl(
 
   let resolvedFileUrl = sourceJson.file || '';
   const extractedSources: ExtractedVideoSource[] = [];
+  let extractedIntro = parseStreamSkipWindow(sourceJson.intro);
+  let extractedOutro = parseStreamSkipWindow(sourceJson.outro);
 
   if (sourceJson.enc) {
     const dec = await fetchJson<{
       status?: number;
       result?: {
         file?: string;
+        intro?: unknown;
+        outro?: unknown;
         sources?: Array<{ file?: string; url?: string; label?: string }>;
       };
     }>(
@@ -447,6 +484,12 @@ async function resolvePlayerEmbedUrl(
     );
     if (dec?.result?.file) {
       resolvedFileUrl = dec.result.file;
+    }
+    if (!extractedIntro && dec?.result?.intro) {
+      extractedIntro = parseStreamSkipWindow(dec.result.intro);
+    }
+    if (!extractedOutro && dec?.result?.outro) {
+      extractedOutro = parseStreamSkipWindow(dec.result.outro);
     }
     if (Array.isArray(dec?.result?.sources)) {
       for (const s of dec.result.sources) {
@@ -545,6 +588,8 @@ async function resolvePlayerEmbedUrl(
     sources: extractedSources,
     subtitles,
     referer: `${baseOrigin}/`,
+    intro: extractedIntro,
+    outro: extractedOutro,
   };
 }
 
@@ -583,6 +628,8 @@ async function resolveDirectPlayerHost(
         matchedTitle: ids.titles[0],
         episodeNumber,
         audioUsed: audio,
+        intro: resolved.intro,
+        outro: resolved.outro,
       };
     } catch (err) {
       lastErr = err instanceof Error ? err : new Error(String(err));
@@ -779,6 +826,8 @@ async function resolveFromAnikotoTemplateSite(
         episodeId: targetEpId,
         episodeNumber,
         audioUsed: audio,
+        intro: resolved.intro,
+        outro: resolved.outro,
       };
     } catch {
       // try next embed candidate
@@ -921,6 +970,8 @@ async function resolveFromConsumetProvider(
     episodeId: matchedEp.id,
     episodeNumber: Number(matchedEp.number) || episodeNumber,
     audioUsed: audio,
+    intro: parseStreamSkipWindow(rawSource.intro),
+    outro: parseStreamSkipWindow(rawSource.outro),
   };
 }
 

@@ -935,10 +935,22 @@ export async function cancelBackgroundFetchById(bgFetchId?: string): Promise<voi
  * or interrupted downloads keep running in the background even if the user leaves
  * or clears the Sora app window.
  */
-export async function triggerServiceWorkerDownloadPump(): Promise<void> {
+export async function triggerServiceWorkerDownloadPump(options?: {
+  closing?: boolean;
+  jobs?: PersistedDownloadJob[];
+}): Promise<void> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  const message = {
+    type: 'SW_PUMP_DOWNLOADS',
+    closing: Boolean(options?.closing),
+    jobs: options?.jobs,
+  };
+  let postedToController = false;
   try {
-    navigator.serviceWorker.controller?.postMessage({ type: 'SW_PUMP_DOWNLOADS' });
+    if (navigator.serviceWorker.controller) {
+      navigator.serviceWorker.controller.postMessage(message);
+      postedToController = true;
+    }
   } catch {
     // Non-fatal
   }
@@ -946,7 +958,9 @@ export async function triggerServiceWorkerDownloadPump(): Promise<void> {
     const reg = (await navigator.serviceWorker.ready) as ServiceWorkerRegistration & {
       sync?: { register: (tag: string) => Promise<void> };
     };
-    reg.active?.postMessage({ type: 'SW_PUMP_DOWNLOADS' });
+    if (!postedToController) {
+      reg.active?.postMessage(message);
+    }
     if (reg.sync) {
       await reg.sync.register('sora-resume-downloads').catch(() => {});
     }

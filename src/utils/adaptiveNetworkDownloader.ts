@@ -556,7 +556,11 @@ export async function runAdaptiveSegmentPool<T>(
           }
 
           if (completedMissing % 4 === 0) {
-            await new Promise((r) => setTimeout(r, 0));
+            if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+              await Promise.resolve();
+            } else {
+              await new Promise((r) => setTimeout(r, 0));
+            }
           }
 
           // Re-check if network widened enough to launch additional workers
