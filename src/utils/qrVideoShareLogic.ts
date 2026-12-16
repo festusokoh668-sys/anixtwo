@@ -67,10 +67,205 @@ export function parseQrShareCode(input: string | null | undefined): string | nul
   return direct || null;
 }
 
-export function buildQrShareUrl(origin: string, code: string): string {
-  const cleanOrigin = origin.replace(/\/+$/, '');
+export function resolvePublicShareOrigin(rawOrigin: string): string {
+  const clean = String(rawOrigin || '').trim().replace(/\/+$/, '');
+  if (!clean) return '';
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return clean;
+    const host = parsed.host.replace(/^ais-dev-/i, 'ais-pre-');
+    return `${parsed.protocol}//${host}`;
+  } catch {
+    return clean;
+  }
+}
+
+export function buildQrShareUrl(
+  origin: string,
+  code: string,
+  relayOrigin?: string | null
+): string {
+  const cleanOrigin = resolvePublicShareOrigin(origin);
   const cleanCode = normalizeQrShareCode(code) || code.trim().toUpperCase();
-  return `${cleanOrigin}/downloads?receive=${encodeURIComponent(cleanCode)}`;
+  let url = `${cleanOrigin}/downloads?receive=${encodeURIComponent(cleanCode)}`;
+  if (relayOrigin && typeof relayOrigin === 'string') {
+    const cleanRelay = resolvePublicShareOrigin(relayOrigin);
+    if (cleanRelay && cleanRelay !== cleanOrigin) {
+      url += `&relay=${encodeURIComponent(cleanRelay)}`;
+    }
+  }
+  return url;
+}
+
+export interface ParsedQrShareRoomInput {
+  kind: 'room';
+  code: string;
+  relayOrigin?: string;
+}
+
+export interface ParsedQrShareP2pInput {
+  kind: 'p2p';
+  token: string;
+  payload: DirectP2pQrPayload;
+}
+
+export type ParsedQrShareInput = ParsedQrShareRoomInput | ParsedQrShareP2pInput;
+
+export interface DirectP2pQrPayload {
+  v: 1;
+  t: 'o' | 'a';
+  c: string;
+  s: string;
+  k: string[];
+}
+
+const P2P_DICT: Array<[string, string]> = [
+  ['~0', 'v=0\r\no=- '],
+  ['~1', 'IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n'],
+  ['~2', 'a=ice-ufrag:'],
+  ['~3', 'a=ice-pwd:'],
+  ['~4', 'a=fingerprint:sha-256 '],
+  ['~5', 'm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\n'],
+  ['~6', 'a=ice-options:trickle\r\n'],
+  ['~7', 'a=sctp-port:5000\r\n'],
+  ['~8', 'a=max-message-size:'],
+  ['~9', ' typ host generation 0 '],
+  ['~A', ' typ srflx raddr '],
+  ['~B', 'network-cost '],
+  ['~C', 'candidate:'],
+  ['~D', ' 1 udp '],
+];
+
+function compressSdpText(sdp: string): string {
+  let out = sdp;
+  for (let i = 0; i < P2P_DICT.length; i += 1) {
+    const [token, phrase] = P2P_DICT[i];
+    if (out.indexOf(phrase) !== -1) {
+      out = out.split(phrase).join(token);
+    }
+  }
+  return out;
+}
+
+function decompressSdpText(compact: string): string {
+  let out = compact;
+  for (let i = P2P_DICT.length - 1; i >= 0; i -= 1) {
+    const [token, phrase] = P2P_DICT[i];
+    if (out.indexOf(token) !== -1) {
+      out = out.split(token).join(phrase);
+    }
+  }
+  return out;
+}
+
+function toBase64Url(str: string): string {
+  const bytes =
+    typeof TextEncoder !== 'undefined'
+      ? new TextEncoder().encode(str)
+      : new Uint8Array(str.split('').map((ch) => ch.charCodeAt(0) & 0xff));
+  return uint8ToBase64(bytes)
+    .split('+')
+    .join('-')
+    .split('/')
+    .join('_')
+    .replace(/=+$/, '');
+}
+
+function fromBase64Url(token: string): string {
+  let b64 = token.split('-').join('+').split('_').join('/');
+  while (b64.length % 4 !== 0) b64 += '=';
+  const bytes = base64ToUint8(b64);
+  if (typeof TextDecoder !== 'undefined') {
+    return new TextDecoder().decode(bytes);
+  }
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += String.fromCharCode(bytes[i]);
+  }
+  return out;
+}
+
+export function encodeDirectP2pQrPayload(payload: DirectP2pQrPayload): string {
+  const compactObj = {
+    v: 1 as const,
+    t: payload.t,
+    c: payload.c,
+    s: compressSdpText(payload.s),
+    k: payload.k.slice(0, 6).map((cand) => compressSdpText(cand)),
+  };
+  return `sora-p2p://${toBase64Url(JSON.stringify(compactObj))}`;
+}
+
+export function decodeDirectP2pQrPayload(input: string): DirectP2pQrPayload | null {
+  const trimmed = String(input || '').trim();
+  if (!trimmed.toLowerCase().startsWith('sora-p2p://')) return null;
+  const rawToken = trimmed.slice('sora-p2p://'.length).trim();
+  if (!rawToken) return null;
+  try {
+    const jsonText = fromBase64Url(rawToken);
+    const parsed = JSON.parse(jsonText) as Partial<DirectP2pQrPayload>;
+    if (
+      parsed &&
+      parsed.v === 1 &&
+      (parsed.t === 'o' || parsed.t === 'a') &&
+      typeof parsed.c === 'string' &&
+      typeof parsed.s === 'string' &&
+      Array.isArray(parsed.k)
+    ) {
+      return {
+        v: 1,
+        t: parsed.t,
+        c: normalizeQrShareCode(parsed.c) || parsed.c,
+        s: decompressSdpText(parsed.s),
+        k: parsed.k
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => decompressSdpText(item)),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function parseQrShareInput(input: string | null | undefined): ParsedQrShareInput | null {
+  if (!input || typeof input !== 'string') return null;
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.toLowerCase().startsWith('sora-p2p://')) {
+    const p2pPayload = decodeDirectP2pQrPayload(trimmed);
+    if (p2pPayload) {
+      return { kind: 'p2p', token: trimmed, payload: p2pPayload };
+    }
+    return null;
+  }
+
+  let relayOrigin: string | undefined;
+  if (trimmed.indexOf('://') !== -1 || trimmed.indexOf('receive=') !== -1) {
+    try {
+      const normalizedUri = trimmed.startsWith('sora-share://')
+        ? `https://sora.local/?receive=${encodeURIComponent(trimmed.slice('sora-share://'.length))}`
+        : trimmed;
+      const parsed = new URL(normalizedUri, 'https://sora.local');
+      const paramCode = parsed.searchParams.get('receive') || parsed.searchParams.get('code');
+      const relayParam = parsed.searchParams.get('relay');
+      if (relayParam && /^https?:\/\//i.test(relayParam)) {
+        relayOrigin = resolvePublicShareOrigin(relayParam);
+      } else if (trimmed.indexOf('://') !== -1 && !trimmed.startsWith('sora-share://') && parsed.origin !== 'https://sora.local') {
+        relayOrigin = resolvePublicShareOrigin(parsed.origin);
+      }
+      const norm = normalizeQrShareCode(paramCode);
+      if (norm) {
+        return relayOrigin ? { kind: 'room', code: norm, relayOrigin } : { kind: 'room', code: norm };
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const code = parseQrShareCode(trimmed);
+  return code ? { kind: 'room', code } : null;
 }
 
 export function encodeShareBinaryFrame(frame: ShareBinaryFrame): ArrayBuffer {
@@ -105,7 +300,19 @@ export function decodeShareBinaryFrame(buffer: ArrayBuffer): ShareBinaryFrame | 
   return { kind, index, offset, totalLength, payload };
 }
 
-export function buildShareWebSocketUrl(loc?: { protocol: string; host: string }): string {
+export function buildShareWebSocketUrl(
+  loc?: { protocol: string; host: string },
+  relayOrigin?: string | null
+): string {
+  if (relayOrigin) {
+    try {
+      const parsed = new URL(relayOrigin);
+      const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+      return `${wsProto}//${parsed.host}/ws/share`;
+    } catch {
+      // fall through
+    }
+  }
   const target =
     loc ||
     (typeof window !== 'undefined'

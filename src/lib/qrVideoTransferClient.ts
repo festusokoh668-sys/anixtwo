@@ -9,20 +9,28 @@ import {
 import { buildSegmentStorageKey } from '../utils/offlineManifestLogic';
 import {
   base64ToUint8,
+  buildQrShareUrl,
   buildShareWebSocketUrl,
+  decodeDirectP2pQrPayload,
   decodeShareBinaryFrame,
+  encodeDirectP2pQrPayload,
   encodeShareBinaryFrame,
+  generateQrShareCode,
   normalizeQrShareCode,
+  parseQrShareInput,
   QR_SHARE_CHUNK_BYTES,
+  resolvePublicShareOrigin,
   uint8ToBase64,
   type ShareAssetKind,
 } from '../utils/qrVideoShareLogic';
+import { DEFAULT_MAIN_WEB_URL } from '../utils/liveSyncLogic';
 
 export type ShareTransferTransport = 'p2p' | 'relay';
 
 export type ShareTransferStage =
   | 'connecting'
   | 'waiting_peer'
+  | 'paired'
   | 'negotiating'
   | 'transferring'
   | 'saving'
@@ -33,7 +41,13 @@ export type ShareTransferStage =
 export interface ShareTransferProgress {
   stage: ShareTransferStage;
   code: string;
+  relayOrigin?: string;
+  qrPayload?: string;
+  p2pOfflineMode?: boolean;
+  peerConnected: boolean;
   transport: ShareTransferTransport | null;
+  sendingEpisodeId?: string | null;
+  sentEpisodeIds: string[];
   percent: number;
   transferredBytes: number;
   totalBytes: number;
@@ -46,8 +60,18 @@ export interface QrShareController {
   close: () => void;
 }
 
+export interface QrSenderSessionController extends QrShareController {
+  sendEpisode: (episode: OfflineEpisodeRecord) => Promise<void>;
+  acceptDirectP2pAnswer: (rawScan: string) => Promise<void>;
+}
+
+export interface QrSenderSessionOptions {
+  fallbackRelayOrigin?: string | null;
+}
+
 interface ShareMetaMessage {
   type: 'share:meta';
+  transferId: string;
   transport: ShareTransferTransport;
   episode: OfflineEpisodeRecord;
   totalBytes: number;
@@ -100,7 +124,82 @@ function sendWsJson(ws: WebSocket, payload: unknown): boolean {
   return false;
 }
 
+function buildApiUrl(relayBase: string, path: string): string {
+  if (!relayBase) return path;
+  return `${relayBase.replace(/\/+$/, '')}${path}`;
+}
+
+function buildCandidateRelayBases(fallbackRelayOrigin?: string | null): string[] {
+  const candidates: string[] = [''];
+  if (typeof window !== 'undefined' && window.location) {
+    const curOrigin = window.location.origin.replace(/\/+$/, '');
+    const publicFromCurrent = resolvePublicShareOrigin(curOrigin);
+    if (publicFromCurrent && publicFromCurrent !== curOrigin && candidates.indexOf(publicFromCurrent) === -1) {
+      candidates.push(publicFromCurrent);
+    }
+    const cleanFallback = fallbackRelayOrigin ? resolvePublicShareOrigin(fallbackRelayOrigin) : '';
+    if (cleanFallback && cleanFallback !== curOrigin && candidates.indexOf(cleanFallback) === -1) {
+      candidates.push(cleanFallback);
+    }
+    const cleanDefault = resolvePublicShareOrigin(DEFAULT_MAIN_WEB_URL);
+    if (cleanDefault && cleanDefault !== curOrigin && candidates.indexOf(cleanDefault) === -1) {
+      candidates.push(cleanDefault);
+    }
+  }
+  return candidates;
+}
+
+async function createRoomOnRelayBase(
+  relayBase: string
+): Promise<{ ok: true; code: string; token: string } | { ok: false; status: number; message: string }> {
+  const url = buildApiUrl(relayBase, '/api/share/create');
+  let lastStatus = 0;
+  let lastMessage = 'Unable to reach share relay.';
+
+  // Try POST first, then GET in case a proxy blocks POST bodies with 402/403/405
+  const attempts: Array<() => Promise<Response>> = [
+    () =>
+      fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+        cache: 'no-store',
+      }),
+    () =>
+      fetch(url, {
+        method: 'GET',
+        cache: 'no-store',
+      }),
+  ];
+
+  for (let i = 0; i < attempts.length; i += 1) {
+    try {
+      const res = await attempts[i]();
+      lastStatus = res.status;
+      if (!res.ok) {
+        lastMessage = `HTTP ${res.status}`;
+        continue;
+      }
+      const data = (await res.json()) as {
+        ok?: boolean;
+        code?: string;
+        token?: string;
+        error?: string;
+      };
+      if (data && data.ok && data.code && data.token) {
+        return { ok: true, code: String(data.code), token: String(data.token) };
+      }
+      lastMessage = data?.error || 'Could not create QR share room.';
+    } catch (err) {
+      lastMessage = err instanceof Error ? err.message : 'Network error';
+    }
+  }
+
+  return { ok: false, status: lastStatus, message: lastMessage };
+}
+
 async function postShareMessages(
+  relayBase: string,
   code: string,
   role: 'sender' | 'receiver',
   token: string,
@@ -109,16 +208,17 @@ async function postShareMessages(
 ): Promise<{ ok: boolean; error?: string; fatal?: boolean }> {
   let pending = messages.slice();
   let retries = 0;
+  const endpoint = buildApiUrl(relayBase, '/api/share/send');
 
   while (pending.length > 0 && !isCancelled()) {
     try {
-      const res = await fetch('/api/share/send', {
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code, role, token, messages: pending }),
         cache: 'no-store',
       });
-      if (res.status === 404 || res.status === 403) {
+      if (res.status === 404 || res.status === 403 || res.status === 409) {
         let errText = 'Share session expired or was closed.';
         try {
           const parsed = (await res.json()) as { error?: string };
@@ -170,19 +270,25 @@ async function postShareMessages(
   return { ok: !isCancelled() };
 }
 
-function sendLeaveBeacon(code: string, role: 'sender' | 'receiver', token: string): void {
+function sendLeaveBeacon(
+  relayBase: string,
+  code: string,
+  role: 'sender' | 'receiver',
+  token: string
+): void {
   if (!code || !token || typeof fetch !== 'function') return;
+  const endpoint = buildApiUrl(relayBase, '/api/share/leave');
   const body = JSON.stringify({ code, role, token });
   try {
-    if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+    if (!relayBase && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
       const blob = new Blob([body], { type: 'application/json' });
-      if (navigator.sendBeacon('/api/share/leave', blob)) return;
+      if (navigator.sendBeacon(endpoint, blob)) return;
     }
   } catch {
-    // fall through to keepalive fetch
+    // fall through
   }
   try {
-    void fetch('/api/share/leave', {
+    void fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
@@ -210,21 +316,55 @@ async function waitForWsDrain(ws: WebSocket, isCancelled: () => boolean): Promis
   }
 }
 
+async function gatherInitialIceCandidates(
+  peer: RTCPeerConnection,
+  timeoutMs = 1100
+): Promise<string[]> {
+  const collected: string[] = [];
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve(collected.slice());
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    peer.onicecandidate = (ev) => {
+      if (ev.candidate && ev.candidate.candidate) {
+        if (collected.length < 6) {
+          collected.push(ev.candidate.candidate);
+        }
+      } else {
+        clearTimeout(timer);
+        finish();
+      }
+    };
+    peer.onicegatheringstatechange = () => {
+      if (peer.iceGatheringState === 'complete') {
+        clearTimeout(timer);
+        finish();
+      }
+    };
+  });
+}
+
 /**
- * Starts a QR video sender session for an already-downloaded offline episode.
- * Connects via /ws/share first and automatically falls back or resumes via
- * /api/share/* HTTP relay whenever proxies/mobile browsers block WebSockets.
+ * Scan-first QR pairing session for sender:
+ * 1) Creates room & emits QR code (`stage: 'waiting_peer'`) WITHOUT starting any transfer.
+ * 2) Unlocks `stage: 'paired'` ONLY once the receiver device scans the QR code and joins.
+ * 3) Allows sending multiple downloaded episodes sequentially over the paired connection.
+ * 4) If server WS & HTTP relays all fail (e.g. HTTP 402 or offline), seamlessly generates a
+ *    Direct Offline P2P WebRTC Offer QR so QR code generation never breaks.
  */
-export function startQrEpisodeSender(
-  episode: OfflineEpisodeRecord,
-  onProgress: (state: ShareTransferProgress) => void
-): QrShareController {
+export function startQrPairSenderSession(
+  onProgress: (state: ShareTransferProgress) => void,
+  options?: QrSenderSessionOptions
+): QrSenderSessionController {
   let closed = false;
-  let completed = false;
   let ws: WebSocket | null = null;
   let wsConnectTimer: ReturnType<typeof setTimeout> | null = null;
   let wsPingTimer: ReturnType<typeof setInterval> | null = null;
-  let transportMode: 'connecting' | 'ws' | 'http' = 'connecting';
+  let transportMode: 'connecting' | 'ws' | 'http' | 'p2p_offline' = 'connecting';
   let httpPollTimer: ReturnType<typeof setTimeout> | null = null;
   let httpPollingActive = false;
   let httpInitStarted = false;
@@ -232,31 +372,70 @@ export function startQrEpisodeSender(
 
   let pc: RTCPeerConnection | null = null;
   let dc: RTCDataChannel | null = null;
-  let handshakeTimer: ReturnType<typeof setTimeout> | null = null;
-  let transferStarted = false;
   let shareCode = '';
   let participantToken = '';
-  let totalTransferBytes = episode.totalBytes || 0;
-  let activeTransport: ShareTransferTransport | null = null;
-  let senderDoneSent = false;
-  let lastSpeedSampleAt = Date.now();
-  let lastSpeedSampleBytes = 0;
+  let activeRelayBase = '';
+  let qrPayload = '';
+  let p2pOfflineMode = false;
+
+  let peerConnected = false;
+  let peerLeft = false;
+  let sendingEpisode: OfflineEpisodeRecord | null = null;
+  let transferInFlight = false;
+  let activeTransferId = '';
+  let activeTransferResolve: (() => void) | null = null;
+  let activeTransferReject: ((err: Error) => void) | null = null;
+  const sentEpisodeIds: string[] = [];
+
   let currentSpeed = 0;
   let jsonSendChain: Promise<void> = Promise.resolve();
 
   const isCancelled = () => closed;
 
+  const getPublicPageOrigin = () => {
+    if (typeof window !== 'undefined' && window.location) {
+      return resolvePublicShareOrigin(window.location.origin);
+    }
+    return resolvePublicShareOrigin(DEFAULT_MAIN_WEB_URL);
+  };
+
+  const buildActiveQrPayload = () => {
+    if (qrPayload) return qrPayload;
+    if (!shareCode) return '';
+    return buildQrShareUrl(getPublicPageOrigin(), shareCode, activeRelayBase || null);
+  };
+
   const emit = (partial: Partial<ShareTransferProgress>) => {
     if (closed) return;
+    const activeTransport: ShareTransferTransport | null =
+      partial.transport !== undefined
+        ? partial.transport
+        : dc && dc.readyState === 'open'
+        ? 'p2p'
+        : peerConnected
+        ? 'relay'
+        : null;
+
     onProgress({
-      stage: partial.stage || 'connecting',
+      stage: partial.stage || (peerConnected ? 'paired' : 'connecting'),
       code: shareCode,
-      transport: partial.transport !== undefined ? partial.transport : activeTransport,
+      relayOrigin: activeRelayBase || undefined,
+      qrPayload: partial.qrPayload !== undefined ? partial.qrPayload : buildActiveQrPayload(),
+      p2pOfflineMode: partial.p2pOfflineMode !== undefined ? partial.p2pOfflineMode : p2pOfflineMode,
+      peerConnected: partial.peerConnected !== undefined ? partial.peerConnected : peerConnected,
+      transport: activeTransport,
+      sendingEpisodeId:
+        partial.sendingEpisodeId !== undefined
+          ? partial.sendingEpisodeId
+          : sendingEpisode
+          ? sendingEpisode.id
+          : null,
+      sentEpisodeIds: sentEpisodeIds.slice(),
       percent: partial.percent ?? 0,
       transferredBytes: partial.transferredBytes ?? 0,
-      totalBytes: partial.totalBytes ?? totalTransferBytes,
+      totalBytes: partial.totalBytes ?? (sendingEpisode?.totalBytes || 0),
       speedBytesPerSec: partial.speedBytesPerSec ?? currentSpeed,
-      episode,
+      episode: partial.episode !== undefined ? partial.episode : sendingEpisode || undefined,
       errorMessage: partial.errorMessage,
     });
   };
@@ -273,10 +452,6 @@ export function startQrEpisodeSender(
   };
 
   const cleanupPeer = () => {
-    if (handshakeTimer) {
-      clearTimeout(handshakeTimer);
-      handshakeTimer = null;
-    }
     if (dc) {
       try {
         dc.close();
@@ -303,6 +478,11 @@ export function startQrEpisodeSender(
       clearTimeout(httpPollTimer);
       httpPollTimer = null;
     }
+    if (activeTransferReject) {
+      activeTransferReject(new Error('Share session closed.'));
+      activeTransferResolve = null;
+      activeTransferReject = null;
+    }
     cleanupPeer();
     if (ws) {
       ws.onopen = null;
@@ -320,12 +500,18 @@ export function startQrEpisodeSender(
       ws = null;
     }
     if (leaveRoom && shareCode && participantToken) {
-      sendLeaveBeacon(shareCode, 'sender', participantToken);
+      sendLeaveBeacon(activeRelayBase, shareCode, 'sender', participantToken);
     }
   };
 
   const sendControlJson = (payload: Record<string, unknown>): Promise<void> => {
     if (closed) return Promise.resolve();
+    if (transportMode === 'p2p_offline') {
+      if (dc && dc.readyState === 'open') {
+        dc.send(JSON.stringify(payload));
+      }
+      return Promise.resolve();
+    }
     if (transportMode === 'ws' && ws && ws.readyState === WebSocket.OPEN) {
       sendWsJson(ws, payload);
       return Promise.resolve();
@@ -335,21 +521,182 @@ export function startQrEpisodeSender(
     }
     const targetCode = shareCode;
     const targetToken = participantToken;
+    const targetRelay = activeRelayBase;
     jsonSendChain = jsonSendChain.then(async () => {
       if (closed) return;
       const result = await postShareMessages(
+        targetRelay,
         targetCode,
         'sender',
         targetToken,
         [{ kind: 'json', data: payload }],
         isCancelled
       );
-      if (!result.ok && result.fatal && !closed && !completed) {
+      if (!result.ok && result.fatal && !closed) {
         emit({ stage: 'error', errorMessage: result.error || 'Share session closed.' });
       }
     });
     return jsonSendChain;
   };
+
+  const handleTransferCompleteAck = (transferId?: string) => {
+    if (!transferInFlight) return;
+    if (transferId && activeTransferId && transferId !== activeTransferId) return;
+    const finishedEpisode = sendingEpisode;
+    if (finishedEpisode && sentEpisodeIds.indexOf(finishedEpisode.id) === -1) {
+      sentEpisodeIds.push(finishedEpisode.id);
+    }
+    transferInFlight = false;
+    activeTransferId = '';
+    sendingEpisode = null;
+    const resolver = activeTransferResolve;
+    activeTransferResolve = null;
+    activeTransferReject = null;
+    if (resolver) resolver();
+    emit({
+      stage: 'paired',
+      peerConnected: true,
+      sendingEpisodeId: null,
+      percent: 100,
+      transferredBytes: finishedEpisode?.totalBytes || 0,
+      totalBytes: finishedEpisode?.totalBytes || 0,
+      episode: finishedEpisode || undefined,
+    });
+  };
+
+  const startBackgroundWebRtcUpgrade = () => {
+    if (closed || pc || typeof RTCPeerConnection === 'undefined') return;
+    try {
+      const peer = new RTCPeerConnection(RTC_CONFIG);
+      pc = peer;
+
+      const channel = peer.createDataChannel('sora-video', { ordered: true });
+      channel.binaryType = 'arraybuffer';
+      dc = channel;
+
+      channel.onopen = () => {
+        if (!closed && !transferInFlight && peerConnected) {
+          emit({ stage: 'paired', transport: 'p2p', peerConnected: true });
+        }
+      };
+
+      channel.onmessage = (ev) => {
+        if (closed || typeof ev.data !== 'string') return;
+        try {
+          const msg = JSON.parse(ev.data) as Record<string, unknown>;
+          handleControlMessage(msg);
+        } catch {
+          // ignore
+        }
+      };
+
+      peer.onicecandidate = (event) => {
+        if (event.candidate && !closed && transportMode !== 'p2p_offline') {
+          void sendControlJson({
+            type: 'share:signal',
+            signalType: 'candidate',
+            candidate: event.candidate.toJSON(),
+          });
+        }
+      };
+
+      peer
+        .createOffer()
+        .then((offer) => peer.setLocalDescription(offer).then(() => offer))
+        .then((offer) => {
+          if (closed) return;
+          void sendControlJson({
+            type: 'share:signal',
+            signalType: 'offer',
+            sdp: offer,
+          });
+        })
+        .catch(() => {
+          // Keep relay active cleanly if P2P upgrade isn't supported
+        });
+    } catch {
+      // Relay handles all transfers seamlessly
+    }
+  };
+
+  function handleControlMessage(msg: Record<string, unknown>) {
+    if (closed) return;
+    const type = String(msg.type || '');
+    if (type === 'share:pong') return;
+
+    if (type === 'share:created') {
+      shareCode = String(msg.code || '');
+      if (msg.token) participantToken = String(msg.token);
+      qrPayload = buildQrShareUrl(getPublicPageOrigin(), shareCode, activeRelayBase || null);
+      emit({ stage: 'waiting_peer', peerConnected: false, percent: 0 });
+      return;
+    }
+
+    if (type === 'share:peer_joined') {
+      peerConnected = true;
+      peerLeft = false;
+      emit({
+        stage: 'paired',
+        peerConnected: true,
+        transport: 'relay',
+        percent: 0,
+      });
+      startBackgroundWebRtcUpgrade();
+      return;
+    }
+
+    if (type === 'share:signal' && pc) {
+      const signalType = String(msg.signalType || '');
+      if (signalType === 'answer' && msg.sdp) {
+        void pc
+          .setRemoteDescription(new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit))
+          .catch(() => {});
+      } else if (signalType === 'candidate' && msg.candidate) {
+        void pc
+          .addIceCandidate(new RTCIceCandidate(msg.candidate as RTCIceCandidateInit))
+          .catch(() => {});
+      }
+      return;
+    }
+
+    if (type === 'share:complete') {
+      handleTransferCompleteAck(typeof msg.transferId === 'string' ? msg.transferId : undefined);
+      return;
+    }
+
+    if (type === 'share:peer_left') {
+      peerConnected = false;
+      peerLeft = true;
+      if (activeTransferReject) {
+        activeTransferReject(new Error('Receiver closed the connection.'));
+        activeTransferResolve = null;
+        activeTransferReject = null;
+      }
+      transferInFlight = false;
+      sendingEpisode = null;
+      emit({
+        stage: 'error',
+        peerConnected: false,
+        errorMessage: 'Receiver disconnected. Generate a new QR code to pair again.',
+      });
+      return;
+    }
+
+    if (type === 'share:error') {
+      const errText = String(msg.message || 'Share error occurred.');
+      if (activeTransferReject) {
+        activeTransferReject(new Error(errText));
+        activeTransferResolve = null;
+        activeTransferReject = null;
+      }
+      transferInFlight = false;
+      sendingEpisode = null;
+      emit({
+        stage: 'error',
+        errorMessage: errText,
+      });
+    }
+  }
 
   const startHttpPolling = () => {
     if (closed || httpPollingActive || !shareCode || !participantToken) return;
@@ -357,19 +704,19 @@ export function startQrEpisodeSender(
     let consecutiveFailures = 0;
 
     const pollOnce = async () => {
-      if (closed || completed) {
+      if (closed) {
         httpPollingActive = false;
         return;
       }
       let nextDelay = HTTP_IDLE_POLL_MS;
       try {
-        const url =
+        const path =
           `/api/share/poll?code=${encodeURIComponent(shareCode)}` +
           `&role=sender&token=${encodeURIComponent(participantToken)}` +
           `&after=${lastPollSeq}`;
-        const res = await fetch(url, { cache: 'no-store' });
+        const res = await fetch(buildApiUrl(activeRelayBase, path), { cache: 'no-store' });
         if (res.status === 404 || res.status === 403) {
-          if (!closed && !completed) {
+          if (!closed) {
             let errMsg = 'Share session expired or was closed.';
             try {
               const errBody = (await res.json()) as { error?: string };
@@ -377,7 +724,7 @@ export function startQrEpisodeSender(
             } catch {
               // ignore
             }
-            emit({ stage: 'error', errorMessage: errMsg });
+            emit({ stage: 'error', peerConnected: false, errorMessage: errMsg });
             closeAll(false);
           }
           httpPollingActive = false;
@@ -409,9 +756,10 @@ export function startQrEpisodeSender(
       } catch {
         consecutiveFailures += 1;
         if (consecutiveFailures > HTTP_RETRY_MAX) {
-          if (!closed && !completed) {
+          if (!closed) {
             emit({
               stage: 'error',
+              peerConnected: false,
               errorMessage: 'Unable to reach share relay server. Please try again.',
             });
             closeAll(false);
@@ -422,7 +770,7 @@ export function startQrEpisodeSender(
         nextDelay = 700;
       }
 
-      if (!closed && !completed) {
+      if (!closed) {
         httpPollTimer = setTimeout(() => {
           void pollOnce();
         }, nextDelay);
@@ -436,41 +784,123 @@ export function startQrEpisodeSender(
     }, 30);
   };
 
-  const initHttpSession = async () => {
+  const initDirectP2pOfferQr = async (): Promise<boolean> => {
+    if (closed || typeof RTCPeerConnection === 'undefined') return false;
+    try {
+      cleanupPeer();
+      const localCode = generateQrShareCode(6);
+      const peer = new RTCPeerConnection(RTC_CONFIG);
+      pc = peer;
+
+      const channel = peer.createDataChannel('sora-video', { ordered: true });
+      channel.binaryType = 'arraybuffer';
+      dc = channel;
+
+      channel.onopen = () => {
+        if (closed) return;
+        peerConnected = true;
+        peerLeft = false;
+        transportMode = 'p2p_offline';
+        emit({
+          stage: 'paired',
+          peerConnected: true,
+          transport: 'p2p',
+          p2pOfflineMode: true,
+        });
+      };
+
+      channel.onclose = () => {
+        if (closed || !peerConnected) return;
+        peerConnected = false;
+        peerLeft = true;
+        emit({
+          stage: 'error',
+          peerConnected: false,
+          errorMessage: 'Receiver disconnected.',
+        });
+      };
+
+      channel.onmessage = (ev) => {
+        if (closed || typeof ev.data !== 'string') return;
+        try {
+          const msg = JSON.parse(ev.data) as Record<string, unknown>;
+          handleControlMessage(msg);
+        } catch {
+          // ignore
+        }
+      };
+
+      const candPromise = gatherInitialIceCandidates(peer, 1100);
+      const offer = await peer.createOffer();
+      await peer.setLocalDescription(offer);
+      const candidates = await candPromise;
+      if (closed) return false;
+
+      const sdp = (peer.localDescription && peer.localDescription.sdp) || offer.sdp || '';
+      const token = encodeDirectP2pQrPayload({
+        v: 1,
+        t: 'o',
+        c: localCode,
+        s: sdp,
+        k: candidates,
+      });
+
+      shareCode = localCode;
+      qrPayload = token;
+      p2pOfflineMode = true;
+      transportMode = 'p2p_offline';
+      emit({
+        stage: 'waiting_peer',
+        peerConnected: false,
+        qrPayload: token,
+        p2pOfflineMode: true,
+        percent: 0,
+      });
+      return true;
+    } catch {
+      cleanupPeer();
+      return false;
+    }
+  };
+
+  const initHttpOrFallbackSession = async () => {
     if (closed || httpInitStarted || shareCode) return;
     httpInitStarted = true;
     transportMode = 'http';
-    try {
-      const res = await fetch('/api/share/create', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-        cache: 'no-store',
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const data = (await res.json()) as { ok?: boolean; code?: string; token?: string; error?: string };
-      if (!data.ok || !data.code || !data.token) {
-        throw new Error(data.error || 'Could not create QR share room.');
-      }
+
+    const relayCandidates = buildCandidateRelayBases(options?.fallbackRelayOrigin);
+    let lastError = 'Unable to connect to share relay.';
+
+    for (let i = 0; i < relayCandidates.length; i += 1) {
       if (closed) return;
-      shareCode = String(data.code);
-      participantToken = String(data.token);
-      emit({ stage: 'waiting_peer', percent: 0 });
-      startHttpPolling();
-    } catch (err) {
-      if (!closed && !completed) {
-        emit({
-          stage: 'error',
-          errorMessage: err instanceof Error ? err.message : 'Unable to connect to share relay.',
-        });
+      const base = relayCandidates[i];
+      const result = await createRoomOnRelayBase(base);
+      if (result.ok) {
+        if (closed) return;
+        activeRelayBase = base;
+        shareCode = result.code;
+        participantToken = result.token;
+        qrPayload = buildQrShareUrl(getPublicPageOrigin(), shareCode, activeRelayBase || null);
+        emit({ stage: 'waiting_peer', peerConnected: false, percent: 0 });
+        startHttpPolling();
+        return;
       }
+      lastError = result.message;
+    }
+
+    // All server relays unreachable / 402: seamlessly generate Direct Offline P2P Offer QR
+    const p2pStarted = await initDirectP2pOfferQr();
+    if (!p2pStarted && !closed) {
+      emit({
+        stage: 'error',
+        peerConnected: false,
+        errorMessage: lastError,
+      });
     }
   };
 
   const switchToHttpTransport = () => {
-    if (closed || completed) return;
+    if (closed || transportMode === 'p2p_offline') return;
     clearWsTimers();
     if (ws) {
       ws.onopen = null;
@@ -488,33 +918,38 @@ export function startQrEpisodeSender(
     if (shareCode && participantToken) {
       startHttpPolling();
     } else {
-      void initHttpSession();
+      void initHttpOrFallbackSession();
     }
   };
 
-  const beginStreaming = async (transport: ShareTransferTransport) => {
-    if (closed || transferStarted) return;
-    transferStarted = true;
-    activeTransport = transport;
-    if (handshakeTimer) {
-      clearTimeout(handshakeTimer);
-      handshakeTimer = null;
+  const sendEpisode = async (episode: OfflineEpisodeRecord): Promise<void> => {
+    if (closed) {
+      throw new Error('Share session was closed.');
     }
+    if (!peerConnected || peerLeft) {
+      throw new Error('Receiver must scan the QR code before videos can be sent.');
+    }
+    if (transferInFlight) {
+      throw new Error('Another video is already being sent. Please wait for it to finish.');
+    }
+
+    transferInFlight = true;
+    sendingEpisode = episode;
+    const transferId = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    activeTransferId = transferId;
+
+    const useP2p = Boolean(dc && dc.readyState === 'open');
+    const transport: ShareTransferTransport = useP2p ? 'p2p' : 'relay';
+    let totalTransferBytes = episode.totalBytes || 1;
+    let lastSpeedSampleAt = Date.now();
+    let lastSpeedSampleBytes = 0;
+    currentSpeed = 0;
 
     try {
       const { descriptors, totalBytes } = await listEpisodeAssetDescriptors(episode.id);
-      if (closed) return;
+      if (closed || peerLeft) throw new Error('Share session ended.');
       if (descriptors.length === 0) {
-        await sendControlJson({
-          type: 'share:error',
-          message: 'No offline video segments were found on this device.',
-        });
-        emit({
-          stage: 'error',
-          percent: 0,
-          errorMessage: 'No offline video segments were found for this episode.',
-        });
-        return;
+        throw new Error('No offline video segments were found on this device.');
       }
 
       totalTransferBytes = totalBytes > 0 ? totalBytes : episode.totalBytes || 1;
@@ -526,10 +961,16 @@ export function startQrEpisodeSender(
           defaultSegMimeType = probe.mimeType;
         }
       }
-      if (closed) return;
+      if (closed || peerLeft) throw new Error('Share session ended.');
+
+      const ackPromise = new Promise<void>((resolve, reject) => {
+        activeTransferResolve = resolve;
+        activeTransferReject = reject;
+      });
 
       const metaMsg: ShareMetaMessage = {
         type: 'share:meta',
+        transferId,
         transport,
         episode: {
           ...episode,
@@ -542,17 +983,16 @@ export function startQrEpisodeSender(
       await sendControlJson(metaMsg as unknown as Record<string, unknown>);
 
       let sentBytes = 0;
-      lastSpeedSampleAt = Date.now();
-      lastSpeedSampleBytes = 0;
-      currentSpeed = 0;
-
       emit({
         stage: 'transferring',
         transport,
+        peerConnected: true,
+        sendingEpisodeId: episode.id,
         percent: 0,
         transferredBytes: 0,
         totalBytes: totalTransferBytes,
         speedBytesPerSec: 0,
+        episode,
       });
 
       let lastUiEmitAt = 0;
@@ -560,7 +1000,7 @@ export function startQrEpisodeSender(
       let httpBatchBytes = 0;
 
       const flushHttpBatch = async () => {
-        if (httpBatch.length === 0 || closed) return;
+        if (httpBatch.length === 0 || closed || peerLeft) return;
         const batch = httpBatch.slice();
         const bytesInBatch = httpBatchBytes;
         httpBatch = [];
@@ -568,11 +1008,12 @@ export function startQrEpisodeSender(
 
         await jsonSendChain;
         const res = await postShareMessages(
+          activeRelayBase,
           shareCode,
           'sender',
           participantToken,
           batch,
-          isCancelled
+          () => closed || peerLeft
         );
         if (!res.ok) {
           throw new Error(res.error || 'Share transfer interrupted.');
@@ -592,18 +1033,21 @@ export function startQrEpisodeSender(
         emit({
           stage: 'transferring',
           transport,
+          peerConnected: true,
+          sendingEpisodeId: episode.id,
           percent: pct,
           transferredBytes: sentBytes,
           totalBytes: totalTransferBytes,
           speedBytesPerSec: currentSpeed,
+          episode,
         });
       };
 
       for (let i = 0; i < descriptors.length; i += 1) {
-        if (closed) return;
+        if (closed || peerLeft) throw new Error('Share session ended.');
         const desc = descriptors[i];
         const seg = await getOfflineVideoSegment(episode.id, desc.kind, desc.index);
-        if (closed) return;
+        if (closed || peerLeft) throw new Error('Share session ended.');
         if (!seg || seg.data.byteLength <= 0) {
           throw new Error(`Missing stored segment ${desc.kind}/${desc.index}`);
         }
@@ -612,7 +1056,7 @@ export function startQrEpisodeSender(
         const fullView = new Uint8Array(seg.data);
 
         for (let offset = 0; offset < totalAssetLen; offset += QR_SHARE_CHUNK_BYTES) {
-          if (closed) return;
+          if (closed || peerLeft) throw new Error('Share session ended.');
           const end = Math.min(offset + QR_SHARE_CHUNK_BYTES, totalAssetLen);
           const slice = fullView.subarray(offset, end);
           const frameBuffer = encodeShareBinaryFrame({
@@ -623,19 +1067,18 @@ export function startQrEpisodeSender(
             payload: slice,
           });
 
-          if (transport === 'p2p' && dc && dc.readyState === 'open') {
-            await waitForDataChannelDrain(dc, isCancelled);
-            if (closed || !dc || dc.readyState !== 'open') {
+          if (dc && dc.readyState === 'open') {
+            await waitForDataChannelDrain(dc, () => closed || peerLeft);
+            if (closed || peerLeft || !dc || dc.readyState !== 'open') {
               throw new Error('Peer connection closed during transfer.');
             }
             dc.send(frameBuffer);
           } else if (transportMode === 'ws' && ws && ws.readyState === WebSocket.OPEN) {
-            await waitForWsDrain(ws, isCancelled);
-            if (closed) return;
+            await waitForWsDrain(ws, () => closed || peerLeft);
+            if (closed || peerLeft) throw new Error('Share session ended.');
             if (ws && ws.readyState === WebSocket.OPEN) {
               ws.send(frameBuffer);
             } else {
-              // Seamless mid-stream fallback to HTTP if WS dropped during waitForWsDrain
               httpBatch.push({ kind: 'bin', data: uint8ToBase64(new Uint8Array(frameBuffer)) });
               httpBatchBytes += slice.byteLength;
               if (httpBatch.length >= HTTP_BATCH_MAX_FRAMES) {
@@ -643,13 +1086,15 @@ export function startQrEpisodeSender(
               }
               continue;
             }
-          } else {
+          } else if (transportMode === 'http' || (shareCode && participantToken)) {
             httpBatch.push({ kind: 'bin', data: uint8ToBase64(new Uint8Array(frameBuffer)) });
             httpBatchBytes += slice.byteLength;
             if (httpBatch.length >= HTTP_BATCH_MAX_FRAMES) {
               await flushHttpBatch();
             }
             continue;
+          } else {
+            throw new Error('Peer connection is not open.');
           }
 
           sentBytes += slice.byteLength;
@@ -668,191 +1113,98 @@ export function startQrEpisodeSender(
             const pct = Math.min(99, Math.round((sentBytes / Math.max(1, totalTransferBytes)) * 99));
             emit({
               stage: 'transferring',
-              transport,
+              transport: dc && dc.readyState === 'open' ? 'p2p' : transport,
+              peerConnected: true,
+              sendingEpisodeId: episode.id,
               percent: pct,
               transferredBytes: sentBytes,
               totalBytes: totalTransferBytes,
               speedBytesPerSec: currentSpeed,
+              episode,
             });
           }
         }
       }
 
-      if (httpBatch.length > 0 && !closed) {
+      if (httpBatch.length > 0 && !closed && !peerLeft) {
         await flushHttpBatch();
       }
 
-      if (!closed) {
-        senderDoneSent = true;
+      if (!closed && !peerLeft) {
         await sendControlJson({
           type: 'share:ack',
           event: 'sender_done',
+          transferId,
           totalAssets: descriptors.length,
           totalBytes: totalTransferBytes,
         });
         emit({
           stage: 'saving',
           transport,
+          peerConnected: true,
+          sendingEpisodeId: episode.id,
           percent: 99,
           transferredBytes: totalTransferBytes,
           totalBytes: totalTransferBytes,
           speedBytesPerSec: currentSpeed,
+          episode,
         });
       }
+
+      await ackPromise;
     } catch (err) {
+      transferInFlight = false;
+      activeTransferId = '';
+      sendingEpisode = null;
+      activeTransferResolve = null;
+      activeTransferReject = null;
       if (closed) return;
       const msg = err instanceof Error ? err.message : 'Failed to send video.';
-      await sendControlJson({ type: 'share:error', message: msg });
+      if (!peerLeft) {
+        void sendControlJson({ type: 'share:error', message: msg });
+      }
       emit({ stage: 'error', errorMessage: msg });
     }
   };
 
-  const startWebRtcOrFallback = () => {
-    if (closed || transferStarted) return;
-    emit({ stage: 'negotiating', percent: 0 });
-
-    const triggerRelayFallback = () => {
-      if (closed || transferStarted) return;
-      cleanupPeer();
-      void beginStreaming('relay');
-    };
-
-    handshakeTimer = setTimeout(triggerRelayFallback, 3500);
-
-    if (typeof RTCPeerConnection === 'undefined') {
-      triggerRelayFallback();
-      return;
+  const acceptDirectP2pAnswer = async (rawScan: string): Promise<void> => {
+    const parsed = decodeDirectP2pQrPayload(rawScan);
+    if (!parsed || parsed.t !== 'a') {
+      throw new Error('Please scan the confirmation QR code shown on the receiving phone.');
     }
-
-    try {
-      const peer = new RTCPeerConnection(RTC_CONFIG);
-      pc = peer;
-
-      const channel = peer.createDataChannel('sora-video', { ordered: true });
-      channel.binaryType = 'arraybuffer';
-      dc = channel;
-
-      channel.onopen = () => {
-        if (!closed && !transferStarted) {
-          void beginStreaming('p2p');
-        }
-      };
-
-      channel.onerror = () => {
-        if (!transferStarted) triggerRelayFallback();
-      };
-
-      peer.onicecandidate = (event) => {
-        if (event.candidate && !closed) {
-          void sendControlJson({
-            type: 'share:signal',
-            signalType: 'candidate',
-            candidate: event.candidate.toJSON(),
-          });
-        }
-      };
-
-      peer.oniceconnectionstatechange = () => {
-        if (
-          !transferStarted &&
-          (peer.iceConnectionState === 'failed' || peer.iceConnectionState === 'disconnected')
-        ) {
-          triggerRelayFallback();
-        }
-      };
-
-      peer
-        .createOffer()
-        .then((offer) => peer.setLocalDescription(offer).then(() => offer))
-        .then((offer) => {
-          if (closed) return;
-          void sendControlJson({
-            type: 'share:signal',
-            signalType: 'offer',
-            sdp: offer,
-          });
-        })
-        .catch(() => {
-          triggerRelayFallback();
-        });
-    } catch {
-      triggerRelayFallback();
+    if (!pc) {
+      throw new Error('Direct pairing session expired. Generate a new QR code.');
+    }
+    await pc.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp: parsed.s }));
+    for (let i = 0; i < parsed.k.length; i += 1) {
+      await pc
+        .addIceCandidate(
+          new RTCIceCandidate({ candidate: parsed.k[i], sdpMid: '0', sdpMLineIndex: 0 })
+        )
+        .catch(() => {});
     }
   };
 
-  function handleControlMessage(msg: Record<string, unknown>) {
-    if (closed) return;
-    const type = String(msg.type || '');
-    if (type === 'share:pong') return;
-
-    if (type === 'share:created') {
-      shareCode = String(msg.code || '');
-      if (msg.token) participantToken = String(msg.token);
-      emit({ stage: 'waiting_peer', percent: 0 });
-      return;
-    }
-
-    if (type === 'share:peer_joined') {
-      startWebRtcOrFallback();
-      return;
-    }
-
-    if (type === 'share:signal' && pc && !transferStarted) {
-      const signalType = String(msg.signalType || '');
-      if (signalType === 'answer' && msg.sdp) {
-        void pc
-          .setRemoteDescription(new RTCSessionDescription(msg.sdp as RTCSessionDescriptionInit))
-          .catch(() => {});
-      } else if (signalType === 'candidate' && msg.candidate) {
-        void pc.addIceCandidate(new RTCIceCandidate(msg.candidate as RTCIceCandidateInit)).catch(() => {});
-      }
-      return;
-    }
-
-    if (type === 'share:complete') {
-      completed = true;
-      emit({
-        stage: 'complete',
-        percent: 100,
-        transferredBytes: totalTransferBytes,
-        totalBytes: totalTransferBytes,
-      });
-      closeAll(false);
-      return;
-    }
-
-    if (type === 'share:peer_left') {
-      if (!completed) {
-        emit({
-          stage: 'error',
-          errorMessage: senderDoneSent
-            ? 'Receiver disconnected before saving finished.'
-            : 'Receiver closed the connection.',
-        });
-      }
-      return;
-    }
-
-    if (type === 'share:error') {
-      emit({
-        stage: 'error',
-        errorMessage: String(msg.message || 'Share error occurred.'),
-      });
-    }
-  }
-
-  emit({ stage: 'connecting', percent: 0 });
+  emit({ stage: 'connecting', peerConnected: false, percent: 0 });
 
   if (typeof WebSocket === 'undefined') {
-    void initHttpSession();
-    return { close: () => closeAll(true) };
+    void initHttpOrFallbackSession();
+    return {
+      close: () => closeAll(true),
+      sendEpisode,
+      acceptDirectP2pAnswer,
+    };
   }
 
   try {
     ws = new WebSocket(buildShareWebSocketUrl());
   } catch {
-    void initHttpSession();
-    return { close: () => closeAll(true) };
+    void initHttpOrFallbackSession();
+    return {
+      close: () => closeAll(true),
+      sendEpisode,
+      acceptDirectP2pAnswer,
+    };
   }
 
   wsConnectTimer = setTimeout(() => {
@@ -866,7 +1218,7 @@ export function startQrEpisodeSender(
       clearTimeout(wsConnectTimer);
       wsConnectTimer = null;
     }
-    if (closed || !ws || transportMode === 'http') {
+    if (closed || !ws || transportMode === 'http' || transportMode === 'p2p_offline') {
       try {
         if (ws) ws.close();
       } catch {
@@ -895,38 +1247,66 @@ export function startQrEpisodeSender(
   };
 
   ws.onerror = () => {
-    if (!closed && !completed) {
+    if (!closed && transportMode !== 'p2p_offline') {
       switchToHttpTransport();
     }
   };
 
   ws.onclose = () => {
-    if (!closed && !completed) {
+    if (!closed && transportMode !== 'p2p_offline') {
       switchToHttpTransport();
     }
   };
 
   return {
     close: () => closeAll(true),
+    sendEpisode,
+    acceptDirectP2pAnswer,
   };
 }
 
 /**
- * Joins an active QR share code as receiver, accepts chunks via WebRTC DataChannel,
- * /ws/share binary relay, or automatic /api/share/* HTTP relay fallback,
- * flushes segments progressively to disk, and saves the complete episode.
+ * Legacy single-episode helper kept for compatibility; opens a scan-first paired session
+ * and begins sending the given episode as soon as the receiver scans and joins.
  */
-export function startQrEpisodeReceiver(
-  rawCode: string,
+export function startQrEpisodeSender(
+  episode: OfflineEpisodeRecord,
   onProgress: (state: ShareTransferProgress) => void
 ): QrShareController {
-  const code = normalizeQrShareCode(rawCode);
+  let triggered = false;
+  const session = startQrPairSenderSession((next) => {
+    onProgress(next);
+    if (next.stage === 'paired' && !triggered) {
+      triggered = true;
+      void session.sendEpisode(episode);
+    }
+  });
+  return { close: () => session.close() };
+}
+
+/**
+ * Joins a sender's QR code or Direct P2P offer QR as receiver, confirms pairing (`stage: 'paired'`),
+ * and accepts one or multiple sequential episodes saved cleanly to IndexedDB.
+ */
+export function startQrEpisodeReceiver(
+  rawInputOrCode: string,
+  onProgress: (state: ShareTransferProgress) => void,
+  onEpisodeSaved?: (episode: OfflineEpisodeRecord) => Promise<void> | void
+): QrShareController {
+  const parsedInput = parseQrShareInput(rawInputOrCode);
+  const code =
+    parsedInput?.kind === 'room'
+      ? parsedInput.code
+      : parsedInput?.kind === 'p2p'
+      ? parsedInput.payload.c
+      : normalizeQrShareCode(rawInputOrCode);
+  const relayOrigin = parsedInput?.kind === 'room' ? parsedInput.relayOrigin || '' : '';
+
   let closed = false;
-  let completed = false;
   let ws: WebSocket | null = null;
   let wsConnectTimer: ReturnType<typeof setTimeout> | null = null;
   let wsPingTimer: ReturnType<typeof setInterval> | null = null;
-  let transportMode: 'connecting' | 'ws' | 'http' = 'connecting';
+  let transportMode: 'connecting' | 'ws' | 'http' | 'p2p_offline' = 'connecting';
   let httpPollTimer: ReturnType<typeof setTimeout> | null = null;
   let httpPollingActive = false;
   let httpInitStarted = false;
@@ -936,11 +1316,14 @@ export function startQrEpisodeReceiver(
   let pc: RTCPeerConnection | null = null;
   let dc: RTCDataChannel | null = null;
 
+  let peerConnected = false;
   let activeTransport: ShareTransferTransport | null = null;
+  let activeTransferId = '';
   let episodeMeta: OfflineEpisodeRecord | null = null;
   let expectedAssets = 0;
   let expectedBytes = 0;
   let defaultSegMimeType = 'video/mp2t';
+  const receivedEpisodeIds: string[] = [];
 
   let receivedBytes = 0;
   let receivedAssetsCount = 0;
@@ -971,16 +1354,36 @@ export function startQrEpisodeReceiver(
   const emit = (partial: Partial<ShareTransferProgress>) => {
     if (closed) return;
     onProgress({
-      stage: partial.stage || 'connecting',
+      stage: partial.stage || (peerConnected ? 'paired' : 'connecting'),
       code,
+      relayOrigin: relayOrigin || undefined,
+      qrPayload: partial.qrPayload,
+      p2pOfflineMode: partial.p2pOfflineMode,
+      peerConnected: partial.peerConnected !== undefined ? partial.peerConnected : peerConnected,
       transport: partial.transport !== undefined ? partial.transport : activeTransport,
+      sendingEpisodeId: episodeMeta ? episodeMeta.id : null,
+      sentEpisodeIds: receivedEpisodeIds.slice(),
       percent: partial.percent ?? 0,
       transferredBytes: partial.transferredBytes ?? receivedBytes,
       totalBytes: partial.totalBytes ?? expectedBytes,
       speedBytesPerSec: partial.speedBytesPerSec ?? currentSpeed,
-      episode: episodeMeta || undefined,
+      episode: partial.episode !== undefined ? partial.episode : episodeMeta || undefined,
       errorMessage: partial.errorMessage,
     });
+  };
+
+  const resetTransferState = () => {
+    partialMap.clear();
+    pendingWriteSegments = [];
+    pendingWriteBytes = 0;
+    receivedBytes = 0;
+    receivedAssetsCount = 0;
+    senderDeclaredDone = false;
+    finalizing = false;
+    lastSpeedSampleAt = Date.now();
+    lastSpeedSampleBytes = 0;
+    currentSpeed = 0;
+    lastUiEmitAt = 0;
   };
 
   const clearWsTimers = () => {
@@ -1036,12 +1439,18 @@ export function startQrEpisodeReceiver(
       ws = null;
     }
     if (leaveRoom && code && participantToken) {
-      sendLeaveBeacon(code, 'receiver', participantToken);
+      sendLeaveBeacon(relayOrigin, code, 'receiver', participantToken);
     }
   };
 
   const sendControlJson = (payload: Record<string, unknown>): Promise<void> => {
     if (closed) return Promise.resolve();
+    if (transportMode === 'p2p_offline') {
+      if (dc && dc.readyState === 'open') {
+        dc.send(JSON.stringify(payload));
+      }
+      return Promise.resolve();
+    }
     if (transportMode === 'ws' && ws && ws.readyState === WebSocket.OPEN) {
       sendWsJson(ws, payload);
       return Promise.resolve();
@@ -1053,6 +1462,7 @@ export function startQrEpisodeReceiver(
     jsonSendChain = jsonSendChain.then(async () => {
       if (closed) return;
       await postShareMessages(
+        relayOrigin,
         code,
         'receiver',
         targetToken,
@@ -1078,7 +1488,7 @@ export function startQrEpisodeReceiver(
   };
 
   const maybeFinalizeEpisode = () => {
-    if (closed || finalizing || completed || !episodeMeta) return;
+    if (closed || finalizing || !episodeMeta) return;
     if (expectedAssets <= 0) return;
     const allAssetsReceived =
       receivedAssetsCount >= expectedAssets || (senderDeclaredDone && partialMap.size === 0);
@@ -1086,33 +1496,48 @@ export function startQrEpisodeReceiver(
 
     finalizing = true;
     const targetEpisode = episodeMeta;
+    const transferId = activeTransferId;
+    const finalBytes = Math.max(expectedBytes, receivedBytes);
     flushPendingSegments(true);
     emit({
       stage: 'saving',
       percent: 99,
       transferredBytes: receivedBytes,
-      totalBytes: Math.max(expectedBytes, receivedBytes),
+      totalBytes: finalBytes,
+      episode: targetEpisode,
     });
 
     writeChain = writeChain
       .then(async () => {
         if (closed) return;
-        await saveReceivedOfflineEpisode({
+        const savedRecord: OfflineEpisodeRecord = {
           ...targetEpisode,
-          totalBytes: Math.max(expectedBytes, receivedBytes),
-        });
-        completed = true;
+          totalBytes: finalBytes,
+        };
+        await saveReceivedOfflineEpisode(savedRecord);
+        if (receivedEpisodeIds.indexOf(savedRecord.id) === -1) {
+          receivedEpisodeIds.push(savedRecord.id);
+        }
         await sendControlJson({
           type: 'share:complete',
+          transferId,
           receivedBytes,
         });
+        if (onEpisodeSaved) {
+          await onEpisodeSaved(savedRecord);
+        }
+        episodeMeta = null;
+        activeTransferId = '';
+        resetTransferState();
+        // Return cleanly to paired idle state so the sender can immediately send more videos
         emit({
-          stage: 'complete',
+          stage: 'paired',
+          peerConnected: true,
           percent: 100,
-          transferredBytes: Math.max(expectedBytes, receivedBytes),
-          totalBytes: Math.max(expectedBytes, receivedBytes),
+          transferredBytes: finalBytes,
+          totalBytes: finalBytes,
+          episode: savedRecord,
         });
-        closeAll(false);
       })
       .catch((err) => {
         finalizing = false;
@@ -1123,7 +1548,7 @@ export function startQrEpisodeReceiver(
   };
 
   const handleBinaryFrameBuffer = (arrayBuffer: ArrayBuffer, transport: ShareTransferTransport) => {
-    if (closed || completed || !episodeMeta) return;
+    if (closed || !episodeMeta) return;
     activeTransport = transport;
     const frame = decodeShareBinaryFrame(arrayBuffer);
     if (!frame) return;
@@ -1198,7 +1623,9 @@ export function startQrEpisodeReceiver(
 
     if (type === 'share:joined') {
       if (msg.token) participantToken = String(msg.token);
-      emit({ stage: 'negotiating', percent: 0 });
+      peerConnected = true;
+      activeTransport = 'relay';
+      emit({ stage: 'paired', peerConnected: true, percent: 0 });
       return;
     }
 
@@ -1222,8 +1649,20 @@ export function startQrEpisodeReceiver(
               const channel = dcEv.channel;
               channel.binaryType = 'arraybuffer';
               dc = channel;
+              channel.onopen = () => {
+                if (!closed && !episodeMeta) {
+                  activeTransport = 'p2p';
+                  emit({ stage: 'paired', transport: 'p2p', peerConnected: true });
+                }
+              };
               channel.onmessage = (binEv) => {
-                if (binEv.data instanceof ArrayBuffer) {
+                if (typeof binEv.data === 'string') {
+                  try {
+                    handleControlMessage(JSON.parse(binEv.data) as Record<string, unknown>);
+                  } catch {
+                    // ignore
+                  }
+                } else if (binEv.data instanceof ArrayBuffer) {
                   handleBinaryFrameBuffer(binEv.data, 'p2p');
                 } else if (typeof Blob !== 'undefined' && binEv.data instanceof Blob) {
                   void binEv.data.arrayBuffer().then((buf) => handleBinaryFrameBuffer(buf, 'p2p'));
@@ -1247,13 +1686,15 @@ export function startQrEpisodeReceiver(
               }
             })
             .catch(() => {
-              // Relay fallback handles transfer automatically if P2P negotiation fails
+              // Relay fallback handles transfer cleanly
             });
         } catch {
-          // Relay fallback handles transfer automatically
+          // Relay fallback handles transfer cleanly
         }
       } else if (signalType === 'candidate' && msg.candidate && pc) {
-        void pc.addIceCandidate(new RTCIceCandidate(msg.candidate as RTCIceCandidateInit)).catch(() => {});
+        void pc
+          .addIceCandidate(new RTCIceCandidate(msg.candidate as RTCIceCandidateInit))
+          .catch(() => {});
       }
       return;
     }
@@ -1264,19 +1705,20 @@ export function startQrEpisodeReceiver(
         emit({ stage: 'error', errorMessage: 'Invalid episode metadata received.' });
         return;
       }
+      resetTransferState();
+      activeTransferId = typeof msg.transferId === 'string' ? msg.transferId : '';
       episodeMeta = incomingEp;
       expectedAssets = Number(msg.totalAssets || incomingEp.segmentCount || 1);
       expectedBytes = Number(msg.totalBytes || incomingEp.totalBytes || 1);
       defaultSegMimeType = String(msg.defaultSegMimeType || 'video/mp2t');
       activeTransport = (msg.transport as ShareTransferTransport) || 'relay';
-      lastSpeedSampleAt = Date.now();
-      lastSpeedSampleBytes = 0;
       emit({
         stage: 'transferring',
         transport: activeTransport,
         percent: 0,
         transferredBytes: 0,
         totalBytes: expectedBytes,
+        episode: incomingEp,
       });
       return;
     }
@@ -1288,12 +1730,12 @@ export function startQrEpisodeReceiver(
     }
 
     if (type === 'share:peer_left') {
-      if (!completed && !finalizing) {
-        emit({
-          stage: 'error',
-          errorMessage: 'Sender stopped sharing before transfer finished.',
-        });
-      }
+      peerConnected = false;
+      emit({
+        stage: 'error',
+        peerConnected: false,
+        errorMessage: 'Sender closed the sharing session.',
+      });
       return;
     }
 
@@ -1302,7 +1744,6 @@ export function startQrEpisodeReceiver(
         stage: 'error',
         errorMessage: String(msg.message || 'Transfer failed.'),
       });
-      closeAll(false);
     }
   }
 
@@ -1312,19 +1753,19 @@ export function startQrEpisodeReceiver(
     let consecutiveFailures = 0;
 
     const pollOnce = async () => {
-      if (closed || completed) {
+      if (closed) {
         httpPollingActive = false;
         return;
       }
       let nextDelay = HTTP_IDLE_POLL_MS;
       try {
-        const url =
+        const path =
           `/api/share/poll?code=${encodeURIComponent(code)}` +
           `&role=receiver&token=${encodeURIComponent(participantToken)}` +
           `&after=${lastPollSeq}`;
-        const res = await fetch(url, { cache: 'no-store' });
+        const res = await fetch(buildApiUrl(relayOrigin, path), { cache: 'no-store' });
         if (res.status === 404 || res.status === 403) {
-          if (!closed && !completed && !finalizing) {
+          if (!closed && !finalizing) {
             let errMsg = 'Share session expired or sender closed the QR screen.';
             try {
               const errBody = (await res.json()) as { error?: string };
@@ -1332,7 +1773,7 @@ export function startQrEpisodeReceiver(
             } catch {
               // ignore
             }
-            emit({ stage: 'error', errorMessage: errMsg });
+            emit({ stage: 'error', peerConnected: false, errorMessage: errMsg });
             closeAll(false);
           }
           httpPollingActive = false;
@@ -1369,9 +1810,10 @@ export function startQrEpisodeReceiver(
       } catch {
         consecutiveFailures += 1;
         if (consecutiveFailures > HTTP_RETRY_MAX) {
-          if (!closed && !completed && !finalizing) {
+          if (!closed && !finalizing) {
             emit({
               stage: 'error',
+              peerConnected: false,
               errorMessage: 'Unable to reach sender over share relay.',
             });
             closeAll(false);
@@ -1382,7 +1824,7 @@ export function startQrEpisodeReceiver(
         nextDelay = 700;
       }
 
-      if (!closed && !completed) {
+      if (!closed) {
         httpPollTimer = setTimeout(() => {
           void pollOnce();
         }, nextDelay);
@@ -1401,7 +1843,7 @@ export function startQrEpisodeReceiver(
     httpInitStarted = true;
     transportMode = 'http';
     try {
-      const res = await fetch('/api/share/join', {
+      const res = await fetch(buildApiUrl(relayOrigin, '/api/share/join'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code }),
@@ -1416,6 +1858,7 @@ export function startQrEpisodeReceiver(
       if (!res.ok || !data.ok || !data.token) {
         emit({
           stage: 'error',
+          peerConnected: false,
           errorMessage: data.error || 'Share session expired or sender closed the QR screen.',
         });
         closeAll(false);
@@ -1423,12 +1866,15 @@ export function startQrEpisodeReceiver(
       }
       if (closed) return;
       participantToken = String(data.token);
-      emit({ stage: 'negotiating', percent: 0 });
+      peerConnected = true;
+      activeTransport = 'relay';
+      emit({ stage: 'paired', peerConnected: true, percent: 0 });
       startHttpPolling();
     } catch {
-      if (!closed && !completed) {
+      if (!closed) {
         emit({
           stage: 'error',
+          peerConnected: false,
           errorMessage: 'Unable to connect to sender.',
         });
       }
@@ -1436,7 +1882,7 @@ export function startQrEpisodeReceiver(
   };
 
   const switchToHttpTransport = () => {
-    if (closed || completed || finalizing) return;
+    if (closed || finalizing || transportMode === 'p2p_offline') return;
     clearWsTimers();
     if (ws) {
       ws.onopen = null;
@@ -1458,12 +1904,112 @@ export function startQrEpisodeReceiver(
     }
   };
 
+  // Direct Offline P2P QR Offer flow (when sender had HTTP 402 / offline fallback)
+  if (parsedInput?.kind === 'p2p' && parsedInput.payload.t === 'o') {
+    const offerPayload = parsedInput.payload;
+    transportMode = 'p2p_offline';
+    emit({ stage: 'connecting', peerConnected: false, p2pOfflineMode: true });
+
+    if (typeof RTCPeerConnection === 'undefined') {
+      emit({
+        stage: 'error',
+        errorMessage: 'Direct P2P WebRTC is not supported in this browser.',
+      });
+      return { close: () => closeAll(false) };
+    }
+
+    const peer = new RTCPeerConnection(RTC_CONFIG);
+    pc = peer;
+    peer.ondatachannel = (dcEv) => {
+      const channel = dcEv.channel;
+      channel.binaryType = 'arraybuffer';
+      dc = channel;
+      channel.onopen = () => {
+        if (closed) return;
+        peerConnected = true;
+        activeTransport = 'p2p';
+        emit({
+          stage: 'paired',
+          peerConnected: true,
+          transport: 'p2p',
+          p2pOfflineMode: true,
+          qrPayload: undefined,
+        });
+      };
+      channel.onclose = () => {
+        if (closed || !peerConnected) return;
+        peerConnected = false;
+        emit({
+          stage: 'error',
+          peerConnected: false,
+          errorMessage: 'Sender closed the connection.',
+        });
+      };
+      channel.onmessage = (binEv) => {
+        if (typeof binEv.data === 'string') {
+          try {
+            handleControlMessage(JSON.parse(binEv.data) as Record<string, unknown>);
+          } catch {
+            // ignore
+          }
+        } else if (binEv.data instanceof ArrayBuffer) {
+          handleBinaryFrameBuffer(binEv.data, 'p2p');
+        } else if (typeof Blob !== 'undefined' && binEv.data instanceof Blob) {
+          void binEv.data.arrayBuffer().then((buf) => handleBinaryFrameBuffer(buf, 'p2p'));
+        }
+      };
+    };
+
+    const candPromise = gatherInitialIceCandidates(peer, 1100);
+    void peer
+      .setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: offerPayload.s }))
+      .then(async () => {
+        for (let i = 0; i < offerPayload.k.length; i += 1) {
+          await peer
+            .addIceCandidate(
+              new RTCIceCandidate({ candidate: offerPayload.k[i], sdpMid: '0', sdpMLineIndex: 0 })
+            )
+            .catch(() => {});
+        }
+        const answer = await peer.createAnswer();
+        await peer.setLocalDescription(answer);
+        const candidates = await candPromise;
+        if (closed) return;
+        const answerSdp = (peer.localDescription && peer.localDescription.sdp) || answer.sdp || '';
+        const answerQr = encodeDirectP2pQrPayload({
+          v: 1,
+          t: 'a',
+          c: offerPayload.c,
+          s: answerSdp,
+          k: candidates,
+        });
+        emit({
+          stage: 'waiting_peer',
+          peerConnected: false,
+          p2pOfflineMode: true,
+          qrPayload: answerQr,
+        });
+      })
+      .catch((err) => {
+        if (!closed) {
+          emit({
+            stage: 'error',
+            errorMessage: err instanceof Error ? err.message : 'Failed to accept P2P QR offer.',
+          });
+        }
+      });
+
+    return {
+      close: () => closeAll(false),
+    };
+  }
+
   if (!code) {
-    emit({ stage: 'error', errorMessage: 'Invalid QR code.' });
+    emit({ stage: 'error', peerConnected: false, errorMessage: 'Invalid QR code.' });
     return { close: () => closeAll(false) };
   }
 
-  emit({ stage: 'connecting', percent: 0 });
+  emit({ stage: 'connecting', peerConnected: false, percent: 0 });
 
   if (typeof WebSocket === 'undefined') {
     void initHttpSession();
@@ -1471,7 +2017,7 @@ export function startQrEpisodeReceiver(
   }
 
   try {
-    ws = new WebSocket(buildShareWebSocketUrl());
+    ws = new WebSocket(buildShareWebSocketUrl(undefined, relayOrigin || null));
     ws.binaryType = 'arraybuffer';
   } catch {
     void initHttpSession();
@@ -1528,13 +2074,13 @@ export function startQrEpisodeReceiver(
   };
 
   ws.onerror = () => {
-    if (!closed && !completed && !finalizing) {
+    if (!closed && !finalizing) {
       switchToHttpTransport();
     }
   };
 
   ws.onclose = () => {
-    if (!closed && !completed && !finalizing) {
+    if (!closed && !finalizing) {
       switchToHttpTransport();
     }
   };

@@ -26,6 +26,7 @@ import {
   uint8ToBase64,
 } from './src/utils/qrVideoShareLogic.ts';
 import {
+  canRelaySharePayload,
   createShareRoom,
   deleteShareRoom,
   drainShareInbox,
@@ -1154,12 +1155,27 @@ async function startServer() {
   });
 
   // ── Hybrid HTTP QR Video Share Relay & Signaling (works when WS proxies reject upgrade) ──
-  app.post('/api/share/create', (_req, res) => {
+  app.use('/api/share', (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  const handleShareCreateRequest = (_req: express.Request, res: express.Response) => {
     const room = createShareRoom();
     getOrCreateRoomSockets(room.code);
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, code: room.code, token: room.senderToken });
-  });
+  };
+
+  app.post('/api/share/create', handleShareCreateRequest);
+  app.get('/api/share/create', handleShareCreateRequest);
 
   app.post('/api/share/join', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -1212,13 +1228,24 @@ async function startServer() {
       const item = rawMessages[i] as Record<string, unknown> | null;
       if (!item || typeof item !== 'object') continue;
       if (item.kind === 'bin' && typeof item.data === 'string') {
+        const guard = canRelaySharePayload(room, role, 'bin');
+        if (!guard.ok) {
+          res.status(guard.status).json({ ok: false, error: guard.error });
+          return;
+        }
         const pushed = deliverShareBinary(room.code, targetRole, item.data);
         if (!pushed) {
           res.json({ ok: false, queueFull: true, acceptedCount: i });
           return;
         }
       } else if (item.kind === 'json' && item.data && typeof item.data === 'object') {
-        deliverShareJson(room.code, targetRole, item.data as Record<string, unknown>);
+        const payloadData = item.data as Record<string, unknown>;
+        const guard = canRelaySharePayload(room, role, 'json', String(payloadData.type || ''));
+        if (!guard.ok) {
+          res.status(guard.status).json({ ok: false, error: guard.error });
+          return;
+        }
+        deliverShareJson(room.code, targetRole, payloadData);
       }
     }
 
@@ -1321,6 +1348,13 @@ async function startServer() {
 
       if (isBinary) {
         if (!activeMeta) return;
+        const activeRoom = getShareRoom(activeMeta.code);
+        if (!activeRoom) return;
+        const guard = canRelaySharePayload(activeRoom, activeMeta.role, 'bin');
+        if (!guard.ok) {
+          sendJson(ws, { type: 'share:error', message: guard.error });
+          return;
+        }
         const targetRole: SharePeerRole = activeMeta.role === 'sender' ? 'receiver' : 'sender';
         const payloadBuf = Array.isArray(raw) ? Buffer.concat(raw) : raw;
         deliverShareBinary(
@@ -1431,6 +1465,13 @@ async function startServer() {
         type === 'share:complete' ||
         type === 'share:error'
       ) {
+        const activeRoom = getShareRoom(activeMeta.code);
+        if (!activeRoom) return;
+        const guard = canRelaySharePayload(activeRoom, activeMeta.role, 'json', type);
+        if (!guard.ok) {
+          sendJson(ws, { type: 'share:error', message: guard.error });
+          return;
+        }
         deliverShareJson(activeMeta.code, targetRole, msg);
         return;
       }

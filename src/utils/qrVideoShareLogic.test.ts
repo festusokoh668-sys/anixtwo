@@ -3,16 +3,21 @@ import assert from 'node:assert/strict';
 import {
   base64ToUint8,
   buildQrShareUrl,
+  decodeDirectP2pQrPayload,
   decodeShareBinaryFrame,
+  encodeDirectP2pQrPayload,
   encodeShareBinaryFrame,
   generateQrShareCode,
   normalizeQrShareCode,
   parseQrShareCode,
+  parseQrShareInput,
   QR_SHARE_CODE_ALPHABET,
   QR_SHARE_CODE_LENGTH,
+  resolvePublicShareOrigin,
   uint8ToBase64,
 } from './qrVideoShareLogic.ts';
 import {
+  canRelaySharePayload,
   createShareRoom,
   deleteShareRoom,
   drainShareInbox,
@@ -33,7 +38,7 @@ describe('qrVideoShareLogic', () => {
     }
   });
 
-  it('parses QR URLs, sora-share URIs, and raw codes reliably', () => {
+  it('parses QR URLs, sora-share URIs, relay params, and raw codes reliably', () => {
     assert.equal(
       parseQrShareCode('https://sora.example.com/downloads?receive=ab29kq'),
       'AB29KQ'
@@ -42,14 +47,55 @@ describe('qrVideoShareLogic', () => {
     assert.equal(parseQrShareCode('  k9p-4w2 '), 'K9P4W2');
     assert.equal(parseQrShareCode(''), null);
     assert.equal(parseQrShareCode('abc'), null);
+
+    const withRelay = parseQrShareInput(
+      'https://ais-dev-demo.run.app/downloads?receive=AB29KQ&relay=https%3A%2F%2Frelay.example.com'
+    );
+    assert.deepEqual(withRelay, {
+      kind: 'room',
+      code: 'AB29KQ',
+      relayOrigin: 'https://relay.example.com',
+    });
   });
 
-  it('builds normalized QR share URLs', () => {
+  it('normalizes ais-dev hosts to ais-pre in QR share URLs', () => {
     assert.equal(
-      buildQrShareUrl('https://sora.app/', ' ab29kq '),
-      'https://sora.app/downloads?receive=AB29KQ'
+      resolvePublicShareOrigin('https://ais-dev-sample-123.europe-west2.run.app/'),
+      'https://ais-pre-sample-123.europe-west2.run.app'
+    );
+    assert.equal(
+      buildQrShareUrl('https://ais-dev-sample-123.europe-west2.run.app/', ' ab29kq '),
+      'https://ais-pre-sample-123.europe-west2.run.app/downloads?receive=AB29KQ'
+    );
+    assert.equal(
+      buildQrShareUrl('https://sora.app/', 'ab29kq', 'https://relay.sora.app/'),
+      'https://sora.app/downloads?receive=AB29KQ&relay=https%3A%2F%2Frelay.sora.app'
     );
     assert.equal(normalizeQrShareCode('q2-w3-e4'), 'Q2W3E4');
+  });
+
+  it('losslessly round-trips Direct P2P offer and answer QR tokens', () => {
+    const sampleSdp =
+      'v=0\r\no=- 123456 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=ice-ufrag:test\r\na=ice-pwd:supersecretpasswordvalue\r\na=fingerprint:sha-256 AA:BB:CC\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=sctp-port:5000\r\n';
+    const cand = 'candidate:1 1 udp 2122260223 192.168.1.42 54321 typ host generation 0 ufrag test network-cost 10';
+    const token = encodeDirectP2pQrPayload({
+      v: 1,
+      t: 'o',
+      c: 'AB29KQ',
+      s: sampleSdp,
+      k: [cand],
+    });
+    assert.ok(token.startsWith('sora-p2p://'));
+
+    const decoded = decodeDirectP2pQrPayload(token);
+    assert.ok(decoded);
+    assert.equal(decoded.t, 'o');
+    assert.equal(decoded.c, 'AB29KQ');
+    assert.equal(decoded.s, sampleSdp);
+    assert.deepEqual(decoded.k, [cand]);
+
+    const parsedInput = parseQrShareInput(token);
+    assert.equal(parsedInput?.kind, 'p2p');
   });
 
   it('encodes and decodes binary share frames without data loss across all asset kinds', () => {
@@ -92,6 +138,22 @@ describe('qrVideoShareLogic', () => {
 });
 
 describe('qrShareServerStore', () => {
+  it('enforces receiver QR scan before allowing sender video transfer frames', () => {
+    const room = createShareRoom();
+    const metaGuardBefore = canRelaySharePayload(room, 'sender', 'json', 'share:meta');
+    assert.equal(metaGuardBefore.ok, false);
+    if (!metaGuardBefore.ok) assert.equal(metaGuardBefore.status, 409);
+
+    const binGuardBefore = canRelaySharePayload(room, 'sender', 'bin');
+    assert.equal(binGuardBefore.ok, false);
+
+    const joined = joinShareRoom(room.code);
+    assert.equal(joined.ok, true);
+    assert.equal(canRelaySharePayload(room, 'sender', 'json', 'share:meta').ok, true);
+    assert.equal(canRelaySharePayload(room, 'sender', 'bin').ok, true);
+    deleteShareRoom(room.code);
+  });
+
   it('supports create, join, participant verification, ordered inbox drain, and delete', () => {
     const room = createShareRoom();
     assert.ok(room.code.length >= 6);

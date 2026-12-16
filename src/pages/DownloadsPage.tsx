@@ -34,7 +34,7 @@ import {
 } from '../utils/offlineDownloadResumeLogic';
 import { formatOfflineBytes } from '../utils/offlineManifestLogic';
 import { formatEtaDuration } from '../utils/adaptiveNetworkDownloader';
-import { parseQrShareCode } from '../utils/qrVideoShareLogic';
+import { buildQrShareUrl, parseQrShareCode } from '../utils/qrVideoShareLogic';
 
 interface DownloadsPageProps {
   onNavigate: (path: string) => void;
@@ -102,7 +102,7 @@ function resolveEpisodeIdFromQueueItem(id: string, explicitEpisodeId?: string): 
 }
 
 export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps) {
-  const { catalog } = useLibrary();
+  const { catalog, liveSyncState } = useLibrary();
   const {
     isOnline,
     isInstalled,
@@ -150,12 +150,18 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
     if (!searchStr) return;
     const params = new URLSearchParams(searchStr);
     const parsed = parseQrShareCode(params.get('receive'));
+    const relayParam = params.get('relay');
     if (parsed) {
+      const origin =
+        typeof window !== 'undefined' ? window.location.origin : 'https://sora.local';
+      const initialTarget = relayParam
+        ? buildQrShareUrl(origin, parsed, relayParam)
+        : parsed;
       setQrModalState({
         open: true,
         mode: 'receive',
         episode: null,
-        initialCode: parsed,
+        initialCode: initialTarget,
       });
       if (typeof window !== 'undefined' && window.location.search.indexOf('receive=') !== -1) {
         window.history.replaceState(window.history.state, '', '/downloads');
@@ -331,7 +337,7 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                 setQrModalState({
                   open: true,
                   mode: 'send',
-                  episode: offlineEpisodes.length === 1 ? offlineEpisodes[0] : null,
+                  episode: null,
                   initialCode: null,
                 })
               }
@@ -1197,6 +1203,7 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
         episode={qrModalState.episode}
         availableEpisodes={offlineEpisodes}
         initialCode={qrModalState.initialCode}
+        fallbackRelayOrigin={liveSyncState?.mainWebUrl}
         onSelectEpisode={(ep) =>
           setQrModalState((prev) => ({
             ...prev,

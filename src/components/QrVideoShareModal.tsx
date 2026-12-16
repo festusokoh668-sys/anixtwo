@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import jsQR from 'jsqr';
 import {
@@ -8,16 +8,20 @@ import {
   CheckCircle2,
   Copy,
   Film,
+  ImageUp,
   Loader2,
   Play,
   QrCode,
   RefreshCw,
+  Send,
+  Smartphone,
   X,
 } from 'lucide-react';
 import type { OfflineEpisodeRecord } from '../lib/offlineStorage';
 import {
   startQrEpisodeReceiver,
-  startQrEpisodeSender,
+  startQrPairSenderSession,
+  type QrSenderSessionController,
   type QrShareController,
   type ShareTransferProgress,
 } from '../lib/qrVideoTransferClient';
@@ -26,7 +30,7 @@ import { formatOfflineBytes } from '../utils/offlineManifestLogic';
 import {
   buildQrShareUrl,
   normalizeQrShareCode,
-  parseQrShareCode,
+  parseQrShareInput,
 } from '../utils/qrVideoShareLogic';
 
 interface BarcodeDetectorLike {
@@ -39,10 +43,21 @@ export interface QrVideoShareModalProps {
   episode?: OfflineEpisodeRecord | null;
   availableEpisodes?: OfflineEpisodeRecord[];
   initialCode?: string | null;
+  fallbackRelayOrigin?: string | null;
   onClose: () => void;
   onSelectEpisode?: (episode: OfflineEpisodeRecord) => void;
   onReceiveComplete: (episode?: OfflineEpisodeRecord) => Promise<void> | void;
   onWatchOffline?: (episode: OfflineEpisodeRecord) => void;
+}
+
+function decodeQrFromCanvas(canvas: HTMLCanvasElement): string | null {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const res = jsQR(imgData.data, canvas.width, canvas.height, {
+    inversionAttempts: 'attemptBoth',
+  });
+  return res?.data ? res.data : null;
 }
 
 export function QrVideoShareModal({
@@ -51,8 +66,8 @@ export function QrVideoShareModal({
   episode,
   availableEpisodes = [],
   initialCode,
+  fallbackRelayOrigin,
   onClose,
-  onSelectEpisode,
   onReceiveComplete,
   onWatchOffline,
 }: QrVideoShareModalProps) {
@@ -60,16 +75,29 @@ export function QrVideoShareModal({
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
   const [manualCodeInput, setManualCodeInput] = useState('');
+  const [showManualInput, setShowManualInput] = useState(false);
   const [cameraStatus, setCameraStatus] = useState<'idle' | 'starting' | 'scanning' | 'unavailable'>('idle');
   const [cameraError, setCameraError] = useState<string>('');
   const [sessionNonce, setSessionNonce] = useState(0);
+  const [receivedEpisodes, setReceivedEpisodes] = useState<OfflineEpisodeRecord[]>([]);
+  const [senderScanAnswerOpen, setSenderScanAnswerOpen] = useState(false);
+  const [sendActionError, setSendActionError] = useState<string>('');
 
-  const controllerRef = useRef<QrShareController | null>(null);
+  const senderControllerRef = useRef<QrSenderSessionController | null>(null);
+  const receiverControllerRef = useRef<QrShareController | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const scanTimerRef = useRef<number | null>(null);
-  const receiveCompleteHandledRef = useRef(false);
+  const handledAutoInitialRef = useRef<string | null>(null);
+
+  const sortedAvailableEpisodes = useMemo(() => {
+    if (!episode) return availableEpisodes;
+    const pinned = availableEpisodes.filter((ep) => ep.id === episode.id);
+    const others = availableEpisodes.filter((ep) => ep.id !== episode.id);
+    return [...pinned, ...others];
+  }, [availableEpisodes, episode]);
 
   const stopCamera = useCallback(() => {
     if (scanTimerRef.current !== null) {
@@ -95,45 +123,110 @@ export function QrVideoShareModal({
     }
   }, []);
 
-  const stopController = useCallback(() => {
-    if (controllerRef.current) {
-      controllerRef.current.close();
-      controllerRef.current = null;
+  const stopControllers = useCallback(() => {
+    if (senderControllerRef.current) {
+      senderControllerRef.current.close();
+      senderControllerRef.current = null;
+    }
+    if (receiverControllerRef.current) {
+      receiverControllerRef.current.close();
+      receiverControllerRef.current = null;
     }
   }, []);
 
   const handleClose = useCallback(() => {
     stopCamera();
-    stopController();
+    stopControllers();
     setProgress(null);
     setQrDataUrl('');
     setCameraStatus('idle');
     setCameraError('');
     setManualCodeInput('');
-    receiveCompleteHandledRef.current = false;
+    setShowManualInput(false);
+    setReceivedEpisodes([]);
+    setSenderScanAnswerOpen(false);
+    setSendActionError('');
+    handledAutoInitialRef.current = null;
     onClose();
-  }, [onClose, stopCamera, stopController]);
+  }, [onClose, stopCamera, stopControllers]);
 
-  const startReceivingWithCode = useCallback(
+  const startReceivingFromScan = useCallback(
     (rawInput: string) => {
-      const code = parseQrShareCode(rawInput);
-      if (!code) {
-        setCameraError('Enter a valid 6-character share code.');
+      const parsed = parseQrShareInput(rawInput);
+      if (!parsed) {
+        setCameraError('Could not recognize a valid Sora QR code.');
         return;
       }
       stopCamera();
-      stopController();
+      stopControllers();
       setCameraError('');
-      receiveCompleteHandledRef.current = false;
-      controllerRef.current = startQrEpisodeReceiver(code, (next) => {
-        setProgress(next);
-        if (next.stage === 'complete' && !receiveCompleteHandledRef.current) {
-          receiveCompleteHandledRef.current = true;
-          void onReceiveComplete(next.episode);
+      setReceivedEpisodes([]);
+
+      receiverControllerRef.current = startQrEpisodeReceiver(
+        rawInput,
+        (next) => {
+          setProgress(next);
+        },
+        async (savedEp) => {
+          setReceivedEpisodes((prev) => {
+            if (prev.some((item) => item.id === savedEp.id)) return prev;
+            return [savedEp, ...prev];
+          });
+          await onReceiveComplete(savedEp);
         }
-      });
+      );
     },
-    [onReceiveComplete, stopCamera, stopController]
+    [onReceiveComplete, stopCamera, stopControllers]
+  );
+
+  const handleScanImageFile = useCallback(
+    (file: File | undefined) => {
+      if (!file) return;
+      const objectUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxSide = 960;
+          const scale = Math.min(1, maxSide / Math.max(1, img.width, img.height));
+          const targetW = Math.max(64, Math.round(img.width * scale));
+          const targetH = Math.max(64, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, targetW, targetH);
+            const decoded = decodeQrFromCanvas(canvas);
+            if (decoded) {
+              if (mode === 'send' && senderScanAnswerOpen && senderControllerRef.current) {
+                void senderControllerRef.current
+                  .acceptDirectP2pAnswer(decoded)
+                  .then(() => {
+                    stopCamera();
+                    setSenderScanAnswerOpen(false);
+                    setCameraError('');
+                  })
+                  .catch((err) => {
+                    setCameraError(err instanceof Error ? err.message : 'Invalid confirmation QR.');
+                  });
+              } else {
+                startReceivingFromScan(decoded);
+              }
+            } else {
+              setCameraError('No QR code found in that image. Try cropping closer to the QR code.');
+            }
+          }
+        } finally {
+          URL.revokeObjectURL(objectUrl);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(objectUrl);
+        setCameraError('Could not read the selected image.');
+      };
+      img.src = objectUrl;
+    },
+    [mode, senderScanAnswerOpen, startReceivingFromScan, stopCamera]
   );
 
   // Close cleanly on Escape
@@ -148,35 +241,55 @@ export function QrVideoShareModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, handleClose]);
 
-  // Sender flow
+  // Scan-first Sender session: ALWAYS start pairing room & show QR FIRST before displaying videos
   useEffect(() => {
-    if (!open || mode !== 'send' || !episode) return;
+    if (!open || mode !== 'send' || availableEpisodes.length === 0) return;
     stopCamera();
-    stopController();
+    stopControllers();
     setQrDataUrl('');
     setCopied(false);
+    setSenderScanAnswerOpen(false);
+    setSendActionError('');
 
-    controllerRef.current = startQrEpisodeSender(episode, (next) => {
-      setProgress(next);
-    });
+    senderControllerRef.current = startQrPairSenderSession(
+      (next) => {
+        setProgress(next);
+      },
+      { fallbackRelayOrigin }
+    );
 
     return () => {
-      stopController();
+      stopControllers();
     };
-  }, [open, mode, episode, sessionNonce, stopCamera, stopController]);
+  }, [open, mode, availableEpisodes.length, sessionNonce, fallbackRelayOrigin, stopCamera, stopControllers]);
 
-  // Generate QR image when sender receives its share code
+  // Generate QR image whenever sender (or P2P offline receiver confirmation) has a payload/code
   useEffect(() => {
-    if (!open || mode !== 'send' || !progress?.code) {
+    if (!open) {
       setQrDataUrl('');
       return;
     }
+    let qrText = '';
+    if (mode === 'send' && !progress?.peerConnected) {
+      if (progress?.qrPayload) {
+        qrText = progress.qrPayload;
+      } else if (progress?.code) {
+        qrText = buildQrShareUrl(window.location.origin, progress.code, progress.relayOrigin || null);
+      }
+    } else if (mode === 'receive' && progress?.p2pOfflineMode && progress?.qrPayload && !progress.peerConnected) {
+      qrText = progress.qrPayload;
+    }
+
+    if (!qrText) {
+      setQrDataUrl('');
+      return;
+    }
+
     let cancelled = false;
-    const shareUrl = buildQrShareUrl(window.location.origin, progress.code);
-    QRCode.toDataURL(shareUrl, {
+    QRCode.toDataURL(qrText, {
       width: 260,
       margin: 2,
-      errorCorrectionLevel: 'M',
+      errorCorrectionLevel: progress?.p2pOfflineMode ? 'L' : 'M',
       color: {
         dark: '#050706',
         light: '#FFFFFF',
@@ -192,30 +305,55 @@ export function QrVideoShareModal({
     return () => {
       cancelled = true;
     };
-  }, [open, mode, progress?.code]);
+  }, [open, mode, progress?.code, progress?.relayOrigin, progress?.qrPayload, progress?.peerConnected, progress?.p2pOfflineMode]);
 
-  // Receiver auto-join if launched from QR URL (?receive=CODE)
+  // Receiver auto-join if launched from QR URL (?receive=CODE[&relay=...])
   useEffect(() => {
-    if (!open || mode !== 'receive') return;
-    const parsedInitial = parseQrShareCode(initialCode);
-    if (parsedInitial) {
-      setManualCodeInput(parsedInitial);
-      startReceivingWithCode(parsedInitial);
-      return () => {
-        stopController();
-      };
+    if (!open || mode !== 'receive' || !initialCode) return;
+    const parsedInitial = parseQrShareInput(initialCode);
+    if (parsedInitial && handledAutoInitialRef.current !== initialCode) {
+      handledAutoInitialRef.current = initialCode;
+      if (parsedInitial.kind === 'room') {
+        setManualCodeInput(parsedInitial.code);
+      }
+      startReceivingFromScan(initialCode);
     }
-    return undefined;
-  }, [open, mode, initialCode, startReceivingWithCode, stopController]);
+  }, [open, mode, initialCode, startReceivingFromScan]);
 
-  // Receiver camera QR scanner when waiting for a scan
+  // Camera scanner: runs in Receive scan step OR Sender Direct-P2P Confirmation scan step
+  const shouldRunCameraScanner =
+    open &&
+    ((mode === 'receive' && !initialCode && !progress) ||
+      (mode === 'send' && senderScanAnswerOpen && !progress?.peerConnected));
+
   useEffect(() => {
-    if (!open || mode !== 'receive') return;
-    if (parseQrShareCode(initialCode)) return;
-    if (progress) return;
+    if (!shouldRunCameraScanner) return;
 
     let cancelled = false;
-    let lastFrameScannedAt = 0;
+    let lastNativeScanAt = 0;
+    let lastJsQrScanAt = 0;
+    let detectorBusy = false;
+
+    const handleScannedText = (decoded: string) => {
+      if (cancelled) return;
+      if (mode === 'send' && senderScanAnswerOpen && senderControllerRef.current) {
+        void senderControllerRef.current
+          .acceptDirectP2pAnswer(decoded)
+          .then(() => {
+            if (!cancelled) {
+              stopCamera();
+              setSenderScanAnswerOpen(false);
+              setCameraError('');
+            }
+          })
+          .catch(() => {});
+        return;
+      }
+      const parsed = parseQrShareInput(decoded);
+      if (parsed) {
+        startReceivingFromScan(decoded);
+      }
+    };
 
     const startScanner = async () => {
       if (
@@ -224,7 +362,7 @@ export function QrVideoShareModal({
         typeof navigator.mediaDevices.getUserMedia !== 'function'
       ) {
         setCameraStatus('unavailable');
-        setCameraError('Camera scanning is unavailable here. Enter the 6-character code below.');
+        setCameraError('Camera scanning is unavailable here. Use "Scan QR Image" or enter code below.');
         return;
       }
 
@@ -263,26 +401,36 @@ export function QrVideoShareModal({
         const scanFrame = (timestamp: number) => {
           if (cancelled || !videoRef.current) return;
           const v = videoRef.current;
-          if (timestamp - lastFrameScannedAt >= 150 && v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0) {
-            lastFrameScannedAt = timestamp;
-            if (nativeDetector) {
+          if (v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0) {
+            // Try native BarcodeDetector first when available
+            if (nativeDetector && !detectorBusy && timestamp - lastNativeScanAt >= 160) {
+              lastNativeScanAt = timestamp;
+              detectorBusy = true;
               nativeDetector
                 .detect(v)
                 .then((codes) => {
                   if (cancelled) return;
-                  for (const item of codes) {
-                    const parsed = parseQrShareCode(item.rawValue);
-                    if (parsed) {
-                      startReceivingWithCode(parsed);
+                  for (let i = 0; i < codes.length; i += 1) {
+                    const raw = codes[i]?.rawValue;
+                    if (raw) {
+                      handleScannedText(raw);
                       return;
                     }
                   }
                 })
-                .catch(() => {});
-            } else {
+                .catch(() => {})
+                .finally(() => {
+                  detectorBusy = false;
+                });
+            }
+
+            // Always also run jsQR fallback periodically so devices with flaky BarcodeDetector still decode fast
+            const jsQrInterval = nativeDetector ? 360 : 140;
+            if (timestamp - lastJsQrScanAt >= jsQrInterval) {
+              lastJsQrScanAt = timestamp;
               const canvas = canvasRef.current;
               if (canvas) {
-                const maxSide = 420;
+                const maxSide = 480;
                 const scale = Math.min(1, maxSide / Math.max(v.videoWidth, v.videoHeight));
                 const targetW = Math.max(120, Math.round(v.videoWidth * scale));
                 const targetH = Math.max(120, Math.round(v.videoHeight * scale));
@@ -293,16 +441,10 @@ export function QrVideoShareModal({
                 const ctx = canvas.getContext('2d', { willReadFrequently: true });
                 if (ctx) {
                   ctx.drawImage(v, 0, 0, targetW, targetH);
-                  const imgData = ctx.getImageData(0, 0, targetW, targetH);
-                  const result = jsQR(imgData.data, targetW, targetH, {
-                    inversionAttempts: 'dontInvert',
-                  });
-                  if (result?.data) {
-                    const parsed = parseQrShareCode(result.data);
-                    if (parsed) {
-                      startReceivingWithCode(parsed);
-                      return;
-                    }
+                  const decoded = decodeQrFromCanvas(canvas);
+                  if (decoded) {
+                    handleScannedText(decoded);
+                    return;
                   }
                 }
               }
@@ -315,7 +457,7 @@ export function QrVideoShareModal({
       } catch {
         if (!cancelled) {
           setCameraStatus('unavailable');
-          setCameraError('Allow camera access or enter the 6-character code from the other phone.');
+          setCameraError('Camera access was blocked. Use "Scan QR Image" or enter the code below.');
         }
       }
     };
@@ -326,23 +468,34 @@ export function QrVideoShareModal({
       cancelled = true;
       stopCamera();
     };
-  }, [open, mode, initialCode, progress, startReceivingWithCode, stopCamera]);
+  }, [shouldRunCameraScanner, mode, senderScanAnswerOpen, startReceivingFromScan, stopCamera]);
 
   if (!open) return null;
 
-  const activeEpisode = mode === 'send' ? episode : progress?.episode;
+  const isTransferring = Boolean(
+    progress && (progress.stage === 'transferring' || progress.stage === 'saving')
+  );
   const speedText = progress?.speedBytesPerSec
     ? formatDownloadSpeed(progress.speedBytesPerSec)
     : '';
-  const totalBytes = progress?.totalBytes || activeEpisode?.totalBytes || 0;
+  const totalBytes = progress?.totalBytes || progress?.episode?.totalBytes || 0;
   const transferredBytes = progress?.transferredBytes || 0;
+  const sentEpisodeIds = progress?.sentEpisodeIds || [];
+
+  const handleSendEpisodeClick = (targetEp: OfflineEpisodeRecord) => {
+    if (!senderControllerRef.current || !progress?.peerConnected || isTransferring) return;
+    setSendActionError('');
+    void senderControllerRef.current.sendEpisode(targetEp).catch((err) => {
+      setSendActionError(err instanceof Error ? err.message : 'Unable to send episode.');
+    });
+  };
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={mode === 'send' ? 'Share episode via QR code' : 'Scan QR code to receive episode'}
+      aria-label={mode === 'send' ? 'Share videos via QR code' : 'Scan QR code to receive videos'}
       onClick={handleClose}
     >
       <div
@@ -353,9 +506,18 @@ export function QrVideoShareModal({
         <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-emerald-400/15">
           <div className="flex items-center gap-2.5">
             <QrCode className="w-5 h-5 text-emerald-400 shrink-0" />
-            <h2 className="font-display text-base sm:text-lg font-bold text-white">
-              {mode === 'send' ? 'Share Video via QR' : 'Receive Video'}
-            </h2>
+            <div>
+              <h2 className="font-display text-base sm:text-lg font-bold text-white leading-tight">
+                {mode === 'send' ? 'Send Videos via QR' : 'Receive Videos'}
+              </h2>
+              {mode === 'send' && availableEpisodes.length > 0 && (
+                <p className="text-[11px] font-mono text-emerald-300/80">
+                  {progress?.peerConnected
+                    ? 'Step 2 of 2 · Choose Videos to Send'
+                    : 'Step 1 of 2 · Receiver Scans QR First'}
+                </p>
+              )}
+            </div>
           </div>
           <button
             type="button"
@@ -368,157 +530,195 @@ export function QrVideoShareModal({
         </div>
 
         {/* Body */}
-        <div className="p-4 sm:p-5 space-y-5">
-          {/* Episode info when known */}
-          {activeEpisode && (
-            <div className="flex items-center gap-3 pb-3.5 border-b border-white/[0.06]">
-              <div className="w-11 h-16 rounded-md overflow-hidden bg-[#121B16] shrink-0">
-                {activeEpisode.posterImage ? (
-                  <img
-                    src={activeEpisode.posterImage}
-                    alt={activeEpisode.animeTitle}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-slate-500">
-                    <Film className="w-4 h-4" />
-                  </div>
-                )}
-              </div>
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <p className="text-sm font-semibold text-white truncate">
-                  {activeEpisode.animeTitle}
-                </p>
-                <p className="text-xs text-slate-300 truncate">
-                  S{activeEpisode.seasonNumber} · Ep {activeEpisode.episodeNumber}
-                  {activeEpisode.episodeTitle ? ` — ${activeEpisode.episodeTitle}` : ''}
-                </p>
-                <p className="text-[11px] font-mono text-slate-400">
-                  {activeEpisode.audioTrack.toUpperCase()} · {activeEpisode.quality} ·{' '}
-                  {formatOfflineBytes(totalBytes)}
-                </p>
-              </div>
+        <div className="p-4 sm:p-5 space-y-4">
+          {/* Hidden image scanner input */}
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              handleScanImageFile(file);
+            }}
+          />
+
+          {/* ──────────────────────── SENDER VIEW ──────────────────────── */}
+          {mode === 'send' && availableEpisodes.length === 0 && (
+            <div className="py-8 text-center space-y-2">
+              <Film className="w-9 h-9 text-slate-500 mx-auto" />
+              <p className="text-sm font-semibold text-white">No downloaded episodes yet</p>
+              <p className="text-xs text-slate-400">
+                Download an anime episode offline first, then open Send via QR.
+              </p>
             </div>
           )}
 
-          {/* SENDER VIEW */}
-          {mode === 'send' && !episode && (
-            <div className="space-y-3">
-              {availableEpisodes.length === 0 ? (
-                <div className="py-8 text-center space-y-2">
-                  <Film className="w-8 h-8 text-slate-500 mx-auto" />
-                  <p className="text-sm font-medium text-white">No downloaded episodes yet</p>
-                  <p className="text-xs text-slate-400">
-                    Download an episode first, then share it here.
-                  </p>
-                </div>
-              ) : (
-                <div className="divide-y divide-white/[0.06] max-h-72 overflow-y-auto">
-                  {availableEpisodes.map((ep) => (
-                    <button
-                      key={ep.id}
-                      type="button"
-                      onClick={() => onSelectEpisode?.(ep)}
-                      className="w-full py-2.5 flex items-center justify-between gap-3 text-left bg-transparent border-0 hover:text-emerald-300 transition-colors cursor-pointer"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-9 h-12 rounded overflow-hidden bg-[#121B16] shrink-0">
-                          {ep.posterImage ? (
-                            <img
-                              src={ep.posterImage}
-                              alt={ep.animeTitle}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-slate-500">
-                              <Film className="w-4 h-4" />
-                            </div>
-                          )}
+          {mode === 'send' &&
+            availableEpisodes.length > 0 &&
+            !progress?.peerConnected &&
+            progress?.stage !== 'error' && (
+              <div className="space-y-4">
+                {senderScanAnswerOpen ? (
+                  <div className="space-y-3">
+                    <p className="text-xs text-slate-300 text-center">
+                      Scan the confirmation QR shown on the receiving phone to unlock your videos.
+                    </p>
+                    <div className="relative aspect-square w-full max-w-[260px] mx-auto rounded-xl overflow-hidden bg-black border border-emerald-400/25">
+                      <video
+                        ref={videoRef}
+                        playsInline
+                        muted
+                        autoPlay
+                        className="w-full h-full object-cover"
+                      />
+                      <canvas ref={canvasRef} className="hidden" />
+                      {cameraStatus === 'scanning' && (
+                        <div className="pointer-events-none absolute inset-6 border-2 border-emerald-400/70 rounded-lg" />
+                      )}
+                      {(cameraStatus === 'starting' || cameraStatus === 'idle') && (
+                        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs text-slate-300 bg-black/70">
+                          <Loader2 className="w-6 h-6 animate-spin text-emerald-400" />
+                          <span>Starting camera...</span>
                         </div>
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-white truncate">{ep.animeTitle}</p>
-                          <p className="text-[11px] font-mono text-slate-400 truncate">
-                            S{ep.seasonNumber} · Ep {ep.episodeNumber} · {formatOfflineBytes(ep.totalBytes)}
-                          </p>
-                        </div>
-                      </div>
-                      <QrCode className="w-4 h-4 text-emerald-400 shrink-0" />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {mode === 'send' && episode && (
-            <div className="space-y-4">
-              {(!progress || progress.stage === 'connecting' || progress.stage === 'waiting_peer') && (
-                <>
-                  <div className="flex flex-col items-center justify-center space-y-3">
-                    {qrDataUrl ? (
-                      <div className="rounded-xl bg-white p-2.5 shadow-lg">
-                        <img
-                          src={qrDataUrl}
-                          alt={`QR code for ${progress?.code || ''}`}
-                          className="w-52 h-52 sm:w-56 sm:h-56 block"
-                        />
-                      </div>
-                    ) : (
-                      <div className="w-56 h-56 rounded-xl bg-white/5 flex items-center justify-center text-slate-400">
-                        <Loader2 className="w-7 h-7 animate-spin text-emerald-400" />
-                      </div>
+                      )}
+                    </div>
+                    {cameraError && (
+                      <p className="text-xs text-amber-300 text-center">{cameraError}</p>
                     )}
-
-                    {progress?.code && (
-                      <p className="text-2xl font-mono font-bold tracking-[0.25em] text-white">
-                        {progress.code}
-                      </p>
-                    )}
-                  </div>
-
-                  {progress?.code && (
-                    <div className="flex flex-col items-center gap-2">
+                    <div className="flex items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="min-h-[42px] inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
+                      >
+                        <ImageUp className="w-4 h-4 text-emerald-300" />
+                        <span>Scan QR Image</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
-                          const shareUrl = buildQrShareUrl(window.location.origin, progress.code);
-                          void navigator.clipboard?.writeText(shareUrl).then(() => {
-                            setCopied(true);
-                            setTimeout(() => setCopied(false), 2000);
-                          });
+                          stopCamera();
+                          setSenderScanAnswerOpen(false);
                         }}
-                        className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
+                        className="min-h-[42px] px-4 py-2 rounded-lg bg-transparent border border-white/15 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
                       >
-                        {copied ? (
-                          <Check className="w-4 h-4 text-emerald-400" />
-                        ) : (
-                          <Copy className="w-4 h-4" />
-                        )}
-                        <span>{copied ? 'Link Copied' : 'Copy Link'}</span>
+                        Back to QR
                       </button>
                     </div>
-                  )}
-                </>
-              )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-col items-center justify-center space-y-3">
+                      {qrDataUrl ? (
+                        <div className="rounded-2xl bg-white p-3 shadow-xl border border-emerald-300/30">
+                          <img
+                            src={qrDataUrl}
+                            alt={`QR code for ${progress?.code || 'pairing'}`}
+                            className="w-56 h-56 sm:w-60 sm:h-60 block"
+                          />
+                        </div>
+                      ) : (
+                        <div className="w-60 h-60 rounded-2xl bg-white/5 border border-white/10 flex flex-col items-center justify-center gap-2.5 text-slate-300">
+                          <Loader2 className="w-7 h-7 animate-spin text-emerald-400" />
+                          <span className="text-xs font-mono">Generating QR code...</span>
+                        </div>
+                      )}
 
-              {progress &&
-                (progress.stage === 'negotiating' ||
-                  progress.stage === 'transferring' ||
-                  progress.stage === 'saving') && (
-                  <div className="space-y-3 py-2">
-                    <div className="flex items-center justify-between text-xs font-mono">
-                      <span className="text-slate-300">
-                        {progress.stage === 'negotiating'
-                          ? 'Connecting devices...'
-                          : progress.stage === 'saving'
-                          ? 'Finishing save on receiver...'
-                          : progress.transport === 'p2p'
-                          ? 'Sending Direct P2P'
-                          : 'Sending Video'}
+                      {progress?.code && (
+                        <div className="text-center space-y-1">
+                          <p className="text-2xl font-mono font-bold tracking-[0.25em] text-white">
+                            {progress.code}
+                          </p>
+                          <p className="text-xs text-emerald-300/90 font-medium">
+                            Waiting for the other phone to scan this QR code...
+                          </p>
+                          <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
+                            Your downloaded videos will unlock here automatically right after the receiver scans.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+
+                    {progress?.p2pOfflineMode ? (
+                      <div className="flex flex-col items-center gap-2 pt-1">
+                        <p className="text-[11px] text-amber-300/90 text-center">
+                          Direct Offline QR Mode active. Scan this QR on the receiving phone, then tap below to scan their confirmation QR.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setSenderScanAnswerOpen(true)}
+                          className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
+                        >
+                          <Camera className="w-4 h-4" />
+                          <span>Scan Receiver Confirmation QR</span>
+                        </button>
+                      </div>
+                    ) : (
+                      progress?.code && (
+                        <div className="flex items-center justify-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const shareUrl =
+                                progress.qrPayload ||
+                                buildQrShareUrl(
+                                  window.location.origin,
+                                  progress.code,
+                                  progress.relayOrigin || null
+                                );
+                              void navigator.clipboard?.writeText(shareUrl).then(() => {
+                                setCopied(true);
+                                setTimeout(() => setCopied(false), 2000);
+                              });
+                            }}
+                            className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            {copied ? (
+                              <Check className="w-4 h-4 text-emerald-400" />
+                            ) : (
+                              <Copy className="w-4 h-4" />
+                            )}
+                            <span>{copied ? 'Link Copied' : 'Copy Share Link'}</span>
+                          </button>
+                        </div>
+                      )
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+          {/* STEP 2 ON SENDER: ONLY VISIBLE AFTER RECEIVER SCANS QR */}
+          {mode === 'send' &&
+            availableEpisodes.length > 0 &&
+            progress?.peerConnected &&
+            progress.stage !== 'error' && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-400/25">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="text-xs font-semibold text-emerald-200 truncate">
+                      Receiver Connected · Tap Send on any video
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-mono text-emerald-300 shrink-0">
+                    {progress.transport === 'p2p' ? 'Direct P2P' : 'Live Relay'}
+                    {sentEpisodeIds.length > 0 ? ` · ${sentEpisodeIds.length} sent` : ''}
+                  </span>
+                </div>
+
+                {/* Live transfer progress bar for active video */}
+                {isTransferring && progress.episode && (
+                  <div className="p-3 rounded-xl bg-white/[0.04] border border-emerald-400/20 space-y-2">
+                    <div className="flex items-center justify-between text-xs gap-2">
+                      <span className="font-semibold text-white truncate">
+                        {progress.stage === 'saving'
+                          ? `Saving ${progress.episode.animeTitle} Ep ${progress.episode.episodeNumber} on receiver...`
+                          : `Sending ${progress.episode.animeTitle} · S${progress.episode.seasonNumber} Ep ${progress.episode.episodeNumber}`}
                       </span>
-                      <span className="font-semibold text-emerald-300 tabular-nums">
+                      <span className="font-mono font-semibold text-emerald-300 tabular-nums shrink-0">
                         {progress.percent}%
                       </span>
                     </div>
@@ -537,41 +737,124 @@ export function QrVideoShareModal({
                   </div>
                 )}
 
-              {progress?.stage === 'complete' && (
-                <div className="py-5 text-center space-y-3">
-                  <CheckCircle2 className="w-11 h-11 text-emerald-400 mx-auto" />
-                  <p className="text-sm font-semibold text-white">Video Sent</p>
-                  <p className="text-xs text-slate-400">
-                    The episode is now saved offline on the receiving phone.
-                  </p>
+                {sendActionError && (
+                  <p className="text-xs text-amber-300">{sendActionError}</p>
+                )}
+
+                {/* ALL downloaded videos the sender has */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 pb-1">
+                    <span>Your Downloaded Videos ({sortedAvailableEpisodes.length})</span>
+                    {sentEpisodeIds.length > 0 && (
+                      <span className="text-emerald-300">{sentEpisodeIds.length} delivered</span>
+                    )}
+                  </div>
+
+                  <div className="divide-y divide-white/[0.07] max-h-72 overflow-y-auto pr-1">
+                    {sortedAvailableEpisodes.map((ep) => {
+                      const isCurrentlySending = isTransferring && progress.sendingEpisodeId === ep.id;
+                      const alreadySent = sentEpisodeIds.indexOf(ep.id) !== -1;
+
+                      return (
+                        <div
+                          key={ep.id}
+                          className="py-2.5 flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <div className="w-10 h-14 rounded-md overflow-hidden bg-[#121B16] shrink-0">
+                              {ep.posterImage ? (
+                                <img
+                                  src={ep.posterImage}
+                                  alt={ep.animeTitle}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center text-slate-500">
+                                  <Film className="w-4 h-4" />
+                                </div>
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs sm:text-sm font-semibold text-white truncate">
+                                {ep.animeTitle}
+                              </p>
+                              <p className="text-[11px] text-slate-300 truncate">
+                                S{ep.seasonNumber} · Ep {ep.episodeNumber}
+                                {ep.episodeTitle ? ` — ${ep.episodeTitle}` : ''}
+                              </p>
+                              <p className="text-[10px] font-mono text-slate-400">
+                                {ep.audioTrack.toUpperCase()} · {ep.quality} ·{' '}
+                                {formatOfflineBytes(ep.totalBytes)}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="shrink-0">
+                            {isCurrentlySending ? (
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-300 text-xs font-mono font-semibold">
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                <span>{progress.percent}%</span>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isTransferring}
+                                onClick={() => handleSendEpisodeClick(ep)}
+                                className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                                  alreadySent
+                                    ? 'bg-white/10 hover:bg-white/15 text-emerald-300'
+                                    : 'bg-madder-600 hover:bg-madder-500 text-white'
+                                }`}
+                              >
+                                {alreadySent ? (
+                                  <>
+                                    <Check className="w-3.5 h-3.5" />
+                                    <span>Send Again</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Send className="w-3.5 h-3.5" />
+                                    <span>Send</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-white/[0.08] flex items-center justify-end">
                   <button
                     type="button"
                     onClick={handleClose}
-                    className="min-h-[44px] inline-flex items-center justify-center px-6 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
+                    className="min-h-[42px] px-5 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
                   >
                     Done
                   </button>
                 </div>
-              )}
+              </div>
+            )}
 
-              {progress?.stage === 'error' && (
-                <div className="py-4 text-center space-y-3">
-                  <AlertCircle className="w-9 h-9 text-amber-400 mx-auto" />
-                  <p className="text-xs text-amber-300">{progress.errorMessage}</p>
-                  <button
-                    type="button"
-                    onClick={() => setSessionNonce((n) => n + 1)}
-                    className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>New QR Code</span>
-                  </button>
-                </div>
-              )}
+          {mode === 'send' && progress?.stage === 'error' && (
+            <div className="py-4 text-center space-y-3">
+              <AlertCircle className="w-9 h-9 text-amber-400 mx-auto" />
+              <p className="text-xs text-amber-300">{progress.errorMessage}</p>
+              <button
+                type="button"
+                onClick={() => setSessionNonce((n) => n + 1)}
+                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>New QR Code</span>
+              </button>
             </div>
           )}
 
-          {/* RECEIVER VIEW */}
+          {/* ──────────────────────── RECEIVER VIEW ──────────────────────── */}
           {mode === 'receive' && (
             <div className="space-y-4">
               {!progress && (
@@ -588,7 +871,7 @@ export function QrVideoShareModal({
 
                     {/* Scan reticle */}
                     {cameraStatus === 'scanning' && (
-                      <div className="pointer-events-none absolute inset-6 border border-emerald-400/60 rounded-lg" />
+                      <div className="pointer-events-none absolute inset-6 border-2 border-emerald-400/70 rounded-lg" />
                     )}
 
                     {(cameraStatus === 'starting' || cameraStatus === 'idle') && (
@@ -610,52 +893,202 @@ export function QrVideoShareModal({
                     <p className="text-xs text-amber-300 text-center">{cameraError}</p>
                   )}
 
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      startReceivingWithCode(manualCodeInput);
-                    }}
-                    className="space-y-2 pt-2 border-t border-white/[0.06]"
-                  >
-                    <label
-                      htmlFor="qr-manual-code-input"
-                      className="block text-xs text-slate-400"
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
                     >
-                      Or enter share code
-                    </label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        id="qr-manual-code-input"
-                        type="text"
-                        value={manualCodeInput}
-                        onChange={(e) =>
-                          setManualCodeInput(normalizeQrShareCode(e.target.value) || e.target.value.toUpperCase())
-                        }
-                        placeholder="ABC123"
-                        className="flex-1 min-h-[44px] rounded-lg border border-white/15 bg-black/50 px-3 text-sm font-mono uppercase tracking-wider text-white placeholder:text-slate-600 focus:outline-none focus:border-emerald-400"
-                      />
+                      <ImageUp className="w-4 h-4 text-emerald-300" />
+                      <span>Scan QR Image</span>
+                    </button>
+
+                    {cameraStatus !== 'unavailable' && !showManualInput && (
                       <button
-                        type="submit"
-                        className="min-h-[44px] px-4 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer shrink-0"
+                        type="button"
+                        onClick={() => setShowManualInput(true)}
+                        className="min-h-[40px] px-3 py-2 bg-transparent border-0 text-xs text-slate-400 hover:text-white cursor-pointer"
                       >
-                        Receive
+                        Enter code manually
                       </button>
-                    </div>
-                  </form>
+                    )}
+                  </div>
+
+                  {(showManualInput || cameraStatus === 'unavailable') && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        startReceivingFromScan(manualCodeInput);
+                      }}
+                      className="space-y-2 pt-2 border-t border-white/[0.06]"
+                    >
+                      <label
+                        htmlFor="qr-manual-code-input"
+                        className="block text-xs text-slate-400"
+                      >
+                        Enter share code
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          id="qr-manual-code-input"
+                          type="text"
+                          value={manualCodeInput}
+                          onChange={(e) =>
+                            setManualCodeInput(
+                              normalizeQrShareCode(e.target.value) || e.target.value.toUpperCase()
+                            )
+                          }
+                          placeholder="ABC123"
+                          className="flex-1 min-h-[44px] rounded-lg border border-white/15 bg-black/50 px-3 text-sm font-mono uppercase tracking-wider text-white placeholder:text-slate-600 focus:outline-none focus:border-emerald-400"
+                        />
+                        <button
+                          type="submit"
+                          className="min-h-[44px] px-4 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer shrink-0"
+                        >
+                          Connect
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </>
               )}
 
+              {/* Direct Offline P2P confirmation QR */}
+              {progress?.p2pOfflineMode && progress?.qrPayload && !progress.peerConnected && (
+                <div className="flex flex-col items-center space-y-3 text-center">
+                  {qrDataUrl ? (
+                    <div className="rounded-2xl bg-white p-3 shadow-xl">
+                      <img src={qrDataUrl} alt="Confirmation QR" className="w-56 h-56 block" />
+                    </div>
+                  ) : (
+                    <Loader2 className="w-7 h-7 animate-spin text-emerald-400" />
+                  )}
+                  <p className="text-xs text-emerald-300 font-medium">
+                    Show this confirmation QR to the sender phone to finish pairing.
+                  </p>
+                </div>
+              )}
+
               {progress &&
-                progress.stage !== 'complete' &&
-                progress.stage !== 'error' && (
-                  <div className="space-y-3 py-2">
+                progress.stage === 'connecting' &&
+                !progress.qrPayload && (
+                  <div className="py-6 flex flex-col items-center justify-center gap-2.5 text-xs text-slate-300">
+                    <Loader2 className="w-7 h-7 animate-spin text-emerald-400" />
+                    <span>Connecting to sender {progress.code}...</span>
+                  </div>
+                )}
+
+              {/* Receiver Paired & Idle or Multi-Receive Library */}
+              {progress && progress.stage === 'paired' && (
+                <div className="space-y-4">
+                  <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-400/25">
+                    <Smartphone className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-emerald-200">
+                        Paired with Sender
+                      </p>
+                      <p className="text-[11px] text-slate-300">
+                        {receivedEpisodes.length > 0
+                          ? 'Ready for the next video from sender...'
+                          : 'Waiting for the sender to pick and send a video...'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {receivedEpisodes.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-mono text-slate-400">
+                        Saved to Your Device ({receivedEpisodes.length})
+                      </p>
+                      <div className="divide-y divide-white/[0.06] max-h-56 overflow-y-auto">
+                        {receivedEpisodes.map((ep) => (
+                          <div
+                            key={ep.id}
+                            className="py-2 flex items-center justify-between gap-2.5"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-white truncate">
+                                  {ep.animeTitle}
+                                </p>
+                                <p className="text-[11px] font-mono text-slate-400">
+                                  S{ep.seasonNumber} · Ep {ep.episodeNumber} ·{' '}
+                                  {formatOfflineBytes(ep.totalBytes)}
+                                </p>
+                              </div>
+                            </div>
+                            {onWatchOffline && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  handleClose();
+                                  onWatchOffline(ep);
+                                }}
+                                className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer shrink-0"
+                              >
+                                <Play className="w-3 h-3 fill-current" />
+                                <span>Watch</span>
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="pt-1 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleClose}
+                      className="min-h-[42px] px-5 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Active incoming transfer */}
+              {progress &&
+                (progress.stage === 'transferring' || progress.stage === 'saving') && (
+                  <div className="space-y-3 py-1">
+                    {progress.episode && (
+                      <div className="flex items-center gap-3 pb-3 border-b border-white/[0.06]">
+                        <div className="w-11 h-16 rounded-md overflow-hidden bg-[#121B16] shrink-0">
+                          {progress.episode.posterImage ? (
+                            <img
+                              src={progress.episode.posterImage}
+                              alt={progress.episode.animeTitle}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-slate-500">
+                              <Film className="w-4 h-4" />
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <p className="text-sm font-semibold text-white truncate">
+                            {progress.episode.animeTitle}
+                          </p>
+                          <p className="text-xs text-slate-300 truncate">
+                            S{progress.episode.seasonNumber} · Ep {progress.episode.episodeNumber}
+                            {progress.episode.episodeTitle
+                              ? ` — ${progress.episode.episodeTitle}`
+                              : ''}
+                          </p>
+                          <p className="text-[11px] font-mono text-slate-400">
+                            {progress.episode.audioTrack.toUpperCase()} · {progress.episode.quality}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="flex items-center justify-between text-xs font-mono">
                       <span className="text-slate-300">
-                        {progress.stage === 'connecting'
-                          ? `Joining ${progress.code}...`
-                          : progress.stage === 'negotiating'
-                          ? 'Connecting to sender...'
-                          : progress.stage === 'saving'
+                        {progress.stage === 'saving'
                           ? 'Saving to device...'
                           : progress.transport === 'p2p'
                           ? 'Receiving Direct P2P'
@@ -681,39 +1114,6 @@ export function QrVideoShareModal({
                   </div>
                 )}
 
-              {progress?.stage === 'complete' && (
-                <div className="py-4 text-center space-y-3">
-                  <CheckCircle2 className="w-11 h-11 text-emerald-400 mx-auto" />
-                  <p className="text-sm font-semibold text-white">Saved to Device</p>
-                  <p className="text-xs text-slate-400">
-                    You can watch this episode anytime offline.
-                  </p>
-                  <div className="flex items-center justify-center gap-3 pt-1">
-                    {progress.episode && onWatchOffline && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const targetEp = progress.episode;
-                          handleClose();
-                          if (targetEp) onWatchOffline(targetEp);
-                        }}
-                        className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                        <span>Watch Offline</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleClose}
-                      className="min-h-[44px] inline-flex items-center justify-center px-5 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
-                    >
-                      Done
-                    </button>
-                  </div>
-                </div>
-              )}
-
               {progress?.stage === 'error' && (
                 <div className="py-4 text-center space-y-3">
                   <AlertCircle className="w-9 h-9 text-amber-400 mx-auto" />
@@ -721,7 +1121,8 @@ export function QrVideoShareModal({
                   <button
                     type="button"
                     onClick={() => {
-                      stopController();
+                      stopControllers();
+                      handledAutoInitialRef.current = null;
                       setProgress(null);
                       setCameraError('');
                     }}

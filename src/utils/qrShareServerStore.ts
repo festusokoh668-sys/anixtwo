@@ -151,6 +151,33 @@ export function verifyRoomParticipant(
   return Boolean(room.receiverToken && room.receiverToken === token);
 }
 
+/**
+ * Enforces that a sender can only transmit video metadata/chunks after a
+ * receiver device has scanned the QR code and joined the room.
+ */
+export function canRelaySharePayload(
+  room: SharedRoomRecord,
+  fromRole: SharePeerRole,
+  kind: 'json' | 'bin',
+  msgType?: string
+): { ok: true } | { ok: false; status: number; error: string } {
+  if (fromRole === 'sender') {
+    const isTransferMessage =
+      kind === 'bin' ||
+      msgType === 'share:meta' ||
+      msgType === 'share:ack' ||
+      msgType === 'share:complete';
+    if (isTransferMessage && (!room.receiverJoined || !room.receiverToken)) {
+      return {
+        ok: false,
+        status: 409,
+        error: 'Receiver must scan the QR code before videos can be sent.',
+      };
+    }
+  }
+  return { ok: true };
+}
+
 export function pushToShareInbox(
   room: SharedRoomRecord,
   targetRole: SharePeerRole,
