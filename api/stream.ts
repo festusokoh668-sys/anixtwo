@@ -3,14 +3,27 @@ import { resolveAnimeSeasons } from '../src/utils/animeSeasonsResolver.ts';
 import { resolveLicensedStreamQuery } from '../src/utils/serverApiLogic.ts';
 import { extractAnimeStream } from '../src/utils/streamExtractor.ts';
 
+const STREAM_CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Range, Accept',
+};
+
+export function OPTIONS() {
+  return new Response(null, { status: 204, headers: STREAM_CORS_HEADERS });
+}
+
 export async function GET(request: Request) {
   const { pathname, searchParams } = new URL(request.url);
   const route = searchParams.get('__route') || '';
 
   if (route === 'provider-status' || pathname.endsWith('/provider-status')) {
-    return Response.json({
-      licensedStreamProviderConfigured: Boolean(process.env.LICENSED_STREAM_PROVIDER_URL),
-    });
+    return Response.json(
+      {
+        licensedStreamProviderConfigured: Boolean(process.env.LICENSED_STREAM_PROVIDER_URL),
+      },
+      { headers: STREAM_CORS_HEADERS }
+    );
   }
 
   if (route === 'resolve' || pathname.endsWith('/resolve')) {
@@ -22,7 +35,10 @@ export async function GET(request: Request) {
       episode: searchParams.get('episode') || undefined,
       audio: searchParams.get('audio') || undefined,
     });
-    return Response.json(result.body, { status: result.status });
+    return Response.json(result.body, {
+      status: result.status,
+      headers: STREAM_CORS_HEADERS,
+    });
   }
 
   if (route === 'download' || pathname.endsWith('/download')) {
@@ -32,7 +48,7 @@ export async function GET(request: Request) {
         error: 'Direct server remuxing is unavailable in serverless mode.',
         fallbackAvailable: true,
       },
-      { status: 501, headers: { 'Cache-Control': 'no-store' } }
+      { status: 501, headers: { ...STREAM_CORS_HEADERS, 'Cache-Control': 'no-store' } }
     );
   }
 
@@ -43,10 +59,13 @@ export async function GET(request: Request) {
     });
     return Response.json(result.body, {
       status: result.status,
-      headers:
-        result.status === 200
-          ? { 'Cache-Control': 'public, max-age=1800, stale-while-revalidate=3600' }
-          : { 'Cache-Control': 'no-store' },
+      headers: {
+        ...STREAM_CORS_HEADERS,
+        'Cache-Control':
+          result.status === 200
+            ? 'public, max-age=1800, stale-while-revalidate=3600'
+            : 'no-store',
+      },
     });
   }
 
@@ -57,10 +76,13 @@ export async function GET(request: Request) {
     });
     return Response.json(result.body, {
       status: result.status,
-      headers:
-        result.status === 200
-          ? { 'Cache-Control': 'public, max-age=1800, stale-while-revalidate=3600' }
-          : { 'Cache-Control': 'no-store' },
+      headers: {
+        ...STREAM_CORS_HEADERS,
+        'Cache-Control':
+          result.status === 200
+            ? 'public, max-age=1800, stale-while-revalidate=3600'
+            : 'no-store',
+      },
     });
   }
 
@@ -77,6 +99,7 @@ export async function GET(request: Request) {
   return Response.json(result.body, {
     status: result.status,
     headers: {
+      ...STREAM_CORS_HEADERS,
       'Cache-Control':
         result.status === 200 ? 'public, max-age=180, stale-while-revalidate=300' : 'no-store',
     },

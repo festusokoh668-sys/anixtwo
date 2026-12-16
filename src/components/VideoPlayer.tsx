@@ -39,6 +39,11 @@ import {
   shouldSeekToInitialPosition,
   type SeekTargetLock,
 } from '../utils/playerGestureLogic';
+import {
+  isPausedDeploymentResponse,
+  resolveStreamApiOrigins,
+  resolveStreamFailureMessage,
+} from '../utils/streamFallbackLogic';
 
 export interface VideoSourceOption {
   url: string;
@@ -95,6 +100,7 @@ export interface VideoPlayerProps {
   disableInternalClick?: boolean;
   autoPlay?: boolean;
   isAdmin?: boolean;
+  fallbackApiOrigin?: string;
   onManageSource?: () => void;
   onSwitchToSub?: () => void;
   onTogglePlay?: () => void;
@@ -115,9 +121,11 @@ export interface VideoPlayerProps {
 function buildProxiedUrl(
   targetUrl: string,
   referer?: string,
-  preferredAudio?: 'sub' | 'dub'
+  preferredAudio?: 'sub' | 'dub',
+  apiOrigin?: string
 ): string {
-  let base = `/api/proxy?url=${encodeURIComponent(targetUrl)}`;
+  const prefix = apiOrigin ? apiOrigin.replace(/\/+$/, '') : '';
+  let base = `${prefix}/api/proxy?url=${encodeURIComponent(targetUrl)}`;
   if (referer) {
     base += `&referer=${encodeURIComponent(referer)}`;
   }
@@ -268,6 +276,7 @@ export function VideoPlayer({
   disableInternalClick = false,
   autoPlay = true,
   isAdmin = false,
+  fallbackApiOrigin,
   onManageSource,
   onSwitchToSub,
   onTogglePlay,
@@ -328,6 +337,7 @@ export function VideoPlayer({
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [dubUnavailable, setDubUnavailable] = useState(false);
   const [streamData, setStreamData] = useState<StreamApiResponse | null>(null);
+  const [activeApiOrigin, setActiveApiOrigin] = useState('');
   const [offlineRecord, setOfflineRecord] = useState<OfflineEpisodeRecord | null>(null);
   const [offlineSubtitleUrls, setOfflineSubtitleUrls] = useState<
     Array<{ id: string; lang: string; src: string }>
@@ -427,6 +437,7 @@ export function VideoPlayer({
     setDubUnavailable(false);
     setOfflineRecord(null);
     setStreamData(null);
+    setActiveApiOrigin('');
     setQualityOptions([]);
     setSelectedQualityIndex(-1);
     onQualityLevelsChangeRef.current?.([]);
@@ -467,7 +478,7 @@ export function VideoPlayer({
         return;
       }
 
-      // 2) Online multi-provider streaming
+      // 2) Online multi-provider streaming (with cross-origin fallback if current host is paused)
       const params = new URLSearchParams({
         title: animeTitle,
         season: String(seasonNumber),
@@ -479,49 +490,80 @@ export function VideoPlayer({
         params.set('exclude', excludedProviders.join(','));
       }
 
+      const candidateOrigins = resolveStreamApiOrigins(
+        typeof window !== 'undefined' ? window.location.origin : '',
+        fallbackApiOrigin
+      );
+
+      let sawPausedHost = false;
+
       try {
-        const res = await fetch(`/api/stream?${params.toString()}`, { signal: controller.signal });
-        let data: StreamApiResponse | null = null;
-        try {
-          data = (await res.json()) as StreamApiResponse;
-        } catch {
-          data = null;
+        for (let i = 0; i < candidateOrigins.length; i += 1) {
+          if (controller.signal.aborted || cancelled) return;
+          const apiOrigin = candidateOrigins[i];
+          const streamUrl = `${apiOrigin}/api/stream?${params.toString()}`;
+          try {
+            const res = await fetch(streamUrl, { signal: controller.signal });
+            const rawText = await res.text();
+            if (controller.signal.aborted || cancelled) return;
+
+            if (isPausedDeploymentResponse(res.status, rawText)) {
+              sawPausedHost = true;
+              continue;
+            }
+
+            let data: StreamApiResponse | null = null;
+            try {
+              data = JSON.parse(rawText) as StreamApiResponse;
+            } catch {
+              data = null;
+            }
+
+            if (
+              (res.status === 404 && (data?.dubUnavailable || audioTrack === 'dub')) ||
+              (audioTrack === 'dub' && data?.audioUsed === 'sub')
+            ) {
+              setStreamData(null);
+              setDubUnavailable(true);
+              setPlayerError(
+                data?.error && audioTrack === 'dub' && data?.audioUsed !== 'sub'
+                  ? data.error
+                  : 'English Dub is not available for this episode yet.'
+              );
+              setLoadingStream(false);
+              return;
+            }
+
+            if (!res.ok || !data || !data.sources || data.sources.length === 0) {
+              continue;
+            }
+
+            if (audioTrack === 'sub' && data.audioUsed === 'dub') {
+              continue;
+            }
+
+            setActiveApiOrigin(apiOrigin);
+            setStreamData(data);
+            onStreamSkipTimesRef.current?.(
+              data.intro || data.outro ? { intro: data.intro, outro: data.outro } : null
+            );
+            setSourceIndex(0);
+            setLocalSubtitleIndex(data.subtitles?.length ? 0 : -1);
+            return;
+          } catch {
+            if (controller.signal.aborted || cancelled) return;
+            // Try next candidate origin
+          }
         }
+
         if (controller.signal.aborted || cancelled) return;
-
-        if (
-          (res.status === 404 && (data?.dubUnavailable || audioTrack === 'dub')) ||
-          (audioTrack === 'dub' && data?.audioUsed === 'sub')
-        ) {
-          setStreamData(null);
-          setDubUnavailable(true);
-          setPlayerError(
-            data?.error && audioTrack === 'dub' && data?.audioUsed !== 'sub'
-              ? data.error
-              : 'English Dub is not available for this episode yet.'
-          );
-          setLoadingStream(false);
-          return;
-        }
-
-        if (!res.ok || !data || !data.sources || data.sources.length === 0) {
-          throw new Error('Unable to load video right now.');
-        }
-
-        if (audioTrack === 'sub' && data.audioUsed === 'dub') {
-          throw new Error('Returned dubbed stream when Japanese Sub was requested.');
-        }
-
-        setStreamData(data);
-        onStreamSkipTimesRef.current?.(
-          data.intro || data.outro ? { intro: data.intro, outro: data.outro } : null
-        );
-        setSourceIndex(0);
-        setLocalSubtitleIndex(data.subtitles?.length ? 0 : -1);
+        setStreamData(null);
+        setPlayerError(resolveStreamFailureMessage({ sawPausedHost }));
+        setLoadingStream(false);
       } catch {
         if (controller.signal.aborted || cancelled) return;
         setStreamData(null);
-        setPlayerError('Video playback is temporarily unavailable. Please try again.');
+        setPlayerError(resolveStreamFailureMessage({ sawPausedHost }));
         setLoadingStream(false);
       }
     };
@@ -542,6 +584,7 @@ export function VideoPlayer({
     audioTrack,
     excludedProviders,
     reloadNonce,
+    fallbackApiOrigin,
   ]);
 
   // Create and revoke local Blob URLs for cached offline subtitles
@@ -570,8 +613,13 @@ export function VideoPlayer({
 
   const proxiedStreamUrl = useMemo(() => {
     if (!activeSource || !streamData) return '';
-    return buildProxiedUrl(activeSource.url, streamData.headers?.Referer, audioTrack);
-  }, [activeSource, streamData, audioTrack]);
+    return buildProxiedUrl(
+      activeSource.url,
+      streamData.headers?.Referer,
+      audioTrack,
+      activeApiOrigin
+    );
+  }, [activeSource, streamData, audioTrack, activeApiOrigin]);
 
   const proxiedSubtitles = useMemo(() => {
     if (offlineRecord) return offlineSubtitleUrls;
@@ -580,9 +628,9 @@ export function VideoPlayer({
     return streamData.subtitles.map((sub, idx) => ({
       id: `${sub.lang}-${idx}`,
       lang: sub.lang,
-      src: buildProxiedUrl(sub.url, referer),
+      src: buildProxiedUrl(sub.url, referer, undefined, activeApiOrigin),
     }));
-  }, [offlineRecord, offlineSubtitleUrls, streamData]);
+  }, [offlineRecord, offlineSubtitleUrls, streamData, activeApiOrigin]);
 
   const triggerSilentFailover = useCallback(() => {
     if (streamData && sourceIndex + 1 < streamData.sources.length) {
@@ -845,10 +893,12 @@ export function VideoPlayer({
         nudgeOffset: 0.1,
         nudgeMaxRetry: 4,
         maxFragLookUpTolerance: 0.25,
-        fragLoadingTimeOut: 12000,
-        manifestLoadingTimeOut: 10000,
-        levelLoadingTimeOut: 10000,
-        fragLoadingMaxRetry: 4,
+        fragLoadingTimeOut: 10000,
+        manifestLoadingTimeOut: 8000,
+        levelLoadingTimeOut: 8000,
+        manifestLoadingMaxRetry: 1,
+        levelLoadingMaxRetry: 1,
+        fragLoadingMaxRetry: 3,
         fragLoadingRetryDelay: 350,
       });
       hlsRef.current = hls;
@@ -932,7 +982,7 @@ export function VideoPlayer({
         if (!data.fatal) {
           return;
         }
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && retryCountsRef.current.network < 2) {
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && retryCountsRef.current.network < 1) {
           retryCountsRef.current.network += 1;
           hls.startLoad();
           return;

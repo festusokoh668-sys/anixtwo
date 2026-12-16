@@ -173,6 +173,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     getEpisodeProgress,
     recordPlaybackProgress,
     saveVideoSourceOverride,
+    liveSyncState,
     notify,
   } = useLibrary();
   const {
@@ -3585,6 +3586,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           }),
                       })}
                       isAdmin={canAccessAdminConsole}
+                      fallbackApiOrigin={liveSyncState?.mainWebUrl}
                       onManageSource={() => setAdminModalOpen(true)}
                       onSwitchToSub={() => handleAudioTrackChange('sub')}
                       onTogglePlay={togglePlay}
