@@ -10,6 +10,8 @@ import { buildSegmentStorageKey } from '../utils/offlineManifestLogic';
 import {
   base64ToUint8,
   buildQrShareUrl,
+  buildReceiverCandidateRelayBases,
+  buildSenderCandidateRelayBases,
   buildShareWebSocketUrl,
   decodeDirectP2pQrPayload,
   decodeShareBinaryFrame,
@@ -24,6 +26,16 @@ import {
   type ShareAssetKind,
 } from '../utils/qrVideoShareLogic';
 import { DEFAULT_MAIN_WEB_URL } from '../utils/liveSyncLogic';
+import { isPausedDeploymentResponse } from '../utils/streamFallbackLogic';
+import { auth } from './firebase';
+import {
+  closeQrShareSignal,
+  fetchQrShareSignal,
+  publishQrShareSignalOffer,
+  submitQrShareSignalAnswer,
+  subscribeQrShareSignal,
+  updateQrShareSignalOfferCandidates,
+} from './firestoreService';
 
 export type ShareTransferTransport = 'p2p' | 'relay';
 
@@ -69,6 +81,10 @@ export interface QrSenderSessionOptions {
   fallbackRelayOrigin?: string | null;
 }
 
+export interface QrReceiverOptions {
+  fallbackRelayOrigin?: string | null;
+}
+
 interface ShareMetaMessage {
   type: 'share:meta';
   transferId: string;
@@ -91,10 +107,14 @@ interface SharePollItem {
 }
 
 const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+  ],
 };
 
-const WS_CONNECT_TIMEOUT_MS = 2500;
 const WS_PING_INTERVAL_MS = 15000;
 const HTTP_BATCH_MAX_FRAMES = 8;
 const HTTP_IDLE_POLL_MS = 220;
@@ -124,36 +144,72 @@ function sendWsJson(ws: WebSocket, payload: unknown): boolean {
   return false;
 }
 
+function getSignedInFirebaseUid(): string | null {
+  try {
+    const uid = auth.currentUser?.uid || '';
+    if (!uid || uid.startsWith('local-')) return null;
+    return uid;
+  } catch {
+    return null;
+  }
+}
+
+async function safeParseJsonResponse(res: Response): Promise<{
+  rawText: string;
+  paused: boolean;
+  data: Record<string, unknown> | null;
+}> {
+  let rawText = '';
+  try {
+    rawText = await res.text();
+  } catch {
+    rawText = '';
+  }
+  const paused = isPausedDeploymentResponse(res.status, rawText);
+  if (!rawText) {
+    return { rawText, paused, data: null };
+  }
+  try {
+    const parsed = JSON.parse(rawText) as unknown;
+    if (parsed && typeof parsed === 'object') {
+      return { rawText, paused, data: parsed as Record<string, unknown> };
+    }
+  } catch {
+    // non-JSON body (HTML 404/402/redirect)
+  }
+  return { rawText, paused, data: null };
+}
+
+function parseCandidateStringToInit(raw: string): RTCIceCandidateInit | null {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return null;
+  if (trimmed.charAt(0) === '{') {
+    try {
+      const parsed = JSON.parse(trimmed) as RTCIceCandidateInit;
+      if (parsed && typeof parsed.candidate === 'string') {
+        return parsed;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return { candidate: trimmed, sdpMid: '0', sdpMLineIndex: 0 };
+}
+
 function buildApiUrl(relayBase: string, path: string): string {
   if (!relayBase) return path;
   return `${relayBase.replace(/\/+$/, '')}${path}`;
 }
 
-function buildCandidateRelayBases(fallbackRelayOrigin?: string | null): string[] {
-  const candidates: string[] = [''];
-  if (typeof window !== 'undefined' && window.location) {
-    const curOrigin = window.location.origin.replace(/\/+$/, '');
-    const publicFromCurrent = resolvePublicShareOrigin(curOrigin);
-    if (publicFromCurrent && publicFromCurrent !== curOrigin && candidates.indexOf(publicFromCurrent) === -1) {
-      candidates.push(publicFromCurrent);
-    }
-    const cleanFallback = fallbackRelayOrigin ? resolvePublicShareOrigin(fallbackRelayOrigin) : '';
-    if (cleanFallback && cleanFallback !== curOrigin && candidates.indexOf(cleanFallback) === -1) {
-      candidates.push(cleanFallback);
-    }
-    const cleanDefault = resolvePublicShareOrigin(DEFAULT_MAIN_WEB_URL);
-    if (cleanDefault && cleanDefault !== curOrigin && candidates.indexOf(cleanDefault) === -1) {
-      candidates.push(cleanDefault);
-    }
-  }
-  return candidates;
-}
-
 async function createRoomOnRelayBase(
   relayBase: string
-): Promise<{ ok: true; code: string; token: string } | { ok: false; status: number; message: string }> {
+): Promise<
+  | { ok: true; code: string; token: string }
+  | { ok: false; status: number; paused?: boolean; message: string }
+> {
   const url = buildApiUrl(relayBase, '/api/share/create');
   let lastStatus = 0;
+  let lastPaused = false;
   let lastMessage = 'Unable to reach share relay.';
 
   // Try POST first, then GET in case a proxy blocks POST bodies with 402/403/405
@@ -176,26 +232,74 @@ async function createRoomOnRelayBase(
     try {
       const res = await attempts[i]();
       lastStatus = res.status;
+      const { paused, data } = await safeParseJsonResponse(res);
+      if (paused) lastPaused = true;
       if (!res.ok) {
-        lastMessage = `HTTP ${res.status}`;
+        lastMessage = paused
+          ? 'App hosting is paused (HTTP 402).'
+          : (data?.error ? String(data.error) : `HTTP ${res.status}`);
         continue;
       }
-      const data = (await res.json()) as {
-        ok?: boolean;
-        code?: string;
-        token?: string;
-        error?: string;
-      };
       if (data && data.ok && data.code && data.token) {
         return { ok: true, code: String(data.code), token: String(data.token) };
       }
-      lastMessage = data?.error || 'Could not create QR share room.';
+      lastMessage = data?.error ? String(data.error) : 'Could not create QR share room.';
     } catch (err) {
       lastMessage = err instanceof Error ? err.message : 'Network error';
     }
   }
 
-  return { ok: false, status: lastStatus, message: lastMessage };
+  return { ok: false, status: lastStatus, paused: lastPaused, message: lastMessage };
+}
+
+async function joinRoomOnRelayBase(
+  relayBase: string,
+  code: string
+): Promise<
+  | { ok: true; token: string }
+  | { ok: false; status: number; paused?: boolean; notFound?: boolean; conflict?: boolean; error: string }
+> {
+  const url = buildApiUrl(relayBase, '/api/share/join');
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+      cache: 'no-store',
+    });
+    const { paused, data } = await safeParseJsonResponse(res);
+    if (res.ok && data && data.ok && data.token) {
+      return { ok: true, token: String(data.token) };
+    }
+    if (paused) {
+      return {
+        ok: false,
+        status: res.status || 402,
+        paused: true,
+        error: 'App hosting is paused on that link (HTTP 402).',
+      };
+    }
+    const errText = data && typeof data.error === 'string' && data.error.trim()
+      ? data.error.trim()
+      : res.status === 404
+      ? 'Share session expired or sender closed the QR screen.'
+      : res.status === 409
+      ? 'Another device is already receiving from this QR code.'
+      : `HTTP ${res.status || 0}`;
+    return {
+      ok: false,
+      status: res.status,
+      notFound: res.status === 404 && Boolean(data),
+      conflict: res.status === 409,
+      error: errText,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
 }
 
 async function postShareMessages(
@@ -364,7 +468,7 @@ export function startQrPairSenderSession(
   let ws: WebSocket | null = null;
   let wsConnectTimer: ReturnType<typeof setTimeout> | null = null;
   let wsPingTimer: ReturnType<typeof setInterval> | null = null;
-  let transportMode: 'connecting' | 'ws' | 'http' | 'p2p_offline' = 'connecting';
+  let transportMode: 'connecting' | 'ws' | 'http' | 'fs_p2p' | 'p2p_offline' = 'connecting';
   let httpPollTimer: ReturnType<typeof setTimeout> | null = null;
   let httpPollingActive = false;
   let httpInitStarted = false;
@@ -372,6 +476,11 @@ export function startQrPairSenderSession(
 
   let pc: RTCPeerConnection | null = null;
   let dc: RTCDataChannel | null = null;
+  let fsPc: RTCPeerConnection | null = null;
+  let fsDc: RTCDataChannel | null = null;
+  let fsUnsubscribe: (() => void) | null = null;
+  let fsSignalPublished = false;
+
   let shareCode = '';
   let participantToken = '';
   let activeRelayBase = '';
@@ -451,6 +560,33 @@ export function startQrPairSenderSession(
     }
   };
 
+  const cleanupFsPeer = () => {
+    if (fsUnsubscribe) {
+      try {
+        fsUnsubscribe();
+      } catch {
+        // ignore
+      }
+      fsUnsubscribe = null;
+    }
+    if (fsDc) {
+      try {
+        fsDc.close();
+      } catch {
+        // ignore
+      }
+      fsDc = null;
+    }
+    if (fsPc) {
+      try {
+        fsPc.close();
+      } catch {
+        // ignore
+      }
+      fsPc = null;
+    }
+  };
+
   const cleanupPeer = () => {
     if (dc) {
       try {
@@ -468,6 +604,7 @@ export function startQrPairSenderSession(
       }
       pc = null;
     }
+    cleanupFsPeer();
   };
 
   const closeAll = (leaveRoom = true) => {
@@ -502,15 +639,26 @@ export function startQrPairSenderSession(
     if (leaveRoom && shareCode && participantToken) {
       sendLeaveBeacon(activeRelayBase, shareCode, 'sender', participantToken);
     }
+    if (leaveRoom && fsSignalPublished && shareCode) {
+      void closeQrShareSignal(shareCode).catch(() => {});
+    }
   };
 
   const sendControlJson = (payload: Record<string, unknown>): Promise<void> => {
     if (closed) return Promise.resolve();
-    if (transportMode === 'p2p_offline') {
+    if (transportMode === 'p2p_offline' || transportMode === 'fs_p2p') {
       if (dc && dc.readyState === 'open') {
         dc.send(JSON.stringify(payload));
       }
       return Promise.resolve();
+    }
+    if (dc && dc.readyState === 'open') {
+      try {
+        dc.send(JSON.stringify(payload));
+        return Promise.resolve();
+      } catch {
+        // fall through to WS / HTTP
+      }
     }
     if (transportMode === 'ws' && ws && ws.readyState === WebSocket.OPEN) {
       sendWsJson(ws, payload);
@@ -622,7 +770,12 @@ export function startQrPairSenderSession(
   function handleControlMessage(msg: Record<string, unknown>) {
     if (closed) return;
     const type = String(msg.type || '');
-    if (type === 'share:pong') return;
+    if (type === 'share:pong' || type === 'share:resumed') {
+      if (type === 'share:resumed' && transportMode !== 'fs_p2p' && transportMode !== 'p2p_offline') {
+        transportMode = 'ws';
+      }
+      return;
+    }
 
     if (type === 'share:created') {
       shareCode = String(msg.code || '');
@@ -633,8 +786,10 @@ export function startQrPairSenderSession(
     }
 
     if (type === 'share:peer_joined') {
+      if (peerConnected) return;
       peerConnected = true;
       peerLeft = false;
+      cleanupFsPeer();
       emit({
         stage: 'paired',
         peerConnected: true,
@@ -830,7 +985,7 @@ export function startQrPairSenderSession(
         }
       };
 
-      const candPromise = gatherInitialIceCandidates(peer, 1100);
+      const candPromise = gatherInitialIceCandidates(peer, 1800);
       const offer = await peer.createOffer();
       await peer.setLocalDescription(offer);
       const candidates = await candPromise;
@@ -863,13 +1018,259 @@ export function startQrPairSenderSession(
     }
   };
 
+  const startFirestoreSignalPublisher = async (
+    targetCode: string,
+    senderUid: string
+  ): Promise<boolean> => {
+    if (closed || peerConnected || typeof RTCPeerConnection === 'undefined') return false;
+    try {
+      cleanupFsPeer();
+      const peer = new RTCPeerConnection(RTC_CONFIG);
+      fsPc = peer;
+
+      const channel = peer.createDataChannel('sora-video', { ordered: true });
+      channel.binaryType = 'arraybuffer';
+      fsDc = channel;
+
+      let remoteApplied = false;
+      const appliedCandidateKeys = new Set<string>();
+      const collectedCandidates: string[] = [];
+      let candidateFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+      channel.onopen = () => {
+        if (closed) return;
+        // Stop polling relay / discard relay PC if Firestore P2P won the pairing race
+        if (httpPollTimer) {
+          clearTimeout(httpPollTimer);
+          httpPollTimer = null;
+        }
+        httpPollingActive = false;
+        dc = channel;
+        pc = peer;
+        peerConnected = true;
+        peerLeft = false;
+        transportMode = 'fs_p2p';
+        emit({
+          stage: 'paired',
+          peerConnected: true,
+          transport: 'p2p',
+          p2pOfflineMode: false,
+          percent: 0,
+        });
+      };
+
+      channel.onclose = () => {
+        if (closed || transportMode !== 'fs_p2p' || !peerConnected) return;
+        peerConnected = false;
+        peerLeft = true;
+        if (activeTransferReject) {
+          activeTransferReject(new Error('Receiver closed the connection.'));
+          activeTransferResolve = null;
+          activeTransferReject = null;
+        }
+        transferInFlight = false;
+        sendingEpisode = null;
+        emit({
+          stage: 'error',
+          peerConnected: false,
+          errorMessage: 'Receiver disconnected. Generate a new QR code to pair again.',
+        });
+      };
+
+      channel.onmessage = (ev) => {
+        if (closed || typeof ev.data !== 'string') return;
+        try {
+          handleControlMessage(JSON.parse(ev.data) as Record<string, unknown>);
+        } catch {
+          // ignore
+        }
+      };
+
+      const offer = await peer.createOffer();
+      await peer.setLocalDescription(offer);
+
+      const initialIceDone = new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        const timer = setTimeout(finish, 1100);
+        peer.onicecandidate = (ev) => {
+          if (closed || fsPc !== peer) return;
+          if (ev.candidate && ev.candidate.candidate) {
+            const serialized = JSON.stringify(ev.candidate.toJSON());
+            if (collectedCandidates.length < 14 && collectedCandidates.indexOf(serialized) === -1) {
+              collectedCandidates.push(serialized);
+              if (fsSignalPublished && !remoteApplied) {
+                if (candidateFlushTimer) clearTimeout(candidateFlushTimer);
+                candidateFlushTimer = setTimeout(() => {
+                  if (closed || fsPc !== peer || remoteApplied) return;
+                  const curSdp = (peer.localDescription && peer.localDescription.sdp) || offer.sdp || '';
+                  void updateQrShareSignalOfferCandidates({
+                    code: targetCode,
+                    offerSdp: curSdp,
+                    offerCandidates: collectedCandidates.slice(),
+                  }).catch(() => {});
+                }, 250);
+              }
+            }
+          } else {
+            clearTimeout(timer);
+            finish();
+          }
+        };
+        peer.onicegatheringstatechange = () => {
+          if (peer.iceGatheringState === 'complete') {
+            clearTimeout(timer);
+            finish();
+          }
+        };
+      });
+
+      await initialIceDone;
+      if (closed || peerConnected || fsPc !== peer) {
+        if (candidateFlushTimer) clearTimeout(candidateFlushTimer);
+        return false;
+      }
+
+      const finalSdp = (peer.localDescription && peer.localDescription.sdp) || offer.sdp || '';
+      const published = await publishQrShareSignalOffer({
+        code: targetCode,
+        senderUid,
+        offerSdp: finalSdp,
+        offerCandidates: collectedCandidates.slice(),
+      });
+      if (!published || closed || peerConnected || fsPc !== peer) {
+        if (candidateFlushTimer) clearTimeout(candidateFlushTimer);
+        return false;
+      }
+      fsSignalPublished = true;
+
+      fsUnsubscribe = subscribeQrShareSignal(
+        targetCode,
+        (sig) => {
+          if (closed || !sig || fsPc !== peer) return;
+          if (!remoteApplied && sig.answerSdp && sig.status === 'paired') {
+            remoteApplied = true;
+            void peer
+              .setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp: sig.answerSdp }))
+              .then(async () => {
+                for (let i = 0; i < sig.answerCandidates.length; i += 1) {
+                  const rawCand = sig.answerCandidates[i];
+                  if (appliedCandidateKeys.has(rawCand)) continue;
+                  appliedCandidateKeys.add(rawCand);
+                  const init = parseCandidateStringToInit(rawCand);
+                  if (init) {
+                    await peer.addIceCandidate(new RTCIceCandidate(init)).catch(() => {});
+                  }
+                }
+              })
+              .catch(() => {});
+          } else if (remoteApplied && sig.answerCandidates.length > 0) {
+            for (let i = 0; i < sig.answerCandidates.length; i += 1) {
+              const rawCand = sig.answerCandidates[i];
+              if (appliedCandidateKeys.has(rawCand)) continue;
+              appliedCandidateKeys.add(rawCand);
+              const init = parseCandidateStringToInit(rawCand);
+              if (init) {
+                void peer.addIceCandidate(new RTCIceCandidate(init)).catch(() => {});
+              }
+            }
+          }
+        },
+        () => {
+          // Non-fatal; HTTP/WS relay remains active if listening fails
+        }
+      );
+      return true;
+    } catch {
+      cleanupFsPeer();
+      return false;
+    }
+  };
+
+  const attachRelayWebSocketUpgrade = (relayBase: string) => {
+    if (closed || typeof WebSocket === 'undefined' || !shareCode || !participantToken) return;
+    try {
+      const wsUrl = buildShareWebSocketUrl(undefined, relayBase || null);
+      const sock = new WebSocket(wsUrl);
+      ws = sock;
+
+      sock.onopen = () => {
+        if (closed || ws !== sock || transportMode === 'fs_p2p' || transportMode === 'p2p_offline') {
+          try {
+            sock.close();
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        sendWsJson(sock, {
+          type: 'share:resume',
+          code: shareCode,
+          role: 'sender',
+          token: participantToken,
+          after: lastPollSeq,
+        });
+        wsPingTimer = setInterval(() => {
+          if (sock.readyState === WebSocket.OPEN) {
+            sendWsJson(sock, { type: 'share:ping' });
+          }
+        }, WS_PING_INTERVAL_MS);
+      };
+
+      sock.onmessage = (event) => {
+        if (closed || typeof event.data !== 'string') return;
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(event.data) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        handleControlMessage(msg);
+      };
+
+      sock.onerror = () => {
+        if (ws === sock) {
+          clearWsTimers();
+          if (transportMode === 'ws') {
+            transportMode = 'http';
+            startHttpPolling();
+          }
+        }
+      };
+
+      sock.onclose = () => {
+        if (ws === sock) {
+          ws = null;
+          clearWsTimers();
+          if (!closed && transportMode === 'ws') {
+            transportMode = 'http';
+            startHttpPolling();
+          }
+        }
+      };
+    } catch {
+      // HTTP polling remains cleanly active
+    }
+  };
+
   const initHttpOrFallbackSession = async () => {
     if (closed || httpInitStarted || shareCode) return;
     httpInitStarted = true;
     transportMode = 'http';
 
-    const relayCandidates = buildCandidateRelayBases(options?.fallbackRelayOrigin);
+    const curOrigin =
+      typeof window !== 'undefined' && window.location ? window.location.origin : '';
+    const relayCandidates = buildSenderCandidateRelayBases({
+      currentOrigin: curOrigin,
+      fallbackRelayOrigin: options?.fallbackRelayOrigin,
+      defaultMainWebUrl: DEFAULT_MAIN_WEB_URL,
+    });
     let lastError = 'Unable to connect to share relay.';
+    const signedInUid = getSignedInFirebaseUid();
 
     for (let i = 0; i < relayCandidates.length; i += 1) {
       if (closed) return;
@@ -883,12 +1284,37 @@ export function startQrPairSenderSession(
         qrPayload = buildQrShareUrl(getPublicPageOrigin(), shareCode, activeRelayBase || null);
         emit({ stage: 'waiting_peer', peerConnected: false, percent: 0 });
         startHttpPolling();
+        attachRelayWebSocketUpgrade(activeRelayBase);
+        if (signedInUid) {
+          void startFirestoreSignalPublisher(shareCode, signedInUid);
+        }
         return;
       }
       lastError = result.message;
     }
 
-    // All server relays unreachable / 402: seamlessly generate Direct Offline P2P Offer QR
+    // All HTTP relays failed (e.g., Vercel HTTP 402 or offline):
+    // Try cloud Firestore signaling first so a single scan works without manual 2-way QR exchange.
+    if (signedInUid) {
+      const fsCode = generateQrShareCode(6);
+      const fsOk = await startFirestoreSignalPublisher(fsCode, signedInUid);
+      if (fsOk && !closed) {
+        shareCode = fsCode;
+        qrPayload = buildQrShareUrl(getPublicPageOrigin(), fsCode, null);
+        p2pOfflineMode = false;
+        transportMode = 'fs_p2p';
+        emit({
+          stage: 'waiting_peer',
+          peerConnected: false,
+          qrPayload,
+          p2pOfflineMode: false,
+          percent: 0,
+        });
+        return;
+      }
+    }
+
+    // Last resort when offline & unsigned: generate Direct Offline P2P Offer QR
     const p2pStarted = await initDirectP2pOfferQr();
     if (!p2pStarted && !closed) {
       emit({
@@ -896,29 +1322,6 @@ export function startQrPairSenderSession(
         peerConnected: false,
         errorMessage: lastError,
       });
-    }
-  };
-
-  const switchToHttpTransport = () => {
-    if (closed || transportMode === 'p2p_offline') return;
-    clearWsTimers();
-    if (ws) {
-      ws.onopen = null;
-      ws.onmessage = null;
-      ws.onerror = null;
-      ws.onclose = null;
-      try {
-        ws.close();
-      } catch {
-        // ignore
-      }
-      ws = null;
-    }
-    transportMode = 'http';
-    if (shareCode && participantToken) {
-      startHttpPolling();
-    } else {
-      void initHttpOrFallbackSession();
     }
   };
 
@@ -1186,77 +1589,7 @@ export function startQrPairSenderSession(
   };
 
   emit({ stage: 'connecting', peerConnected: false, percent: 0 });
-
-  if (typeof WebSocket === 'undefined') {
-    void initHttpOrFallbackSession();
-    return {
-      close: () => closeAll(true),
-      sendEpisode,
-      acceptDirectP2pAnswer,
-    };
-  }
-
-  try {
-    ws = new WebSocket(buildShareWebSocketUrl());
-  } catch {
-    void initHttpOrFallbackSession();
-    return {
-      close: () => closeAll(true),
-      sendEpisode,
-      acceptDirectP2pAnswer,
-    };
-  }
-
-  wsConnectTimer = setTimeout(() => {
-    if (!closed && transportMode === 'connecting') {
-      switchToHttpTransport();
-    }
-  }, WS_CONNECT_TIMEOUT_MS);
-
-  ws.onopen = () => {
-    if (wsConnectTimer) {
-      clearTimeout(wsConnectTimer);
-      wsConnectTimer = null;
-    }
-    if (closed || !ws || transportMode === 'http' || transportMode === 'p2p_offline') {
-      try {
-        if (ws) ws.close();
-      } catch {
-        // ignore
-      }
-      return;
-    }
-    transportMode = 'ws';
-    sendWsJson(ws, { type: 'share:create' });
-    wsPingTimer = setInterval(() => {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        sendWsJson(ws, { type: 'share:ping' });
-      }
-    }, WS_PING_INTERVAL_MS);
-  };
-
-  ws.onmessage = (event) => {
-    if (closed || typeof event.data !== 'string') return;
-    let msg: Record<string, unknown>;
-    try {
-      msg = JSON.parse(event.data) as Record<string, unknown>;
-    } catch {
-      return;
-    }
-    handleControlMessage(msg);
-  };
-
-  ws.onerror = () => {
-    if (!closed && transportMode !== 'p2p_offline') {
-      switchToHttpTransport();
-    }
-  };
-
-  ws.onclose = () => {
-    if (!closed && transportMode !== 'p2p_offline') {
-      switchToHttpTransport();
-    }
-  };
+  void initHttpOrFallbackSession();
 
   return {
     close: () => closeAll(true),
@@ -1291,7 +1624,8 @@ export function startQrEpisodeSender(
 export function startQrEpisodeReceiver(
   rawInputOrCode: string,
   onProgress: (state: ShareTransferProgress) => void,
-  onEpisodeSaved?: (episode: OfflineEpisodeRecord) => Promise<void> | void
+  onEpisodeSaved?: (episode: OfflineEpisodeRecord) => Promise<void> | void,
+  options?: QrReceiverOptions
 ): QrShareController {
   const parsedInput = parseQrShareInput(rawInputOrCode);
   const code =
@@ -1300,16 +1634,16 @@ export function startQrEpisodeReceiver(
       : parsedInput?.kind === 'p2p'
       ? parsedInput.payload.c
       : normalizeQrShareCode(rawInputOrCode);
-  const relayOrigin = parsedInput?.kind === 'room' ? parsedInput.relayOrigin || '' : '';
+  const parsedRelayOrigin = parsedInput?.kind === 'room' ? parsedInput.relayOrigin || '' : '';
+  let activeRelayBase = parsedRelayOrigin;
 
   let closed = false;
   let ws: WebSocket | null = null;
-  let wsConnectTimer: ReturnType<typeof setTimeout> | null = null;
   let wsPingTimer: ReturnType<typeof setInterval> | null = null;
-  let transportMode: 'connecting' | 'ws' | 'http' | 'p2p_offline' = 'connecting';
+  let fsConnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let transportMode: 'connecting' | 'ws' | 'http' | 'fs_p2p' | 'p2p_offline' = 'connecting';
   let httpPollTimer: ReturnType<typeof setTimeout> | null = null;
   let httpPollingActive = false;
-  let httpInitStarted = false;
   let participantToken = '';
   let lastPollSeq = 0;
 
@@ -1356,7 +1690,7 @@ export function startQrEpisodeReceiver(
     onProgress({
       stage: partial.stage || (peerConnected ? 'paired' : 'connecting'),
       code,
-      relayOrigin: relayOrigin || undefined,
+      relayOrigin: activeRelayBase || undefined,
       qrPayload: partial.qrPayload,
       p2pOfflineMode: partial.p2pOfflineMode,
       peerConnected: partial.peerConnected !== undefined ? partial.peerConnected : peerConnected,
@@ -1387,10 +1721,6 @@ export function startQrEpisodeReceiver(
   };
 
   const clearWsTimers = () => {
-    if (wsConnectTimer) {
-      clearTimeout(wsConnectTimer);
-      wsConnectTimer = null;
-    }
     if (wsPingTimer) {
       clearInterval(wsPingTimer);
       wsPingTimer = null;
@@ -1401,6 +1731,10 @@ export function startQrEpisodeReceiver(
     if (closed) return;
     closed = true;
     clearWsTimers();
+    if (fsConnectTimer) {
+      clearTimeout(fsConnectTimer);
+      fsConnectTimer = null;
+    }
     if (httpPollTimer) {
       clearTimeout(httpPollTimer);
       httpPollTimer = null;
@@ -1439,17 +1773,25 @@ export function startQrEpisodeReceiver(
       ws = null;
     }
     if (leaveRoom && code && participantToken) {
-      sendLeaveBeacon(relayOrigin, code, 'receiver', participantToken);
+      sendLeaveBeacon(activeRelayBase, code, 'receiver', participantToken);
     }
   };
 
   const sendControlJson = (payload: Record<string, unknown>): Promise<void> => {
     if (closed) return Promise.resolve();
-    if (transportMode === 'p2p_offline') {
+    if (transportMode === 'p2p_offline' || transportMode === 'fs_p2p') {
       if (dc && dc.readyState === 'open') {
         dc.send(JSON.stringify(payload));
       }
       return Promise.resolve();
+    }
+    if (dc && dc.readyState === 'open') {
+      try {
+        dc.send(JSON.stringify(payload));
+        return Promise.resolve();
+      } catch {
+        // fall through to WS / HTTP
+      }
     }
     if (transportMode === 'ws' && ws && ws.readyState === WebSocket.OPEN) {
       sendWsJson(ws, payload);
@@ -1459,10 +1801,11 @@ export function startQrEpisodeReceiver(
       return Promise.resolve();
     }
     const targetToken = participantToken;
+    const targetRelay = activeRelayBase;
     jsonSendChain = jsonSendChain.then(async () => {
       if (closed) return;
       await postShareMessages(
-        relayOrigin,
+        targetRelay,
         code,
         'receiver',
         targetToken,
@@ -1619,7 +1962,12 @@ export function startQrEpisodeReceiver(
   function handleControlMessage(msg: Record<string, unknown>) {
     if (closed) return;
     const type = String(msg.type || '');
-    if (type === 'share:pong') return;
+    if (type === 'share:pong' || type === 'share:resumed') {
+      if (type === 'share:resumed' && transportMode !== 'fs_p2p' && transportMode !== 'p2p_offline') {
+        transportMode = 'ws';
+      }
+      return;
+    }
 
     if (type === 'share:joined') {
       if (msg.token) participantToken = String(msg.token);
@@ -1763,7 +2111,7 @@ export function startQrEpisodeReceiver(
           `/api/share/poll?code=${encodeURIComponent(code)}` +
           `&role=receiver&token=${encodeURIComponent(participantToken)}` +
           `&after=${lastPollSeq}`;
-        const res = await fetch(buildApiUrl(relayOrigin, path), { cache: 'no-store' });
+        const res = await fetch(buildApiUrl(activeRelayBase, path), { cache: 'no-store' });
         if (res.status === 404 || res.status === 403) {
           if (!closed && !finalizing) {
             let errMsg = 'Share session expired or sender closed the QR screen.';
@@ -1838,70 +2186,310 @@ export function startQrEpisodeReceiver(
     }, 30);
   };
 
-  const initHttpSession = async () => {
-    if (closed || httpInitStarted || participantToken) return;
-    httpInitStarted = true;
-    transportMode = 'http';
+  const attachRelayWebSocketUpgrade = (relayBase: string) => {
+    if (closed || typeof WebSocket === 'undefined' || !code || !participantToken) return;
     try {
-      const res = await fetch(buildApiUrl(relayOrigin, '/api/share/join'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code }),
-        cache: 'no-store',
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        code?: string;
-        token?: string;
-        error?: string;
+      const wsUrl = buildShareWebSocketUrl(undefined, relayBase || null);
+      const sock = new WebSocket(wsUrl);
+      sock.binaryType = 'arraybuffer';
+      ws = sock;
+
+      sock.onopen = () => {
+        if (closed || ws !== sock || transportMode === 'fs_p2p' || transportMode === 'p2p_offline') {
+          try {
+            sock.close();
+          } catch {
+            // ignore
+          }
+          return;
+        }
+        sendWsJson(sock, {
+          type: 'share:resume',
+          code,
+          role: 'receiver',
+          token: participantToken,
+          after: lastPollSeq,
+        });
+        wsPingTimer = setInterval(() => {
+          if (sock.readyState === WebSocket.OPEN) {
+            sendWsJson(sock, { type: 'share:ping' });
+          }
+        }, WS_PING_INTERVAL_MS);
       };
-      if (!res.ok || !data.ok || !data.token) {
-        emit({
-          stage: 'error',
-          peerConnected: false,
-          errorMessage: data.error || 'Share session expired or sender closed the QR screen.',
-        });
-        closeAll(false);
-        return;
-      }
-      if (closed) return;
-      participantToken = String(data.token);
-      peerConnected = true;
-      activeTransport = 'relay';
-      emit({ stage: 'paired', peerConnected: true, percent: 0 });
-      startHttpPolling();
+
+      sock.onmessage = (event) => {
+        if (closed) return;
+        if (event.data instanceof ArrayBuffer) {
+          handleBinaryFrameBuffer(event.data, 'relay');
+          return;
+        }
+        if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
+          void event.data.arrayBuffer().then((buf) => handleBinaryFrameBuffer(buf, 'relay'));
+          return;
+        }
+        if (typeof event.data !== 'string') return;
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(event.data) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        handleControlMessage(msg);
+      };
+
+      sock.onerror = () => {
+        if (ws === sock) {
+          clearWsTimers();
+          if (transportMode === 'ws') {
+            transportMode = 'http';
+            startHttpPolling();
+          }
+        }
+      };
+
+      sock.onclose = () => {
+        if (ws === sock) {
+          ws = null;
+          clearWsTimers();
+          if (!closed && !finalizing && transportMode === 'ws') {
+            transportMode = 'http';
+            startHttpPolling();
+          }
+        }
+      };
     } catch {
-      if (!closed) {
-        emit({
-          stage: 'error',
-          peerConnected: false,
-          errorMessage: 'Unable to connect to sender.',
-        });
-      }
+      // HTTP polling handles transfers cleanly
     }
   };
 
-  const switchToHttpTransport = () => {
-    if (closed || finalizing || transportMode === 'p2p_offline') return;
-    clearWsTimers();
-    if (ws) {
-      ws.onopen = null;
-      ws.onmessage = null;
-      ws.onerror = null;
-      ws.onclose = null;
-      try {
-        ws.close();
-      } catch {
-        // ignore
+  const tryFirestoreSignalJoin = async (targetCode: string): Promise<boolean> => {
+    const uid = getSignedInFirebaseUid();
+    if (!uid || closed || typeof RTCPeerConnection === 'undefined') return false;
+
+    let signalDoc = await fetchQrShareSignal(targetCode).catch(() => null);
+    for (let attempt = 0; attempt < 4 && !closed && (!signalDoc || !signalDoc.offerSdp); attempt += 1) {
+      await sleepMs(450);
+      if (closed) return false;
+      signalDoc = await fetchQrShareSignal(targetCode).catch(() => null);
+    }
+
+    if (
+      closed ||
+      !signalDoc ||
+      signalDoc.status === 'closed' ||
+      !signalDoc.offerSdp ||
+      (signalDoc.receiverUid && signalDoc.receiverUid !== uid)
+    ) {
+      return false;
+    }
+
+    try {
+      const peer = new RTCPeerConnection(RTC_CONFIG);
+      pc = peer;
+      transportMode = 'fs_p2p';
+
+      const collectedAnswerCandidates: string[] = [];
+
+      peer.ondatachannel = (dcEv) => {
+        const channel = dcEv.channel;
+        channel.binaryType = 'arraybuffer';
+        dc = channel;
+        channel.onopen = () => {
+          if (closed) return;
+          if (fsConnectTimer) {
+            clearTimeout(fsConnectTimer);
+            fsConnectTimer = null;
+          }
+          peerConnected = true;
+          activeTransport = 'p2p';
+          transportMode = 'fs_p2p';
+          emit({
+            stage: 'paired',
+            peerConnected: true,
+            transport: 'p2p',
+            percent: 0,
+          });
+        };
+        channel.onclose = () => {
+          if (closed || !peerConnected) return;
+          peerConnected = false;
+          emit({
+            stage: 'error',
+            peerConnected: false,
+            errorMessage: 'Sender closed the connection.',
+          });
+        };
+        channel.onmessage = (binEv) => {
+          if (typeof binEv.data === 'string') {
+            try {
+              handleControlMessage(JSON.parse(binEv.data) as Record<string, unknown>);
+            } catch {
+              // ignore
+            }
+          } else if (binEv.data instanceof ArrayBuffer) {
+            handleBinaryFrameBuffer(binEv.data, 'p2p');
+          } else if (typeof Blob !== 'undefined' && binEv.data instanceof Blob) {
+            void binEv.data.arrayBuffer().then((buf) => handleBinaryFrameBuffer(buf, 'p2p'));
+          }
+        };
+      };
+
+      const icePromise = new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        const timer = setTimeout(finish, 1500);
+        peer.onicecandidate = (ev) => {
+          if (ev.candidate && ev.candidate.candidate) {
+            const serialized = JSON.stringify(ev.candidate.toJSON());
+            if (
+              collectedAnswerCandidates.length < 14 &&
+              collectedAnswerCandidates.indexOf(serialized) === -1
+            ) {
+              collectedAnswerCandidates.push(serialized);
+            }
+          } else {
+            clearTimeout(timer);
+            finish();
+          }
+        };
+        peer.onicegatheringstatechange = () => {
+          if (peer.iceGatheringState === 'complete') {
+            clearTimeout(timer);
+            finish();
+          }
+        };
+      });
+
+      await peer.setRemoteDescription(
+        new RTCSessionDescription({ type: 'offer', sdp: signalDoc.offerSdp })
+      );
+
+      for (let i = 0; i < signalDoc.offerCandidates.length; i += 1) {
+        const init = parseCandidateStringToInit(signalDoc.offerCandidates[i]);
+        if (init) {
+          await peer.addIceCandidate(new RTCIceCandidate(init)).catch(() => {});
+        }
       }
-      ws = null;
+
+      const answer = await peer.createAnswer();
+      await peer.setLocalDescription(answer);
+      await icePromise;
+      if (closed) return false;
+
+      const finalAnswerSdp = (peer.localDescription && peer.localDescription.sdp) || answer.sdp || '';
+      await submitQrShareSignalAnswer({
+        code: targetCode,
+        receiverUid: uid,
+        answerSdp: finalAnswerSdp,
+        answerCandidates: collectedAnswerCandidates.slice(),
+      });
+
+      fsConnectTimer = setTimeout(() => {
+        if (!closed && !peerConnected) {
+          emit({
+            stage: 'error',
+            peerConnected: false,
+            errorMessage:
+              'Could not complete direct connection between devices. Connect both devices to the same Wi-Fi or live app URL and try again.',
+          });
+          closeAll(false);
+        }
+      }, 15000);
+
+      return true;
+    } catch {
+      if (pc) {
+        try {
+          pc.close();
+        } catch {
+          // ignore
+        }
+        pc = null;
+      }
+      return false;
     }
-    transportMode = 'http';
-    if (participantToken) {
-      startHttpPolling();
-    } else {
-      void initHttpSession();
+  };
+
+  const startReceiverDiscovery = async () => {
+    const curOrigin =
+      typeof window !== 'undefined' && window.location ? window.location.origin : '';
+    const candidates = buildReceiverCandidateRelayBases({
+      parsedRelayOrigin,
+      currentOrigin: curOrigin,
+      fallbackRelayOrigin: options?.fallbackRelayOrigin,
+      defaultMainWebUrl: DEFAULT_MAIN_WEB_URL,
+    });
+
+    let sawPausedHost = false;
+    let sawNotFound = false;
+    let sawConflict = false;
+    let lastError = 'Unable to connect to sender.';
+
+    for (let pass = 0; pass < 2; pass += 1) {
+      if (pass === 1) {
+        await sleepMs(450);
+      }
+      if (closed) return;
+
+      for (let i = 0; i < candidates.length; i += 1) {
+        if (closed) return;
+        const base = candidates[i];
+        const joined = await joinRoomOnRelayBase(base, code);
+        if (joined.ok) {
+          if (closed) return;
+          activeRelayBase = base;
+          participantToken = joined.token;
+          peerConnected = true;
+          activeTransport = 'relay';
+          transportMode = 'http';
+          emit({
+            stage: 'paired',
+            peerConnected: true,
+            relayOrigin: activeRelayBase || undefined,
+            percent: 0,
+          });
+          startHttpPolling();
+          attachRelayWebSocketUpgrade(activeRelayBase);
+          return;
+        }
+        if (joined.paused) sawPausedHost = true;
+        if (joined.notFound) sawNotFound = true;
+        if (joined.conflict) sawConflict = true;
+        if (joined.error) lastError = joined.error;
+      }
+
+      // If relay endpoints didn't find/reach the room (e.g. cross-container ais-dev/ais-pre or serverless),
+      // automatically attempt cross-device Firestore WebRTC signaling on pass 0.
+      if (pass === 0) {
+        const fsJoined = await tryFirestoreSignalJoin(code);
+        if (fsJoined) {
+          return;
+        }
+      }
     }
+
+    if (closed) return;
+
+    let finalMessage = lastError || 'Unable to connect to sender.';
+    if (sawConflict) {
+      finalMessage = 'Another device is already connected to this QR code. Generate a new QR code on the sender.';
+    } else if (sawNotFound) {
+      finalMessage = 'Share session expired or sender closed the QR screen.';
+    } else if (sawPausedHost && !sawNotFound) {
+      finalMessage = 'App hosting is paused on that link. Open the active live app URL on both devices.';
+    } else if (!finalMessage || finalMessage === 'Network error' || /^HTTP \d+$/.test(finalMessage)) {
+      finalMessage = 'Unable to connect to sender. Keep the sender QR screen open and check your connection.';
+    }
+
+    emit({
+      stage: 'error',
+      peerConnected: false,
+      errorMessage: finalMessage,
+    });
   };
 
   // Direct Offline P2P QR Offer flow (when sender had HTTP 402 / offline fallback)
@@ -1960,7 +2548,7 @@ export function startQrEpisodeReceiver(
       };
     };
 
-    const candPromise = gatherInitialIceCandidates(peer, 1100);
+    const candPromise = gatherInitialIceCandidates(peer, 1800);
     void peer
       .setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: offerPayload.s }))
       .then(async () => {
@@ -2010,80 +2598,7 @@ export function startQrEpisodeReceiver(
   }
 
   emit({ stage: 'connecting', peerConnected: false, percent: 0 });
-
-  if (typeof WebSocket === 'undefined') {
-    void initHttpSession();
-    return { close: () => closeAll(true) };
-  }
-
-  try {
-    ws = new WebSocket(buildShareWebSocketUrl(undefined, relayOrigin || null));
-    ws.binaryType = 'arraybuffer';
-  } catch {
-    void initHttpSession();
-    return { close: () => closeAll(true) };
-  }
-
-  wsConnectTimer = setTimeout(() => {
-    if (!closed && transportMode === 'connecting') {
-      switchToHttpTransport();
-    }
-  }, WS_CONNECT_TIMEOUT_MS);
-
-  ws.onopen = () => {
-    if (wsConnectTimer) {
-      clearTimeout(wsConnectTimer);
-      wsConnectTimer = null;
-    }
-    if (closed || !ws || transportMode === 'http') {
-      try {
-        if (ws) ws.close();
-      } catch {
-        // ignore
-      }
-      return;
-    }
-    transportMode = 'ws';
-    sendWsJson(ws, { type: 'share:join', code });
-    wsPingTimer = setInterval(() => {
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        sendWsJson(ws, { type: 'share:ping' });
-      }
-    }, WS_PING_INTERVAL_MS);
-  };
-
-  ws.onmessage = (event) => {
-    if (closed) return;
-    if (event.data instanceof ArrayBuffer) {
-      handleBinaryFrameBuffer(event.data, 'relay');
-      return;
-    }
-    if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
-      void event.data.arrayBuffer().then((buf) => handleBinaryFrameBuffer(buf, 'relay'));
-      return;
-    }
-    if (typeof event.data !== 'string') return;
-
-    let msg: Record<string, unknown>;
-    try {
-      msg = JSON.parse(event.data) as Record<string, unknown>;
-    } catch {
-      return;
-    }
-    handleControlMessage(msg);
-  };
-
-  ws.onerror = () => {
-    if (!closed && !finalizing) {
-      switchToHttpTransport();
-    }
-  };
-
-  ws.onclose = () => {
-    if (!closed && !finalizing) {
-      switchToHttpTransport();
-    }
-  };
+  void startReceiverDiscovery();
 
   return {
     close: () => closeAll(true),

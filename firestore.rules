@@ -438,6 +438,28 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidQrShareCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 12 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function isValidQrShareSignal(data, shareCode) {
+      return data.keys().hasAll(['code', 'senderUid', 'receiverUid', 'status', 'offerSdp', 'offerCandidates', 'answerSdp', 'answerCandidates', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['code', 'senderUid', 'receiverUid', 'status', 'offerSdp', 'offerCandidates', 'answerSdp', 'answerCandidates', 'createdAt', 'updatedAt'])
+        && isValidQrShareCode(data.code)
+        && data.code == shareCode
+        && isValidId(data.senderUid)
+        && data.receiverUid is string && (data.receiverUid == '' || isValidId(data.receiverUid))
+        && data.status is string && data.status in ['waiting', 'paired', 'closed']
+        && data.offerSdp is string && data.offerSdp.size() >= 10 && data.offerSdp.size() <= 20000
+        && data.offerCandidates is list && data.offerCandidates.size() <= 16
+        && (data.offerCandidates.size() == 0 || (data.offerCandidates[0] is string && data.offerCandidates[0].size() <= 600))
+        && data.answerSdp is string && data.answerSdp.size() <= 20000
+        && data.answerCandidates is list && data.answerCandidates.size() <= 16
+        && (data.answerCandidates.size() == 0 || (data.answerCandidates[0] is string && data.answerCandidates[0].size() <= 600))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidLiveSyncSettings(data) {
       return data.keys().hasAll(['catalogRevision', 'mangaRevision', 'settingsRevision', 'appBuildVersion', 'mainWebUrl', 'announcementEnabled', 'announcementTitle', 'announcementMessage', 'updatedBy', 'updatedAt'])
         && data.keys().hasOnly(['catalogRevision', 'mangaRevision', 'settingsRevision', 'appBuildVersion', 'mainWebUrl', 'announcementEnabled', 'announcementTitle', 'announcementMessage', 'updatedBy', 'updatedAt'])
@@ -941,6 +963,53 @@ service cloud.firestore {
           && isSignedIn()
           && (existing().senderUid == request.auth.uid || isAdmin());
       }
+    }
+
+    // Cross-device QR Video Share WebRTC signaling rooms
+    match /qrShareSignals/{shareCode} {
+      allow get: if isValidQrShareCode(shareCode)
+        && isSignedIn()
+        && (
+          resource == null ||
+          resource.data.senderUid == request.auth.uid ||
+          resource.data.receiverUid == '' ||
+          resource.data.receiverUid == request.auth.uid ||
+          isAdmin()
+        );
+      allow list: if false;
+      allow create: if isValidQrShareCode(shareCode)
+        && isSignedIn()
+        && isValidQrShareSignal(incoming(), shareCode)
+        && incoming().senderUid == request.auth.uid
+        && incoming().receiverUid == ''
+        && incoming().status == 'waiting'
+        && incoming().answerSdp == ''
+        && incoming().answerCandidates.size() == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidQrShareCode(shareCode)
+        && isSignedIn()
+        && isValidQrShareSignal(incoming(), shareCode)
+        && incoming().code == existing().code
+        && incoming().senderUid == existing().senderUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && existing().status != 'closed'
+        && (
+          (
+            existing().senderUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['offerSdp', 'offerCandidates', 'status', 'updatedAt'])
+          ) || (
+            (existing().receiverUid == '' || existing().receiverUid == request.auth.uid)
+            && incoming().receiverUid == request.auth.uid
+            && incoming().status in ['waiting', 'paired']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['receiverUid', 'answerSdp', 'answerCandidates', 'status', 'updatedAt'])
+          ) ||
+          isAdmin()
+        );
+      allow delete: if isValidQrShareCode(shareCode)
+        && isSignedIn()
+        && (existing().senderUid == request.auth.uid || isAdmin());
     }
   }
 }

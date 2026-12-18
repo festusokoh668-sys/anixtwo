@@ -1,5 +1,15 @@
 import { fetchAniListMediaById, searchAniListCatalog } from '../src/utils/serverApiLogic.ts';
 
+const ANILIST_CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Accept',
+};
+
+export function OPTIONS() {
+  return new Response(null, { status: 204, headers: ANILIST_CORS_HEADERS });
+}
+
 export async function GET(request: Request) {
   const { pathname, searchParams } = new URL(request.url);
   const route = searchParams.get('__route') || '';
@@ -11,10 +21,12 @@ export async function GET(request: Request) {
     });
     return Response.json(result.body, {
       status: result.status,
-      headers:
-        result.status === 200
+      headers: {
+        ...ANILIST_CORS_HEADERS,
+        ...(result.status === 200
           ? { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' }
-          : undefined,
+          : {}),
+      },
     });
   }
 
@@ -33,9 +45,11 @@ export async function GET(request: Request) {
 
   return Response.json(result.body, {
     status: result.status,
-    headers:
-      result.status === 200
+    headers: {
+      ...ANILIST_CORS_HEADERS,
+      ...(result.status === 200
         ? { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' }
-        : undefined,
+        : {}),
+    },
   });
 }

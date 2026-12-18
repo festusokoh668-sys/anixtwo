@@ -76,6 +76,69 @@ export function fillContiguousEpisodesForSeason(
 }
 
 /**
+ * Combines curated season blueprints with live AniList season updates so
+ * blueprint seasons keep their full episode floor while live fetches can
+ * update titles, episode metadata, or append newly released seasons/episodes.
+ */
+export function mergeSeasonInfoLists(
+  blueprint?: ResolvedSeasonInfo[] | null,
+  live?: ResolvedSeasonInfo[] | null
+): ResolvedSeasonInfo[] {
+  const bpList = Array.isArray(blueprint) ? blueprint : [];
+  const liveList = Array.isArray(live) ? live : [];
+
+  if (bpList.length === 0 && liveList.length === 0) return [];
+  if (bpList.length === 0) {
+    return liveList.slice().sort((a, b) => a.seasonNumber - b.seasonNumber);
+  }
+  if (liveList.length === 0) {
+    return bpList.slice().sort((a, b) => a.seasonNumber - b.seasonNumber);
+  }
+
+  const matchedLiveIndices = new Set<number>();
+  const merged: ResolvedSeasonInfo[] = [];
+
+  for (let i = 0; i < bpList.length; i += 1) {
+    const bp = bpList[i];
+    let matchIdx = liveList.findIndex(
+      (lv, idx) =>
+        !matchedLiveIndices.has(idx) &&
+        ((bp.anilistId && lv.anilistId === bp.anilistId) ||
+          lv.seasonNumber === bp.seasonNumber)
+    );
+
+    if (matchIdx >= 0) {
+      matchedLiveIndices.add(matchIdx);
+      const lv = liveList[matchIdx];
+      merged.push({
+        seasonNumber: bp.seasonNumber,
+        title: lv.title || bp.title,
+        streamTitle: lv.streamTitle || bp.streamTitle,
+        anilistId: lv.anilistId || bp.anilistId,
+        episodeCount: Math.max(bp.episodeCount, lv.episodeCount || 0),
+        durationSeconds: lv.durationSeconds || bp.durationSeconds,
+        releaseYear: lv.releaseYear || bp.releaseYear,
+        coverImage: lv.coverImage || bp.coverImage,
+        bannerImage: lv.bannerImage || bp.bannerImage,
+        episodeMeta: {
+          ...(bp.episodeMeta || {}),
+          ...(lv.episodeMeta || {}),
+        },
+      });
+    } else {
+      merged.push(bp);
+    }
+  }
+
+  for (let i = 0; i < liveList.length; i += 1) {
+    if (matchedLiveIndices.has(i)) continue;
+    merged.push(liveList[i]);
+  }
+
+  return merged.sort((a, b) => a.seasonNumber - b.seasonNumber);
+}
+
+/**
  * Merges live multi-season metadata from /api/anime/seasons into an Anime object
  * while preserving any curated titles, descriptions, thumbnails, or custom stream sources.
  */

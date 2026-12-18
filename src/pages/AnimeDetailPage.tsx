@@ -70,6 +70,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
     activeDownloads,
     getSavedEpisode,
     openBatchDownloader,
+    isOnline,
   } = useOffline();
 
   const [loadingExternal, setLoadingExternal] = useState(false);
@@ -173,10 +174,10 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
   }, [anime?.id]);
 
   useEffect(() => {
-    if (anime) {
+    if (anime && isOnline) {
       void loadLiveSeasons(anime);
     }
-  }, [anime?.id, loadLiveSeasons]);
+  }, [anime?.id, isOnline, loadLiveSeasons]);
 
   useEffect(() => {
     setEpisodeRangeIndex(0);

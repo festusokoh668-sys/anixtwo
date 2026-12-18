@@ -451,7 +451,9 @@ export async function POST(request: Request) {
         { status: 400, headers: SHARE_CORS_HEADERS }
       );
     }
-    const joined = joinShareRoom(String(body.code || ''));
+    const joined = joinShareRoom(String(body.code || ''), {
+      allowReclaimIfReceiverSocketClosed: true,
+    });
     if (!joined.ok) {
       return Response.json(
         { ok: false, error: joined.error },

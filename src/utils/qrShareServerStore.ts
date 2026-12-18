@@ -19,6 +19,7 @@ export interface SharedRoomRecord {
   lastActiveAt: number;
   senderOnline: boolean;
   receiverJoined: boolean;
+  receiverLastActiveAt: number;
   senderSeq: number;
   receiverSeq: number;
   senderInbox: QueuedShareItem[];
@@ -26,6 +27,7 @@ export interface SharedRoomRecord {
 }
 
 const SHARE_ROOM_TTL_MS = 30 * 60 * 1000;
+const RECEIVER_STALE_RECLAIM_MS = 8000;
 const MAX_INBOX_FRAMES = 450;
 
 declare global {
@@ -86,6 +88,7 @@ export function createShareRoom(): SharedRoomRecord {
     lastActiveAt: now,
     senderOnline: true,
     receiverJoined: false,
+    receiverLastActiveAt: 0,
     senderSeq: 0,
     receiverSeq: 0,
     senderInbox: [],
@@ -109,7 +112,8 @@ export function deleteShareRoom(rawCode: string): void {
 }
 
 export function joinShareRoom(
-  rawCode: string
+  rawCode: string,
+  options?: { allowReclaimIfReceiverSocketClosed?: boolean }
 ):
   | { ok: true; room: SharedRoomRecord; receiverToken: string }
   | { ok: false; status: number; error: string } {
@@ -126,7 +130,12 @@ export function joinShareRoom(
       error: 'Share session expired or sender closed the QR screen.',
     };
   }
-  if (room.receiverJoined && room.receiverToken) {
+  const now = Date.now();
+  const receiverIsStale =
+    Boolean(options?.allowReclaimIfReceiverSocketClosed) &&
+    room.receiverLastActiveAt > 0 &&
+    now - room.receiverLastActiveAt > RECEIVER_STALE_RECLAIM_MS;
+  if (room.receiverJoined && room.receiverToken && !receiverIsStale) {
     return {
       ok: false,
       status: 409,
@@ -136,7 +145,8 @@ export function joinShareRoom(
   const token = generateSessionToken();
   room.receiverToken = token;
   room.receiverJoined = true;
-  room.lastActiveAt = Date.now();
+  room.receiverLastActiveAt = now;
+  room.lastActiveAt = now;
   pushToShareInbox(room, 'sender', 'json', { type: 'share:peer_joined', code });
   return { ok: true, room, receiverToken: token };
 }
@@ -203,7 +213,11 @@ export function drainShareInbox(
   role: SharePeerRole,
   afterSeq: number
 ): { items: QueuedShareItem[]; latestSeq: number } {
-  room.lastActiveAt = Date.now();
+  const now = Date.now();
+  room.lastActiveAt = now;
+  if (role === 'receiver') {
+    room.receiverLastActiveAt = now;
+  }
   const inbox = role === 'sender' ? room.senderInbox : room.receiverInbox;
   const trimmed = inbox.filter((item) => item.seq > afterSeq);
   // Keep only items above afterSeq so acknowledged frames free RAM immediately

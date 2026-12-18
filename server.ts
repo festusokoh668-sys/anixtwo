@@ -434,7 +434,7 @@ async function startServer() {
     });
   });
 
-  app.use('/api/stream', (req, res, next) => {
+  app.use(['/api/stream', '/api/anime', '/api/anilist'], (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Range, Accept');
@@ -1191,7 +1191,14 @@ async function startServer() {
   app.post('/api/share/join', (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const body = (req.body || {}) as Record<string, unknown>;
-    const joined = joinShareRoom(String(body.code || ''));
+    const cleanCode = normalizeQrShareCode(String(body.code || ''));
+    const existingSockets = cleanCode ? shareSocketsByCode.get(cleanCode) : undefined;
+    const allowReclaim = Boolean(
+      !existingSockets?.receiverWs || existingSockets.receiverWs.readyState !== WebSocket.OPEN
+    );
+    const joined = joinShareRoom(String(body.code || ''), {
+      allowReclaimIfReceiverSocketClosed: allowReclaim,
+    });
     if (!joined.ok) {
       res.status(joined.status).json({ ok: false, error: joined.error });
       return;
@@ -1403,7 +1410,14 @@ async function startServer() {
 
       if (type === 'share:join') {
         detachShareSocket(ws, true);
-        const joined = joinShareRoom(String(msg.code || ''));
+        const cleanCode = normalizeQrShareCode(String(msg.code || ''));
+        const existingSockets = cleanCode ? shareSocketsByCode.get(cleanCode) : undefined;
+        const allowReclaim = Boolean(
+          !existingSockets?.receiverWs || existingSockets.receiverWs.readyState !== WebSocket.OPEN
+        );
+        const joined = joinShareRoom(String(msg.code || ''), {
+          allowReclaimIfReceiverSocketClosed: allowReclaim,
+        });
         if (!joined.ok) {
           sendJson(ws, { type: 'share:error', message: joined.error });
           return;
@@ -1453,6 +1467,7 @@ async function startServer() {
         shareSocketMeta.set(ws, { code: room.code, role, alive: true });
 
         const { items } = drainShareInbox(room, role, afterSeq);
+        sendJson(ws, { type: 'share:resumed', code: room.code, role });
         for (const item of items) {
           if (item.kind === 'json') {
             sendJson(ws, item.data);

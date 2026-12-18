@@ -82,6 +82,7 @@ export function QrVideoShareModal({
   const [receivedEpisodes, setReceivedEpisodes] = useState<OfflineEpisodeRecord[]>([]);
   const [senderScanAnswerOpen, setSenderScanAnswerOpen] = useState(false);
   const [sendActionError, setSendActionError] = useState<string>('');
+  const [autoInitialDismissed, setAutoInitialDismissed] = useState(false);
 
   const senderControllerRef = useRef<QrSenderSessionController | null>(null);
   const receiverControllerRef = useRef<QrShareController | null>(null);
@@ -91,6 +92,9 @@ export function QrVideoShareModal({
   const streamRef = useRef<MediaStream | null>(null);
   const scanTimerRef = useRef<number | null>(null);
   const handledAutoInitialRef = useRef<string | null>(null);
+  const lastScannedRawRef = useRef<string>('');
+
+  const effectiveInitialCode = autoInitialDismissed ? null : initialCode;
 
   const sortedAvailableEpisodes = useMemo(() => {
     if (!episode) return availableEpisodes;
@@ -146,7 +150,9 @@ export function QrVideoShareModal({
     setReceivedEpisodes([]);
     setSenderScanAnswerOpen(false);
     setSendActionError('');
+    setAutoInitialDismissed(false);
     handledAutoInitialRef.current = null;
+    lastScannedRawRef.current = '';
     onClose();
   }, [onClose, stopCamera, stopControllers]);
 
@@ -161,6 +167,7 @@ export function QrVideoShareModal({
       stopControllers();
       setCameraError('');
       setReceivedEpisodes([]);
+      lastScannedRawRef.current = rawInput;
 
       receiverControllerRef.current = startQrEpisodeReceiver(
         rawInput,
@@ -173,10 +180,11 @@ export function QrVideoShareModal({
             return [savedEp, ...prev];
           });
           await onReceiveComplete(savedEp);
-        }
+        },
+        { fallbackRelayOrigin }
       );
     },
-    [onReceiveComplete, stopCamera, stopControllers]
+    [fallbackRelayOrigin, onReceiveComplete, stopCamera, stopControllers]
   );
 
   const handleScanImageFile = useCallback(
@@ -287,8 +295,8 @@ export function QrVideoShareModal({
 
     let cancelled = false;
     QRCode.toDataURL(qrText, {
-      width: 260,
-      margin: 2,
+      width: progress?.p2pOfflineMode ? 280 : 260,
+      margin: progress?.p2pOfflineMode ? 3 : 2,
       errorCorrectionLevel: progress?.p2pOfflineMode ? 'L' : 'M',
       color: {
         dark: '#050706',
@@ -307,36 +315,45 @@ export function QrVideoShareModal({
     };
   }, [open, mode, progress?.code, progress?.relayOrigin, progress?.qrPayload, progress?.peerConnected, progress?.p2pOfflineMode]);
 
+  // Reset initial dismissal when modal reopens with a fresh initialCode
+  useEffect(() => {
+    if (open) {
+      setAutoInitialDismissed(false);
+    }
+  }, [open, initialCode]);
+
   // Receiver auto-join if launched from QR URL (?receive=CODE[&relay=...])
   useEffect(() => {
-    if (!open || mode !== 'receive' || !initialCode) return;
-    const parsedInitial = parseQrShareInput(initialCode);
-    if (parsedInitial && handledAutoInitialRef.current !== initialCode) {
-      handledAutoInitialRef.current = initialCode;
+    if (!open || mode !== 'receive' || !effectiveInitialCode) return;
+    const parsedInitial = parseQrShareInput(effectiveInitialCode);
+    if (parsedInitial && handledAutoInitialRef.current !== effectiveInitialCode) {
+      handledAutoInitialRef.current = effectiveInitialCode;
       if (parsedInitial.kind === 'room') {
         setManualCodeInput(parsedInitial.code);
       }
-      startReceivingFromScan(initialCode);
+      startReceivingFromScan(effectiveInitialCode);
     }
-  }, [open, mode, initialCode, startReceivingFromScan]);
+  }, [open, mode, effectiveInitialCode, startReceivingFromScan]);
 
   // Camera scanner: runs in Receive scan step OR Sender Direct-P2P Confirmation scan step
   const shouldRunCameraScanner =
     open &&
-    ((mode === 'receive' && !initialCode && !progress) ||
+    ((mode === 'receive' && !effectiveInitialCode && !progress) ||
       (mode === 'send' && senderScanAnswerOpen && !progress?.peerConnected));
 
   useEffect(() => {
     if (!shouldRunCameraScanner) return;
 
     let cancelled = false;
+    let scanTriggered = false;
     let lastNativeScanAt = 0;
     let lastJsQrScanAt = 0;
     let detectorBusy = false;
 
     const handleScannedText = (decoded: string) => {
-      if (cancelled) return;
+      if (cancelled || scanTriggered) return;
       if (mode === 'send' && senderScanAnswerOpen && senderControllerRef.current) {
+        scanTriggered = true;
         void senderControllerRef.current
           .acceptDirectP2pAnswer(decoded)
           .then(() => {
@@ -346,11 +363,14 @@ export function QrVideoShareModal({
               setCameraError('');
             }
           })
-          .catch(() => {});
+          .catch(() => {
+            scanTriggered = false;
+          });
         return;
       }
       const parsed = parseQrShareInput(decoded);
       if (parsed) {
+        scanTriggered = true;
         startReceivingFromScan(decoded);
       }
     };
@@ -426,11 +446,11 @@ export function QrVideoShareModal({
 
             // Always also run jsQR fallback periodically so devices with flaky BarcodeDetector still decode fast
             const jsQrInterval = nativeDetector ? 360 : 140;
-            if (timestamp - lastJsQrScanAt >= jsQrInterval) {
+            if (!scanTriggered && timestamp - lastJsQrScanAt >= jsQrInterval) {
               lastJsQrScanAt = timestamp;
               const canvas = canvasRef.current;
               if (canvas) {
-                const maxSide = 480;
+                const maxSide = 720;
                 const scale = Math.min(1, maxSide / Math.max(v.videoWidth, v.videoHeight));
                 const targetW = Math.max(120, Math.round(v.videoWidth * scale));
                 const targetH = Math.max(120, Math.round(v.videoHeight * scale));
@@ -1118,19 +1138,37 @@ export function QrVideoShareModal({
                 <div className="py-4 text-center space-y-3">
                   <AlertCircle className="w-9 h-9 text-amber-400 mx-auto" />
                   <p className="text-xs text-amber-300">{progress.errorMessage}</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      stopControllers();
-                      handledAutoInitialRef.current = null;
-                      setProgress(null);
-                      setCameraError('');
-                    }}
-                    className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>Scan Again</span>
-                  </button>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {lastScannedRawRef.current && (
+                      <button
+                        type="button"
+                        onClick={() => startReceivingFromScan(lastScannedRawRef.current)}
+                        className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Retry</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopControllers();
+                        setAutoInitialDismissed(true);
+                        handledAutoInitialRef.current = null;
+                        lastScannedRawRef.current = '';
+                        setProgress(null);
+                        setCameraError('');
+                      }}
+                      className={`min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold text-white cursor-pointer ${
+                        lastScannedRawRef.current
+                          ? 'bg-white/10 hover:bg-white/15'
+                          : 'bg-madder-600 hover:bg-madder-500'
+                      }`}
+                    >
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>Scan Again</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

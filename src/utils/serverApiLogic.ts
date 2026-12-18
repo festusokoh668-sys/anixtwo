@@ -359,6 +359,7 @@ export async function searchAniListCatalog(params: {
           seasonYear
           startDate { year }
           episodes
+          nextAiringEpisode { episode }
           chapters
           duration
           averageScore
@@ -474,6 +475,7 @@ export async function fetchAniListMediaById(params: {
         seasonYear
         startDate { year }
         episodes
+        nextAiringEpisode { episode }
         chapters
         duration
         averageScore

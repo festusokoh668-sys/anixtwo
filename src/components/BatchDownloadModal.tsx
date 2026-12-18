@@ -55,13 +55,21 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     activeDownloads,
     storageSummary,
     refreshOfflineIndex,
+    isOnline,
   } = useOffline();
-  const { getAnimeBySlug, loadLiveSeasons, isLoadingLiveSeasons } = useLibrary();
+  const {
+    getAnimeBySlug,
+    enrichAnimeSeasons,
+    cacheExternalAnime,
+    loadLiveSeasons,
+    isLoadingLiveSeasons,
+  } = useLibrary();
 
   const anime = useMemo(() => {
     if (!batchModalAnime) return null;
-    return getAnimeBySlug(batchModalAnime.slug) || batchModalAnime;
-  }, [batchModalAnime, getAnimeBySlug]);
+    const known = getAnimeBySlug(batchModalAnime.slug);
+    return known || enrichAnimeSeasons(batchModalAnime);
+  }, [batchModalAnime, getAnimeBySlug, enrichAnimeSeasons]);
 
   const [selectedSeason, setSelectedSeason] = useState(1);
   const [rangeIndex, setRangeIndex] = useState(0);
@@ -84,17 +92,25 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     [quality, networkProfile]
   );
 
-  // Hydrate full season/episode list & device storage when modal opens
+  // Reset selection state only when opening a different anime
   useEffect(() => {
-    if (!anime) return;
-    setSelectedSeason(anime.seasons[0]?.seasonNumber ?? 1);
+    if (!batchModalAnime) return;
+    setSelectedSeason(batchModalAnime.seasons[0]?.seasonNumber ?? 1);
     setRangeIndex(0);
     setAudioTrack('sub');
     setSelectedEpisodeIds(new Set());
     setQueuedNotice(0);
-    void loadLiveSeasons(anime);
+    cacheExternalAnime(batchModalAnime);
+  }, [batchModalAnime?.id, cacheExternalAnime]);
+
+  // Hydrate full season/episode list & device storage when modal opens or reconnects
+  useEffect(() => {
+    if (!anime) return;
+    if (isOnline) {
+      void loadLiveSeasons(anime);
+    }
     void refreshOfflineIndex();
-  }, [anime?.id, loadLiveSeasons, refreshOfflineIndex]);
+  }, [anime?.id, isOnline, loadLiveSeasons, refreshOfflineIndex]);
 
   useEffect(() => {
     if (!anime || isBatchModalMinimized) return;

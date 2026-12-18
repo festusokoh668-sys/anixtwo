@@ -580,20 +580,42 @@ export function buildSeasonDisplayTitle(
   return `Season ${seasonNumber}: ${subtitle}`;
 }
 
-async function queryAniList<T>(query: string, variables: Record<string, unknown>): Promise<T | null> {
-  const res = await fetch(ANILIST_ENDPOINT, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-      'User-Agent': 'SoraCatalog/1.0',
-    },
-    body: JSON.stringify({ query, variables }),
-    signal: AbortSignal.timeout(9000),
-  });
-  if (!res.ok) return null;
-  const json = (await res.json()) as { data?: T };
-  return json.data ?? null;
+async function queryAniList<T>(
+  query: string,
+  variables: Record<string, unknown>
+): Promise<T | null> {
+  let lastStatus = 0;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const res = await fetch(ANILIST_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'User-Agent': 'SoraCatalog/1.0',
+      },
+      body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(9000),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { data?: T };
+      return json.data ?? null;
+    }
+    lastStatus = res.status;
+    if (res.status === 429 || res.status >= 500) {
+      if (attempt === 0) {
+        const retryAfterSec = Number(res.headers.get('retry-after') || 0);
+        const delayMs =
+          Number.isFinite(retryAfterSec) && retryAfterSec > 0
+            ? Math.min(2500, retryAfterSec * 1000)
+            : 800;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      throw new Error(`AniList metadata temporarily busy (HTTP ${res.status}).`);
+    }
+    return null;
+  }
+  throw new Error(`AniList metadata temporarily unavailable (HTTP ${lastStatus}).`);
 }
 
 async function fetchMediaNodeById(id: number): Promise<AniListSeasonNode | null> {

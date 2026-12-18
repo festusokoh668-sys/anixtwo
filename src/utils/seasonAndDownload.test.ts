@@ -10,8 +10,11 @@ import {
 import {
   findEpisodeByIdWithFallback,
   mergeAnimeWithLiveSeasons,
+  mergeSeasonInfoLists,
   normalizeAnimeContiguousSeasons,
 } from './seasonMergeLogic.ts';
+import { CURATED_SEASON_BLUEPRINTS } from '../data/catalogSeasonBlueprints.ts';
+import { ANIME_CATALOGUE } from '../data/animeCatalog.ts';
 import {
   estimateHlsPlaylistBytes,
   parseHlsPlaylist,
@@ -202,6 +205,76 @@ describe('seasonMergeLogic contiguous episode generation', () => {
     assert.ok(fallbackHit);
     assert.equal(fallbackHit.seasonNumber, 2);
     assert.equal(fallbackHit.episodeNumber, 5);
+  });
+
+  it('merges curated season blueprints with live seasons without shrinking episode floors', () => {
+    const bp = CURATED_SEASON_BLUEPRINTS['one-piece'];
+    const mergedInfo = mergeSeasonInfoLists(bp, [
+      {
+        seasonNumber: 1,
+        title: 'Season 1',
+        streamTitle: 'ONE PIECE',
+        anilistId: 21,
+        episodeCount: 1185,
+        durationSeconds: 1440,
+        releaseYear: 1999,
+        coverImage: '',
+        bannerImage: '',
+        episodeMeta: { 1185: { title: 'Live Update Episode' } },
+      },
+    ]);
+    assert.equal(mergedInfo.length, 1);
+    assert.equal(mergedInfo[0].episodeCount, 1185);
+    assert.equal(mergedInfo[0].episodeMeta[1185]?.title, 'Live Update Episode');
+
+    // Partial/stale live result cannot shrink blueprint below 1180
+    const protectedInfo = mergeSeasonInfoLists(bp, [
+      {
+        seasonNumber: 1,
+        title: 'Season 1',
+        streamTitle: 'ONE PIECE',
+        anilistId: 21,
+        episodeCount: 2,
+        durationSeconds: 1440,
+        releaseYear: 1999,
+        coverImage: '',
+        bannerImage: '',
+        episodeMeta: {},
+      },
+    ]);
+    assert.equal(protectedInfo[0].episodeCount, 1180);
+  });
+
+  it('provides complete contiguous episode lists for every anime in the curated catalog', () => {
+    for (const baseAnime of ANIME_CATALOGUE) {
+      const bp = CURATED_SEASON_BLUEPRINTS[baseAnime.slug];
+      assert.ok(bp && bp.length > 0, `Missing blueprint for ${baseAnime.slug}`);
+      const enriched = mergeAnimeWithLiveSeasons(baseAnime, bp);
+      for (const s of enriched.seasons) {
+        const expectedNums = Array.from({ length: s.episodes.length }, (_, idx) => idx + 1);
+        assert.deepEqual(
+          s.episodes.map((ep) => ep.episodeNumber),
+          expectedNums,
+          `Non-contiguous episodes in ${baseAnime.slug} season ${s.seasonNumber}`
+        );
+      }
+    }
+
+    const shippuden = ANIME_CATALOGUE.find((a) => a.slug === 'naruto-shippuden')!;
+    const fullShippuden = mergeAnimeWithLiveSeasons(
+      shippuden,
+      CURATED_SEASON_BLUEPRINTS['naruto-shippuden']
+    );
+    assert.equal(fullShippuden.episodeCount, 500);
+    assert.equal(fullShippuden.seasons[0].episodes.length, 500);
+
+    const onePiece = ANIME_CATALOGUE.find((a) => a.slug === 'one-piece')!;
+    const fullOnePiece = mergeAnimeWithLiveSeasons(
+      onePiece,
+      CURATED_SEASON_BLUEPRINTS['one-piece']
+    );
+    assert.equal(fullOnePiece.episodeCount, 1180);
+    assert.equal(fullOnePiece.seasons[0].episodes.length, 1180);
   });
 });
 

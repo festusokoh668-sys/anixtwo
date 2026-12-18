@@ -49,12 +49,18 @@ import {
 } from '../utils/anilistMapper';
 import { fetchAniListJson } from '../utils/anilistClientCache';
 import { buildHeroTrendingSlides, mergeCatalogWithOverrides } from '../utils/catalogLogic';
+import { CURATED_SEASON_BLUEPRINTS } from '../data/catalogSeasonBlueprints';
 import type { AnimeSeasonsResponse, ResolvedSeasonInfo } from '../utils/animeSeasonsResolver';
 import {
   findEpisodeByIdWithFallback,
   mergeAnimeWithLiveSeasons,
+  mergeSeasonInfoLists,
   normalizeAnimeContiguousSeasons,
 } from '../utils/seasonMergeLogic';
+import {
+  isPausedDeploymentResponse,
+  resolveStreamApiOrigins,
+} from '../utils/streamFallbackLogic';
 
 export interface ToastMessage {
   id: string;
@@ -74,6 +80,7 @@ interface LibraryContextValue {
   getAnimeBySlug: (slug: string) => Anime | undefined;
   cacheExternalAnime: (items: Anime | Anime[]) => void;
   fetchOrGetAnimeBySlug: (slug: string) => Promise<Anime | undefined>;
+  enrichAnimeSeasons: (anime: Anime) => Anime;
   loadLiveSeasons: (anime: Anime) => Promise<void>;
   isLoadingLiveSeasons: (animeId: string) => boolean;
   getEpisodeById: (anime: Anime, episodeId: string) => Episode | undefined;
@@ -122,6 +129,7 @@ const LEGACY_HISTORY_KEY = 'kurohana_guest_watch_history_v1';
 const RECENT_SEARCHES_KEY = 'anix_recent_searches_v1';
 const LEGACY_SEARCHES_KEY = 'kurohana_recent_searches_v1';
 const CACHED_ANILIST_ANIME_KEY = 'anix_cached_anilist_anime_v1';
+const LIVE_SEASONS_CACHE_KEY = 'sora_live_seasons_v1';
 
 const INITIAL_NOTIFICATIONS: AppNotification[] = [
   {
@@ -147,9 +155,21 @@ const LibraryContext = createContext<LibraryContextValue | null>(null);
 export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const { firebaseUser, isAdmin } = useAuth();
   const [catalogOverrides, setCatalogOverrides] = useState<Anime[]>([]);
-  const [liveSeasonsMap, setLiveSeasonsMap] = useState<Record<string, ResolvedSeasonInfo[]>>({});
+  const [liveSeasonsMap, setLiveSeasonsMap] = useState<Record<string, ResolvedSeasonInfo[]>>(() => {
+    try {
+      const raw = localStorage.getItem(LIVE_SEASONS_CACHE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, ResolvedSeasonInfo[]>;
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return {};
+  });
   const [loadingSeasonsIds, setLoadingSeasonsIds] = useState<Record<string, boolean>>({});
   const fetchedSeasonsRef = useRef<Set<string>>(new Set());
+  const inFlightSeasonsRef = useRef<Set<string>>(new Set());
   const lastRemoteWatchSyncRef = useRef<Record<string, number>>({});
   const [managedGenres, setManagedGenres] = useState<string[] | null>(null);
   const [watchlist, setWatchlist] = useState<WatchlistEntry[]>([]);
@@ -413,9 +433,11 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
 
   const enrichAnimeSeasons = useCallback(
     (anime: Anime): Anime => {
-      const live = liveSeasonsMap[anime.id];
-      if (live && live.length > 0) {
-        return mergeAnimeWithLiveSeasons(anime, live);
+      const blueprint = CURATED_SEASON_BLUEPRINTS[anime.slug];
+      const live = liveSeasonsMap[anime.id] || liveSeasonsMap[anime.slug];
+      const combined = mergeSeasonInfoLists(blueprint, live);
+      if (combined.length > 0) {
+        return mergeAnimeWithLiveSeasons(anime, combined);
       }
       return normalizeAnimeContiguousSeasons(anime);
     },
@@ -435,31 +457,86 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     return [...catalog, ...extras];
   }, [catalog, cachedExternalAnime, enrichAnimeSeasons]);
 
-  const loadLiveSeasons = useCallback(async (anime: Anime): Promise<void> => {
-    if (!anime?.id) return;
-    if (fetchedSeasonsRef.current.has(anime.id)) return;
-    fetchedSeasonsRef.current.add(anime.id);
-
-    setLoadingSeasonsIds((prev) => ({ ...prev, [anime.id]: true }));
-    try {
-      const params = new URLSearchParams();
-      if (anime.anilistId) params.set('anilistId', String(anime.anilistId));
-      if (anime.title) params.set('title', anime.title);
-      const res = await fetch(`/api/anime/seasons?${params.toString()}`);
-      if (!res.ok) return;
-      const data = (await res.json()) as AnimeSeasonsResponse;
-      if (Array.isArray(data.seasons) && data.seasons.length > 0) {
-        setLiveSeasonsMap((prev) => ({
-          ...prev,
-          [anime.id]: data.seasons,
-        }));
+  const loadLiveSeasons = useCallback(
+    async (anime: Anime): Promise<void> => {
+      if (!anime?.id) return;
+      if (fetchedSeasonsRef.current.has(anime.id) || inFlightSeasonsRef.current.has(anime.id)) {
+        return;
       }
-    } catch {
-      // keep normalized fallback seasons
-    } finally {
-      setLoadingSeasonsIds((prev) => ({ ...prev, [anime.id]: false }));
-    }
-  }, []);
+      inFlightSeasonsRef.current.add(anime.id);
+      setLoadingSeasonsIds((prev) => ({ ...prev, [anime.id]: true }));
+
+      try {
+        const params = new URLSearchParams();
+        const resolvedAlId = anime.anilistId || parseAniListRouteId(anime.slug);
+        if (resolvedAlId) params.set('anilistId', String(resolvedAlId));
+        if (anime.title) params.set('title', anime.title);
+        const query = params.toString();
+        const origins = resolveStreamApiOrigins(
+          typeof window !== 'undefined' ? window.location.origin : '',
+          liveSyncState.mainWebUrl
+        );
+
+        for (let i = 0; i < origins.length; i += 1) {
+          const origin = origins[i];
+          const endpoint = origin ? `${origin}/api/anime/seasons?${query}` : `/api/anime/seasons?${query}`;
+          try {
+            const res = await fetch(endpoint);
+            const rawText = await res.text();
+            if (isPausedDeploymentResponse(res.status, rawText)) {
+              continue;
+            }
+            if (!res.ok) {
+              continue;
+            }
+            const data = JSON.parse(rawText) as AnimeSeasonsResponse;
+            if (Array.isArray(data.seasons) && data.seasons.length > 0) {
+              fetchedSeasonsRef.current.add(anime.id);
+              setLiveSeasonsMap((prev) => {
+                const next: Record<string, ResolvedSeasonInfo[]> = {
+                  ...prev,
+                  [anime.id]: data.seasons,
+                };
+                const keys = Object.keys(next);
+                let trimmed = next;
+                if (keys.length > 100) {
+                  trimmed = {};
+                  for (let k = keys.length - 100; k < keys.length; k += 1) {
+                    const key = keys[k];
+                    trimmed[key] = next[key];
+                  }
+                }
+                try {
+                  localStorage.setItem(LIVE_SEASONS_CACHE_KEY, JSON.stringify(trimmed));
+                } catch {
+                  // Fallback: strip optional episodeMeta before saving if quota is tight
+                  try {
+                    const compact: Record<string, ResolvedSeasonInfo[]> = {};
+                    const trimKeys = Object.keys(trimmed);
+                    for (let k = 0; k < trimKeys.length; k += 1) {
+                      const key = trimKeys[k];
+                      compact[key] = trimmed[key].map((s) => ({ ...s, episodeMeta: {} }));
+                    }
+                    localStorage.setItem(LIVE_SEASONS_CACHE_KEY, JSON.stringify(compact));
+                  } catch {
+                    // ignore storage quota errors
+                  }
+                }
+                return trimmed;
+              });
+              break;
+            }
+          } catch {
+            // Try next candidate origin
+          }
+        }
+      } finally {
+        inFlightSeasonsRef.current.delete(anime.id);
+        setLoadingSeasonsIds((prev) => ({ ...prev, [anime.id]: false }));
+      }
+    },
+    [liveSyncState.mainWebUrl]
+  );
 
   const isLoadingLiveSeasons = useCallback(
     (animeId: string) => Boolean(loadingSeasonsIds[animeId]),
@@ -551,19 +628,44 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       const anilistId = parseAniListRouteId(slug);
       if (!anilistId) return undefined;
 
-      try {
-        const result = await fetchAniListJson<{ media?: AniListMediaResult | null }>(
-          `/api/anilist/media?id=${anilistId}&type=ANIME`
-        );
-        if (!result.ok || !result.data?.media) return undefined;
-        const mapped = mapAniListMediaToAnime(result.data.media);
-        cacheExternalAnime(mapped);
-        return mapped;
-      } catch {
-        return undefined;
+      const origins = resolveStreamApiOrigins(
+        typeof window !== 'undefined' ? window.location.origin : '',
+        liveSyncState.mainWebUrl
+      );
+
+      for (let i = 0; i < origins.length; i += 1) {
+        const origin = origins[i];
+        const endpoint = origin
+          ? `${origin}/api/anilist/media?id=${anilistId}&type=ANIME`
+          : `/api/anilist/media?id=${anilistId}&type=ANIME`;
+        try {
+          let media: AniListMediaResult | null | undefined;
+          if (!origin) {
+            const result = await fetchAniListJson<{ media?: AniListMediaResult | null }>(endpoint);
+            if (result.ok && result.data?.media) {
+              media = result.data.media;
+            }
+          } else {
+            const res = await fetch(endpoint);
+            const rawText = await res.text();
+            if (!isPausedDeploymentResponse(res.status, rawText) && res.ok) {
+              const parsed = JSON.parse(rawText) as { media?: AniListMediaResult | null };
+              media = parsed?.media;
+            }
+          }
+          if (media) {
+            const mapped = mapAniListMediaToAnime(media);
+            cacheExternalAnime(mapped);
+            return enrichAnimeSeasons(mapped);
+          }
+        } catch {
+          // Try next origin
+        }
       }
+
+      return undefined;
     },
-    [getAnimeBySlug, cacheExternalAnime]
+    [getAnimeBySlug, cacheExternalAnime, enrichAnimeSeasons, liveSyncState.mainWebUrl]
   );
 
   const getEpisodeById = useCallback(
@@ -827,6 +929,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       getAnimeBySlug,
       cacheExternalAnime,
       fetchOrGetAnimeBySlug,
+      enrichAnimeSeasons,
       loadLiveSeasons,
       isLoadingLiveSeasons,
       getEpisodeById,
@@ -868,6 +971,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       getAnimeBySlug,
       cacheExternalAnime,
       fetchOrGetAnimeBySlug,
+      enrichAnimeSeasons,
       loadLiveSeasons,
       isLoadingLiveSeasons,
       getEpisodeById,

@@ -165,6 +165,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     catalog,
     getAnimeBySlug,
     fetchOrGetAnimeBySlug,
+    enrichAnimeSeasons,
     loadLiveSeasons,
     isLoadingLiveSeasons,
     getEpisodeById,
@@ -243,9 +244,18 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
         episodes: episodes.sort((a, b) => a.episodeNumber - b.episodeNumber),
       }));
 
-    return {
+    const slugAlMatch = primary.animeSlug.match(/anilist-(\d+)/i);
+    const idAlMatch = primary.animeId.match(/anilist-(\d+)/i);
+    const parsedAlId = slugAlMatch
+      ? Number(slugAlMatch[1])
+      : idAlMatch
+      ? Number(idAlMatch[1])
+      : undefined;
+
+    return enrichAnimeSeasons({
       id: primary.animeId,
       slug: primary.animeSlug,
+      anilistId: parsedAlId && Number.isInteger(parsedAlId) ? parsedAlId : undefined,
       title: primary.animeTitle,
       alternativeTitle: '',
       synopsis: 'Saved locally on this device for offline viewing.',
@@ -270,8 +280,8 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       similarIds: [],
       hasSub: true,
       hasDub: list.some((r) => r.audioTrack === 'dub'),
-    };
-  }, [catalogAnime, offlineEpisodes, savedOfflineForRoute, slug]);
+    });
+  }, [catalogAnime, offlineEpisodes, savedOfflineForRoute, slug, enrichAnimeSeasons]);
 
   const similarAnime = useMemo(() => {
     if (!anime) return [];
@@ -324,10 +334,10 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
   }, [slug, anime, isOnline, fetchOrGetAnimeBySlug]);
 
   useEffect(() => {
-    if (anime && isOnline && catalogAnime) {
+    if (anime && isOnline) {
       void loadLiveSeasons(anime);
     }
-  }, [anime?.id, isOnline, catalogAnime, loadLiveSeasons]);
+  }, [anime?.id, isOnline, loadLiveSeasons]);
 
   const episode = useMemo(
     () =>
@@ -5305,20 +5315,26 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       {/* 50-Episode Pack Tabs */}
                       {sidebarEpisodeRanges.length > 0 && (
                         <div className="flex items-center gap-3 overflow-x-auto pb-0.5 no-scrollbar">
-                          {sidebarEpisodeRanges.map((r, idx) => (
+                          {sidebarEpisodeRanges.map((r, idx) => {
+                            const safeSidebarRangeIdx = Math.min(
+                              sidebarRangeIndex,
+                              sidebarEpisodeRanges.length - 1
+                            );
+                            return (
                             <button
                               key={r.label}
                               type="button"
                               onClick={() => setSidebarRangeIndex(idx)}
                               className={`shrink-0 px-0.5 py-0.5 bg-transparent border-0 border-b-2 text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
-                                idx === sidebarRangeIndex
+                                idx === safeSidebarRangeIdx
                                   ? 'border-madder-500 text-madder-400'
                                   : 'border-transparent text-slate-400 hover:text-white'
                               }`}
                             >
                               {r.label}
                             </button>
-                          ))}
+                            );
+                          })}
                         </div>
                       )}
                     </div>

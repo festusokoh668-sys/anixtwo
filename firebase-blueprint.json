@@ -478,6 +478,35 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["roomCode", "senderUid", "senderName", "senderPhoto", "text", "createdAt"]
+    },
+    "QrShareSignal": {
+      "title": "QrShareSignal",
+      "description": "Ephemeral WebRTC offer/answer signaling record keyed by QR pairing code for cross-origin and multi-instance peer pairing.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 4, "maxLength": 12, "pattern": "^[A-Z0-9]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiverUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["waiting", "paired", "closed"] },
+        "offerSdp": { "type": "string", "minLength": 10, "maxLength": 20000 },
+        "offerCandidates": { "type": "array", "items": { "type": "string", "maxLength": 600 } },
+        "answerSdp": { "type": "string", "maxLength": 20000 },
+        "answerCandidates": { "type": "array", "items": { "type": "string", "maxLength": 600 } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "code",
+        "senderUid",
+        "receiverUid",
+        "status",
+        "offerSdp",
+        "offerCandidates",
+        "answerSdp",
+        "answerCandidates",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -580,6 +609,10 @@
     "/watchParties/{roomCode}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/WatchPartyMessage" },
       "description": "Text chat messages scoped to a Watch Party room."
+    },
+    "/qrShareSignals/{shareCode}": {
+      "schema": { "$ref": "#/entities/QrShareSignal" },
+      "description": "Cross-device WebRTC offer/answer signaling sessions for QR offline episode sharing."
     }
   }
 }

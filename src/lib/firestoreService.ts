@@ -2075,3 +2075,200 @@ export function subscribeAllPremiumApplications(
   );
 }
 
+// ------------------------------------------------------------------
+// Cross-Device QR Share WebRTC Signaling (qrShareSignals/{shareCode})
+// ------------------------------------------------------------------
+
+export interface QrShareSignalDoc {
+  code: string;
+  senderUid: string;
+  receiverUid: string;
+  status: 'waiting' | 'paired' | 'closed';
+  offerSdp: string;
+  offerCandidates: string[];
+  answerSdp: string;
+  answerCandidates: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+function sanitizeShareCodeId(rawCode: string): string {
+  return String(rawCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+}
+
+function sanitizeCandidateList(candidates: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < candidates.length && out.length < 16; i += 1) {
+    const item = String(candidates[i] || '').trim().slice(0, 600);
+    if (item) out.push(item);
+  }
+  return out;
+}
+
+function mapQrShareSignalDoc(
+  data: Record<string, unknown> | undefined,
+  code: string
+): QrShareSignalDoc | null {
+  if (!data) return null;
+  const statusRaw = String(data.status || 'waiting');
+  const status: QrShareSignalDoc['status'] =
+    statusRaw === 'paired' || statusRaw === 'closed' ? statusRaw : 'waiting';
+  return {
+    code: String(data.code || code),
+    senderUid: String(data.senderUid || ''),
+    receiverUid: String(data.receiverUid || ''),
+    status,
+    offerSdp: String(data.offerSdp || ''),
+    offerCandidates: Array.isArray(data.offerCandidates)
+      ? data.offerCandidates.filter((x): x is string => typeof x === 'string')
+      : [],
+    answerSdp: String(data.answerSdp || ''),
+    answerCandidates: Array.isArray(data.answerCandidates)
+      ? data.answerCandidates.filter((x): x is string => typeof x === 'string')
+      : [],
+    createdAt: toMillis(data.createdAt),
+    updatedAt: toMillis(data.updatedAt),
+  };
+}
+
+export async function publishQrShareSignalOffer(params: {
+  code: string;
+  senderUid: string;
+  offerSdp: string;
+  offerCandidates: string[];
+}): Promise<boolean> {
+  const safeCode = sanitizeShareCodeId(params.code);
+  const safeUid = clampString(params.senderUid, 128);
+  const safeSdp = String(params.offerSdp || '').slice(0, 20000);
+  if (safeCode.length < 4 || !safeUid || safeSdp.length < 10) return false;
+
+  const path = `qrShareSignals/${safeCode}`;
+  const ref = doc(db, 'qrShareSignals', safeCode);
+  try {
+    await setDoc(ref, {
+      code: safeCode,
+      senderUid: safeUid,
+      receiverUid: '',
+      status: 'waiting',
+      offerSdp: safeSdp,
+      offerCandidates: sanitizeCandidateList(params.offerCandidates),
+      answerSdp: '',
+      answerCandidates: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    if (isFirestoreOfflineError(error)) return false;
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateQrShareSignalOfferCandidates(params: {
+  code: string;
+  offerSdp: string;
+  offerCandidates: string[];
+}): Promise<void> {
+  const safeCode = sanitizeShareCodeId(params.code);
+  const safeSdp = String(params.offerSdp || '').slice(0, 20000);
+  if (safeCode.length < 4 || safeSdp.length < 10) return;
+
+  const path = `qrShareSignals/${safeCode}`;
+  const ref = doc(db, 'qrShareSignals', safeCode);
+  try {
+    await updateDoc(ref, {
+      offerSdp: safeSdp,
+      offerCandidates: sanitizeCandidateList(params.offerCandidates),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    if (isFirestoreOfflineError(error) || isDocNotFoundError(error)) return;
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function fetchQrShareSignal(code: string): Promise<QrShareSignalDoc | null> {
+  const safeCode = sanitizeShareCodeId(code);
+  if (safeCode.length < 4) return null;
+  const path = `qrShareSignals/${safeCode}`;
+  const ref = doc(db, 'qrShareSignals', safeCode);
+  try {
+    const snap = await getDocFromServer(ref);
+    if (!snap.exists()) return null;
+    return mapQrShareSignalDoc(snap.data() as Record<string, unknown>, safeCode);
+  } catch (error) {
+    if (isFirestoreOfflineError(error)) return null;
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export function subscribeQrShareSignal(
+  code: string,
+  onData: (signal: QrShareSignalDoc | null) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const safeCode = sanitizeShareCodeId(code);
+  if (safeCode.length < 4) return () => {};
+  const path = `qrShareSignals/${safeCode}`;
+  const ref = doc(db, 'qrShareSignals', safeCode);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      onData(
+        snap.exists()
+          ? mapQrShareSignalDoc(snap.data() as Record<string, unknown>, safeCode)
+          : null
+      );
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
+}
+
+export async function submitQrShareSignalAnswer(params: {
+  code: string;
+  receiverUid: string;
+  answerSdp: string;
+  answerCandidates: string[];
+}): Promise<void> {
+  const safeCode = sanitizeShareCodeId(params.code);
+  const safeUid = clampString(params.receiverUid, 128);
+  const safeSdp = String(params.answerSdp || '').slice(0, 20000);
+  if (safeCode.length < 4 || !safeUid || safeSdp.length < 10) return;
+
+  const path = `qrShareSignals/${safeCode}`;
+  const ref = doc(db, 'qrShareSignals', safeCode);
+  try {
+    await updateDoc(ref, {
+      receiverUid: safeUid,
+      answerSdp: safeSdp,
+      answerCandidates: sanitizeCandidateList(params.answerCandidates),
+      status: 'paired',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    if (isFirestoreOfflineError(error) || isDocNotFoundError(error)) return;
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function closeQrShareSignal(code: string): Promise<void> {
+  const safeCode = sanitizeShareCodeId(code);
+  if (safeCode.length < 4) return;
+  const path = `qrShareSignals/${safeCode}`;
+  const ref = doc(db, 'qrShareSignals', safeCode);
+  try {
+    await deleteDoc(ref);
+  } catch (error) {
+    if (isFirestoreOfflineError(error) || isDocNotFoundError(error)) return;
+    try {
+      await updateDoc(ref, { status: 'closed', updatedAt: serverTimestamp() });
+    } catch {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+}
+
+

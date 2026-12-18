@@ -3,11 +3,14 @@ import assert from 'node:assert/strict';
 import {
   base64ToUint8,
   buildQrShareUrl,
+  buildReceiverCandidateRelayBases,
+  buildSenderCandidateRelayBases,
   decodeDirectP2pQrPayload,
   decodeShareBinaryFrame,
   encodeDirectP2pQrPayload,
   encodeShareBinaryFrame,
   generateQrShareCode,
+  isDevPreviewOrigin,
   normalizeQrShareCode,
   parseQrShareCode,
   parseQrShareInput,
@@ -72,6 +75,56 @@ describe('qrVideoShareLogic', () => {
       'https://sora.app/downloads?receive=AB29KQ&relay=https%3A%2F%2Frelay.sora.app'
     );
     assert.equal(normalizeQrShareCode('q2-w3-e4'), 'Q2W3E4');
+  });
+
+  it('orders sender and receiver candidate relay origins safely across ais-dev and public origins', () => {
+    assert.equal(
+      isDevPreviewOrigin('https://ais-dev-abc123.europe-west2.run.app'),
+      true
+    );
+    assert.equal(
+      isDevPreviewOrigin('https://ais-pre-abc123.europe-west2.run.app'),
+      false
+    );
+    assert.equal(isDevPreviewOrigin('http://localhost:3000'), false);
+
+    assert.deepEqual(
+      buildSenderCandidateRelayBases({
+        currentOrigin: 'https://ais-dev-demo.europe-west2.run.app',
+        fallbackRelayOrigin: 'https://relay.example.com',
+        defaultMainWebUrl: 'https://main.example.com',
+      }),
+      [
+        'https://ais-pre-demo.europe-west2.run.app',
+        'https://relay.example.com',
+        'https://main.example.com',
+        '',
+      ]
+    );
+
+    assert.deepEqual(
+      buildSenderCandidateRelayBases({
+        currentOrigin: 'https://ais-pre-demo.europe-west2.run.app',
+        fallbackRelayOrigin: 'https://relay.example.com',
+        defaultMainWebUrl: 'https://ais-pre-demo.europe-west2.run.app',
+      }),
+      ['', 'https://relay.example.com']
+    );
+
+    assert.deepEqual(
+      buildReceiverCandidateRelayBases({
+        parsedRelayOrigin: 'https://relay.example.com',
+        currentOrigin: 'https://ais-dev-demo.europe-west2.run.app',
+        fallbackRelayOrigin: 'https://relay.example.com',
+        defaultMainWebUrl: 'https://main.example.com',
+      }),
+      [
+        'https://relay.example.com',
+        '',
+        'https://ais-pre-demo.europe-west2.run.app',
+        'https://main.example.com',
+      ]
+    );
   });
 
   it('losslessly round-trips Direct P2P offer and answer QR tokens', () => {
@@ -188,5 +241,33 @@ describe('qrShareServerStore', () => {
 
     deleteShareRoom(room.code);
     assert.equal(getShareRoom(room.code), null);
+  });
+
+  it('reclaims stale receiver slot when socket is closed and activity expired', () => {
+    const room = createShareRoom();
+    const first = joinShareRoom(room.code);
+    assert.equal(first.ok, true);
+    if (!first.ok) return;
+
+    // Fresh active receiver still rejects duplicate joins
+    const freshBlocked = joinShareRoom(room.code, {
+      allowReclaimIfReceiverSocketClosed: true,
+    });
+    assert.equal(freshBlocked.ok, false);
+    if (!freshBlocked.ok) assert.equal(freshBlocked.status, 409);
+
+    // Simulate receiver inactive beyond 8s stale threshold
+    room.receiverLastActiveAt = Date.now() - 10_000;
+    const reclaimed = joinShareRoom(room.code, {
+      allowReclaimIfReceiverSocketClosed: true,
+    });
+    assert.equal(reclaimed.ok, true);
+    if (reclaimed.ok) {
+      assert.notEqual(reclaimed.receiverToken, first.receiverToken);
+      assert.equal(verifyRoomParticipant(room, 'receiver', first.receiverToken), false);
+      assert.equal(verifyRoomParticipant(room, 'receiver', reclaimed.receiverToken), true);
+    }
+
+    deleteShareRoom(room.code);
   });
 });

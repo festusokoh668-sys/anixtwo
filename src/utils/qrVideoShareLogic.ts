@@ -80,6 +80,119 @@ export function resolvePublicShareOrigin(rawOrigin: string): string {
   }
 }
 
+export function isDevPreviewOrigin(rawOrigin?: string | null): boolean {
+  const clean = String(rawOrigin || '').trim();
+  if (!clean) return false;
+  try {
+    const parsed = new URL(clean);
+    return /^ais-dev-/i.test(parsed.hostname || parsed.host || '');
+  } catch {
+    return false;
+  }
+}
+
+function normalizeHttpOrigin(rawOrigin?: string | null): string {
+  const clean = String(rawOrigin || '').trim().replace(/\/+$/, '');
+  if (!clean) return '';
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return `${parsed.protocol}//${parsed.host}`.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Computes ordered candidate relay base origins for the sender.
+ * When running inside a private `ais-dev-*` preview, public hosts (`ais-pre-*`,
+ * configured fallback, default live origin) are tried BEFORE same-origin (`''`)
+ * so unauthenticated phones scanning the QR can reach the relay directly.
+ */
+export function buildSenderCandidateRelayBases(params: {
+  currentOrigin?: string | null;
+  fallbackRelayOrigin?: string | null;
+  defaultMainWebUrl?: string | null;
+}): string[] {
+  const curNorm = normalizeHttpOrigin(params.currentOrigin);
+  const publicFromCur = curNorm ? resolvePublicShareOrigin(curNorm) : '';
+  const cleanFallback = normalizeHttpOrigin(
+    params.fallbackRelayOrigin ? resolvePublicShareOrigin(params.fallbackRelayOrigin) : ''
+  );
+  const cleanDefault = normalizeHttpOrigin(
+    params.defaultMainWebUrl ? resolvePublicShareOrigin(params.defaultMainWebUrl) : ''
+  );
+
+  const publicCandidates: string[] = [];
+  const seen = new Set<string>();
+  const pushUniquePublic = (origin: string) => {
+    if (!origin || origin === curNorm || seen.has(origin)) return;
+    seen.add(origin);
+    publicCandidates.push(origin);
+  };
+
+  pushUniquePublic(publicFromCur);
+  pushUniquePublic(cleanFallback);
+  pushUniquePublic(cleanDefault);
+
+  if (isDevPreviewOrigin(curNorm)) {
+    return publicCandidates.concat(['']);
+  }
+  return [''].concat(publicCandidates);
+}
+
+/**
+ * Computes ordered candidate relay base origins for the receiver.
+ * Always prioritizes explicit QR relay origin, then same-origin (`''`),
+ * followed by public mirror, configured fallback, and default live URL.
+ */
+export function buildReceiverCandidateRelayBases(params: {
+  parsedRelayOrigin?: string | null;
+  currentOrigin?: string | null;
+  fallbackRelayOrigin?: string | null;
+  defaultMainWebUrl?: string | null;
+}): string[] {
+  const curNorm = normalizeHttpOrigin(params.currentOrigin);
+  const out: string[] = [];
+  const seenOrigins = new Set<string>();
+  let hasSameOrigin = false;
+
+  const pushOrigin = (raw?: string | null, resolvePublic = false) => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) {
+      if (!hasSameOrigin) {
+        hasSameOrigin = true;
+        out.push('');
+      }
+      return;
+    }
+    const normalized = normalizeHttpOrigin(
+      resolvePublic ? resolvePublicShareOrigin(trimmed) : trimmed
+    );
+    if (!normalized) return;
+    if (normalized === curNorm) {
+      if (!hasSameOrigin) {
+        hasSameOrigin = true;
+        out.push('');
+      }
+      return;
+    }
+    if (seenOrigins.has(normalized)) return;
+    seenOrigins.add(normalized);
+    out.push(normalized);
+  };
+
+  pushOrigin(params.parsedRelayOrigin, false);
+  pushOrigin('', false);
+  if (curNorm) {
+    pushOrigin(resolvePublicShareOrigin(curNorm), false);
+  }
+  pushOrigin(params.fallbackRelayOrigin, true);
+  pushOrigin(params.defaultMainWebUrl, true);
+
+  return out;
+}
+
 export function buildQrShareUrl(
   origin: string,
   code: string,

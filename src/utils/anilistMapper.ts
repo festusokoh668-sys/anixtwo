@@ -39,6 +39,7 @@ export interface AniListMediaResult {
   seasonYear?: number;
   startDate?: { year?: number; month?: number; day?: number };
   episodes?: number;
+  nextAiringEpisode?: { episode?: number | null } | null;
   chapters?: number;
   duration?: number;
   averageScore?: number;
@@ -176,9 +177,15 @@ export function mapAniListMediaToAnime(media: AniListMediaResult): Anime {
     (e.role || '').toLowerCase().includes('director')
   );
   const director = directorEdge?.node?.name?.full || 'Production Committee';
+  const nextAiredCount =
+    media.nextAiringEpisode?.episode && media.nextAiringEpisode.episode > 1
+      ? media.nextAiringEpisode.episode - 1
+      : 0;
   const episodeTotal =
     media.episodes && media.episodes > 0
       ? media.episodes
+      : nextAiredCount > 0
+      ? nextAiredCount
       : animeType === 'Movie'
       ? 1
       : 12;
