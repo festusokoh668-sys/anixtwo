@@ -61,6 +61,17 @@ import {
   isPausedDeploymentResponse,
   resolveStreamApiOrigins,
 } from '../utils/streamFallbackLogic';
+import {
+  createEpisodeNotificationBaseline,
+  detectEpisodeAdditionNotifications,
+  mergeEpisodeNotifications,
+  readStoredEpisodeBaseline,
+  readStoredNotifications,
+  refreshNotificationTimestamps,
+  writeStoredEpisodeBaseline,
+  writeStoredNotifications,
+  type EpisodeNotificationBaseline,
+} from '../utils/episodeNotificationsLogic';
 
 export interface ToastMessage {
   id: string;
@@ -94,6 +105,7 @@ interface LibraryContextValue {
   dismissToast: (id: string) => void;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
+  clearNotifications: () => void;
   getWatchlistEntry: (animeId: string) => WatchlistEntry | undefined;
   setWatchlistStatus: (
     animeId: string,
@@ -130,25 +142,6 @@ const RECENT_SEARCHES_KEY = 'anix_recent_searches_v1';
 const LEGACY_SEARCHES_KEY = 'kurohana_recent_searches_v1';
 const CACHED_ANILIST_ANIME_KEY = 'anix_cached_anilist_anime_v1';
 const LIVE_SEASONS_CACHE_KEY = 'sora_live_seasons_v1';
-
-const INITIAL_NOTIFICATIONS: AppNotification[] = [
-  {
-    id: 'notif-1',
-    title: 'New Simulcast Episode',
-    message: 'Solo Leveling S2E12 "Are You the King of Humans" is streaming in JP Sub & EN Dub.',
-    animeSlug: 'solo-leveling',
-    createdAt: '2h ago',
-    read: false,
-  },
-  {
-    id: 'notif-2',
-    title: 'Anime Movie Spotlight',
-    message: 'Demon Slayer: Mugen Train is available in 1080p with Japanese Audio & English Dub.',
-    animeSlug: 'demon-slayer-mugen-train',
-    createdAt: '1d ago',
-    read: false,
-  },
-];
 
 const LibraryContext = createContext<LibraryContextValue | null>(null);
 
@@ -212,7 +205,12 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     }
   });
   const lastAppliedSyncRef = useRef<AppLiveSyncState | null>(null);
-  const [notifications, setNotifications] = useState<AppNotification[]>(INITIAL_NOTIFICATIONS);
+  const [catalogHydrated, setCatalogHydrated] = useState(false);
+  const [sourcesHydrated, setSourcesHydrated] = useState(false);
+  const notifBaselineRef = useRef<EpisodeNotificationBaseline | null>(readStoredEpisodeBaseline());
+  const [notifications, setNotifications] = useState<AppNotification[]>(() =>
+    refreshNotificationTimestamps(readStoredNotifications())
+  );
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const notify = useCallback((type: ToastMessage['type'], message: string) => {
@@ -228,11 +226,24 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const markNotificationRead = useCallback((id: string) => {
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+    setNotifications((prev) => {
+      const next = prev.map((n) => (n.id === id ? { ...n, read: true } : n));
+      writeStoredNotifications(next);
+      return next;
+    });
   }, []);
 
   const markAllNotificationsRead = useCallback(() => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    setNotifications((prev) => {
+      const next = prev.map((n) => ({ ...n, read: true }));
+      writeStoredNotifications(next);
+      return next;
+    });
+  }, []);
+
+  const clearNotifications = useCallback(() => {
+    setNotifications([]);
+    writeStoredNotifications([]);
   }, []);
 
   const addRecentSearch = useCallback((term: string) => {
@@ -279,9 +290,13 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (isAdmin) {
       const unsubCatalog = subscribeAnimeCatalogOverrides(
-        (items) => setCatalogOverrides(items),
+        (items) => {
+          setCatalogOverrides(items);
+          setCatalogHydrated(true);
+        },
         () => {
           // Non-fatal fallback to bundled catalog
+          setCatalogHydrated(true);
         }
       );
       const unsubSettings = subscribeSiteCatalogSettings(
@@ -291,9 +306,13 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
         }
       );
       const unsubSources = subscribeVideoSources(
-        (map) => setVideoSourcesMap(map),
+        (map) => {
+          setVideoSourcesMap(map);
+          setSourcesHydrated(true);
+        },
         () => {
           // Non-fatal fallback to bundled catalog sources
+          setSourcesHydrated(true);
         }
       );
       const unsubSync = subscribeLiveSyncSettings(
@@ -352,6 +371,8 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       if (catalogRes.status === 'fulfilled') setCatalogOverrides(catalogRes.value);
       if (settingsRes.status === 'fulfilled') setManagedGenres(settingsRes.value);
       if (sourcesRes.status === 'fulfilled') setVideoSourcesMap(sourcesRes.value);
+      setCatalogHydrated(true);
+      setSourcesHydrated(true);
     });
 
     const handleSyncSnapshot = (nextSync: AppLiveSyncState) => {
@@ -448,6 +469,43 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     () => mergeCatalogWithOverrides(ANIME_CATALOGUE, catalogOverrides).map(enrichAnimeSeasons),
     [catalogOverrides, enrichAnimeSeasons]
   );
+
+  // Detect real additions to any episode (new episodes, streams, dubs, qualities, subtitles)
+  useEffect(() => {
+    if (!catalogHydrated || !sourcesHydrated) return;
+
+    const prevBaseline = notifBaselineRef.current;
+    if (!prevBaseline) {
+      const initialBaseline = createEpisodeNotificationBaseline(
+        catalog,
+        liveSeasonsMap,
+        videoSourcesMap
+      );
+      notifBaselineRef.current = initialBaseline;
+      writeStoredEpisodeBaseline(initialBaseline);
+      return;
+    }
+
+    const diff = detectEpisodeAdditionNotifications({
+      prevBaseline,
+      catalog,
+      liveSeasonsMap,
+      videoSourcesMap,
+    });
+    notifBaselineRef.current = diff.nextBaseline;
+    writeStoredEpisodeBaseline(diff.nextBaseline);
+
+    if (diff.newNotifications.length > 0) {
+      setNotifications((prev) => {
+        const merged = mergeEpisodeNotifications(
+          refreshNotificationTimestamps(prev),
+          diff.newNotifications
+        );
+        writeStoredNotifications(merged);
+        return merged;
+      });
+    }
+  }, [catalogHydrated, sourcesHydrated, catalog, liveSeasonsMap, videoSourcesMap]);
 
   const allKnownAnime = useMemo(() => {
     const existingIds = new Set(catalog.map((a) => a.id));
@@ -817,6 +875,10 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
         updatedBy: firebaseUser.uid,
         source,
       });
+      setVideoSourcesMap((prev) => ({
+        ...prev,
+        [`${animeId}__${episodeId}`]: source,
+      }));
       notify('success', 'Authorized video source saved.');
     },
     [firebaseUser, notify]
@@ -943,6 +1005,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       dismissToast,
       markNotificationRead,
       markAllNotificationsRead,
+      clearNotifications,
       getWatchlistEntry,
       setWatchlistStatus,
       setWatchlistCollection,
@@ -985,6 +1048,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       dismissToast,
       markNotificationRead,
       markAllNotificationsRead,
+      clearNotifications,
       getWatchlistEntry,
       setWatchlistStatus,
       setWatchlistCollection,

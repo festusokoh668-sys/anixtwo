@@ -1,12 +1,31 @@
 import { load } from 'cheerio';
-import {
-  ANIME,
-  SubOrSub,
-  type IAnimeEpisode,
-  type IAnimeResult,
-  type ISource,
-  type ITitle,
-} from '@consumet/extensions';
+
+export interface TitleVariantInput {
+  english?: string | null;
+  userPreferred?: string | null;
+  romaji?: string | null;
+  native?: string | null;
+}
+
+interface ConsumetAnimeResultLike {
+  id: string;
+  title?: string | TitleVariantInput;
+}
+
+interface ConsumetEpisodeLike {
+  id: string;
+  number: number;
+  isDubbed?: boolean;
+  isSubbed?: boolean;
+}
+
+interface ConsumetSourceLike {
+  sources?: Array<{ url: string; quality?: string; isM3U8?: boolean }>;
+  subtitles?: Array<{ url: string; lang?: string }>;
+  headers?: Record<string, string>;
+  intro?: unknown;
+  outro?: unknown;
+}
 
 export type StreamProviderId =
   | 'megaplay'
@@ -73,7 +92,8 @@ const ANILIST_GRAPHQL = 'https://graphql.anilist.co';
 const STREAM_CACHE_TTL_MS = 4 * 60 * 1000;
 const ANILIST_IDS_CACHE_TTL_MS = 15 * 60 * 1000;
 const MAX_STREAM_CACHE_ENTRIES = 120;
-const PROVIDER_STEP_TIMEOUT_MS = 8_000;
+const PROVIDER_STEP_TIMEOUT_MS = 5_500;
+const ANILIST_LOOKUP_TIMEOUT_MS = 2_500;
 
 const streamCache = new Map<string, { expiresAt: number; payload: StreamExtractionPayload }>();
 const anilistIdsCache = new Map<string, { expiresAt: number; value: AniListResolvedIds }>();
@@ -143,7 +163,7 @@ export function normalizeTitleForMatch(input: string): string {
     .trim();
 }
 
-function extractTitleVariants(title: string | ITitle | undefined): string[] {
+function extractTitleVariants(title: string | TitleVariantInput | undefined): string[] {
   if (!title) return [];
   if (typeof title === 'string') return [title];
   return [title.english, title.userPreferred, title.romaji, title.native].filter(
@@ -151,7 +171,7 @@ function extractTitleVariants(title: string | ITitle | undefined): string[] {
   );
 }
 
-export function scoreTitleMatch(query: string, candidate: string | ITitle | undefined): number {
+export function scoreTitleMatch(query: string, candidate: string | TitleVariantInput | undefined): number {
   const normQuery = normalizeTitleForMatch(query);
   if (!normQuery) return 0;
   const queryTokens = new Set(normQuery.split(' ').filter(Boolean));
@@ -234,7 +254,7 @@ async function resolveIdsFromAniList(
     try {
       const query = `query ($id: Int) { Media(id: $id, type: ANIME) { id idMal title { english romaji native userPreferred } } }`;
       const data = await fetchJson<{
-        data?: { Media?: { id?: number; idMal?: number | null; title?: ITitle } | null };
+        data?: { Media?: { id?: number; idMal?: number | null; title?: TitleVariantInput } | null };
       }>(
         ANILIST_GRAPHQL,
         {
@@ -242,7 +262,7 @@ async function resolveIdsFromAniList(
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify({ query, variables: { id: anilistId } }),
         },
-        4_000
+        ANILIST_LOOKUP_TIMEOUT_MS
       );
       const media = data?.data?.Media;
       if (media) {
@@ -279,7 +299,7 @@ async function resolveIdsFromAniList(
               id?: number;
               idMal?: number | null;
               episodes?: number | null;
-              title?: ITitle;
+              title?: TitleVariantInput;
             }>;
           };
         };
@@ -290,7 +310,7 @@ async function resolveIdsFromAniList(
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify({ query, variables: { s: q } }),
         },
-        4_000
+        ANILIST_LOOKUP_TIMEOUT_MS
       );
 
       const list = data?.data?.Page?.media || [];
@@ -546,7 +566,7 @@ async function resolvePlayerEmbedUrl(
             Referer: `${baseOrigin}/`,
           },
         },
-        4500
+        3_200
       );
       const audioLines = m3u8Text
         .split(/\r?\n/)
@@ -639,12 +659,28 @@ async function resolveDirectPlayerHost(
   throw lastErr || new Error(`Failed on ${providerId}`);
 }
 
+export function matchesExcludedEmbedOrigin(
+  embedUrl: string,
+  excludedSet?: ReadonlySet<StreamProviderId>
+): boolean {
+  if (!excludedSet || excludedSet.size === 0) return false;
+  try {
+    const host = new URL(embedUrl).hostname.toLowerCase();
+    if (excludedSet.has('megaplay') && host.includes('megaplay.')) return true;
+    if (excludedSet.has('vidtube') && host.includes('vidtube.')) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 async function resolveFromAnikotoTemplateSite(
   providerId: 'anikoto' | 'animekaitv',
   siteOrigin: string,
   titleVariants: string[],
   episodeNumber: number,
-  audio: 'sub' | 'dub'
+  audio: 'sub' | 'dub',
+  excludedSet?: ReadonlySet<StreamProviderId>
 ): Promise<StreamExtractionPayload> {
   let matchedWatchPath = '';
   let matchedTitle = titleVariants[0] || '';
@@ -662,18 +698,31 @@ async function resolveFromAnikotoTemplateSite(
       if (!href) return;
       const text =
         $(el).attr('title')?.trim() ||
-        $(el).find('.d-title').text().trim() ||
+        $(el).find('.d-title, .title, h3, h4').first().text().trim() ||
         $(el).text().trim();
-      if (text) {
-        candidates.push({ href, title: text });
+      if (!text || /^\d+(?:\s+\d+)*\s*(?:TV|Movie|ONA|OVA|Special)?$/i.test(text)) {
+        return;
       }
+      candidates.push({ href, title: text });
     });
+
+    if (candidates.length === 0) {
+      $('a[href*="/watch/"]').each((_, el) => {
+        const href = $(el).attr('href');
+        if (!href) return;
+        const text =
+          $(el).attr('title')?.trim() ||
+          $(el).find('.d-title, .title').first().text().trim() ||
+          $(el).text().trim();
+        if (text) candidates.push({ href, title: text });
+      });
+    }
 
     if (candidates.length === 0) continue;
 
     let best = candidates[0];
     let bestScore = -1;
-    for (let i = 0; i < Math.min(candidates.length, 15); i += 1) {
+    for (let i = 0; i < Math.min(candidates.length, 20); i += 1) {
       const c = candidates[i];
       const sc = scoreTitleMatch(query, c.title) - i * 0.01;
       if (sc > bestScore) {
@@ -718,29 +767,55 @@ async function resolveFromAnikotoTemplateSite(
   const $ep = load(epListRes.result || '');
   let targetEpId = '';
   let targetDataIds = '';
+  let matchedElSupportsAudio = true;
 
-  $ep('a[data-id]').each((_, el) => {
-    const num = Number($ep(el).attr('data-num') || $ep(el).attr('data-slug') || 0);
+  const epAnchors = $ep('a[data-id], a[data-num], a[data-slug]');
+  epAnchors.each((_, el) => {
+    const rawNum = $ep(el).attr('data-num') || $ep(el).attr('data-slug') || '0';
+    const num = Number(rawNum);
     if (num === episodeNumber && !targetEpId) {
-      targetEpId = $ep(el).attr('data-id') || '';
+      targetEpId =
+        $ep(el).attr('data-id') ||
+        $ep(el).attr('data-slug') ||
+        $ep(el).attr('data-num') ||
+        String(episodeNumber);
       targetDataIds = $ep(el).attr('data-ids') || '';
+      if (audio === 'dub' && $ep(el).attr('data-dub') === '0') {
+        matchedElSupportsAudio = false;
+      } else if (audio === 'sub' && $ep(el).attr('data-sub') === '0') {
+        matchedElSupportsAudio = false;
+      }
     }
   });
 
   // Fallback to first episode for single-episode movies
-  if (!targetEpId && episodeNumber === 1) {
-    const first = $ep('a[data-id]').first();
-    if ($ep('a[data-id]').length === 1) {
-      targetEpId = first.attr('data-id') || '';
-      targetDataIds = first.attr('data-ids') || '';
+  if (!targetEpId && episodeNumber === 1 && epAnchors.length === 1) {
+    const first = epAnchors.first();
+    targetEpId =
+      first.attr('data-id') ||
+      first.attr('data-slug') ||
+      first.attr('data-num') ||
+      '1';
+    targetDataIds = first.attr('data-ids') || '';
+    if (audio === 'dub' && first.attr('data-dub') === '0') {
+      matchedElSupportsAudio = false;
+    } else if (audio === 'sub' && first.attr('data-sub') === '0') {
+      matchedElSupportsAudio = false;
     }
   }
 
   if (!targetEpId) {
     throw new Error(`Episode ${episodeNumber} not found on ${providerId}`);
   }
+  if (!matchedElSupportsAudio) {
+    throw new Error(`Episode ${episodeNumber} does not offer ${audio.toUpperCase()} on ${providerId}`);
+  }
 
-  const embedCandidates: string[] = [];
+  const embedCandidates: Array<{
+    url: string;
+    intro?: StreamSkipWindow;
+    outro?: StreamSkipWindow;
+  }> = [];
   let explicitlyLacksRequestedAudio = false;
 
   if (targetDataIds) {
@@ -776,23 +851,33 @@ async function resolveFromAnikotoTemplateSite(
         .filter(Boolean)
         .slice(0, 4);
 
-      for (const lid of linkIds) {
-        try {
-          const srvRes = await fetchJson<{ status?: number; result?: { url?: string } }>(
-            `${siteOrigin}/ajax/server?get=${encodeURIComponent(lid)}`,
-            {
-              headers: {
-                'User-Agent': DEFAULT_USER_AGENT,
-                'X-Requested-With': 'XMLHttpRequest',
-                Referer: matchedWatchPath,
-              },
-            }
-          );
-          if (srvRes?.result?.url && /^https?:\/\//i.test(srvRes.result.url)) {
-            embedCandidates.push(srvRes.result.url);
-          }
-        } catch {
-          // continue collecting other server embeds
+      const serverResponses = await Promise.allSettled(
+        linkIds.map((lid) =>
+          fetchJson<{
+            status?: number;
+            result?: {
+              url?: string;
+              skip_data?: { intro?: unknown; outro?: unknown };
+            };
+          }>(`${siteOrigin}/ajax/server?get=${encodeURIComponent(lid)}`, {
+            headers: {
+              'User-Agent': DEFAULT_USER_AGENT,
+              'X-Requested-With': 'XMLHttpRequest',
+              Referer: matchedWatchPath,
+            },
+          })
+        )
+      );
+      for (const settled of serverResponses) {
+        if (settled.status !== 'fulfilled') continue;
+        const srvRes = settled.value;
+        const url = srvRes?.result?.url;
+        if (url && /^https?:\/\//i.test(url)) {
+          embedCandidates.push({
+            url,
+            intro: parseStreamSkipWindow(srvRes?.result?.skip_data?.intro),
+            outro: parseStreamSkipWindow(srvRes?.result?.skip_data?.outro),
+          });
         }
       }
     } catch {
@@ -804,15 +889,26 @@ async function resolveFromAnikotoTemplateSite(
     throw new Error(`No English Dub servers available on ${providerId}`);
   }
 
-  // Always include direct s-2 player endpoints as fast backup when episode server list doesn't rule out the requested audio
-  embedCandidates.push(
-    `https://megaplay.buzz/stream/s-2/${targetEpId}/${audio}`,
-    `https://vidtube.site/stream/s-2/${targetEpId}/${audio}`
-  );
+  // Always include numeric s-2 fallback endpoints only when targetEpId is numeric (anikoto)
+  if (/^\d+$/.test(targetEpId)) {
+    embedCandidates.push(
+      { url: `https://vidtube.site/stream/s-2/${targetEpId}/${audio}` },
+      { url: `https://megaplay.buzz/stream/s-2/${targetEpId}/${audio}` }
+    );
+  }
 
-  for (const embedUrl of embedCandidates) {
+  // Prioritize embed hosts that were NOT excluded during failover so retries switch CDN cleanly
+  const nonExcluded = embedCandidates.filter(
+    (c) => !matchesExcludedEmbedOrigin(c.url, excludedSet)
+  );
+  const orderedCandidates =
+    nonExcluded.length > 0
+      ? nonExcluded
+      : embedCandidates;
+
+  for (const candidate of orderedCandidates) {
     try {
-      const resolved = await resolvePlayerEmbedUrl(embedUrl, `${siteOrigin}/`, audio);
+      const resolved = await resolvePlayerEmbedUrl(candidate.url, `${siteOrigin}/`, audio);
       return {
         sources: resolved.sources,
         subtitles: resolved.subtitles,
@@ -826,8 +922,8 @@ async function resolveFromAnikotoTemplateSite(
         episodeId: targetEpId,
         episodeNumber,
         audioUsed: audio,
-        intro: resolved.intro,
-        outro: resolved.outro,
+        intro: resolved.intro || candidate.intro,
+        outro: resolved.outro || candidate.outro,
       };
     } catch {
       // try next embed candidate
@@ -837,9 +933,12 @@ async function resolveFromAnikotoTemplateSite(
   throw new Error(`No playable sources from ${providerId}`);
 }
 
-function pickBestConsumetMatch(query: string, results: IAnimeResult[]): IAnimeResult | null {
+function pickBestConsumetMatch(
+  query: string,
+  results: ConsumetAnimeResultLike[]
+): ConsumetAnimeResultLike | null {
   if (!Array.isArray(results) || results.length === 0) return null;
-  let bestItem: IAnimeResult = results[0];
+  let bestItem: ConsumetAnimeResultLike = results[0];
   let bestScore = -1;
   for (let i = 0; i < Math.min(results.length, 15); i += 1) {
     const item = results[i];
@@ -852,7 +951,10 @@ function pickBestConsumetMatch(query: string, results: IAnimeResult[]): IAnimeRe
   return bestItem;
 }
 
-function matchConsumetEpisode(episodes: IAnimeEpisode[], targetEpisode: number): IAnimeEpisode | null {
+function matchConsumetEpisode(
+  episodes: ConsumetEpisodeLike[],
+  targetEpisode: number
+): ConsumetEpisodeLike | null {
   if (!Array.isArray(episodes) || episodes.length === 0) return null;
   return (
     episodes.find((ep) => Number(ep.number) === targetEpisode) ||
@@ -870,10 +972,47 @@ async function resolveFromConsumetProvider(
   if (providerId === 'animepahe' && audio === 'dub') {
     throw new Error('AnimePahe does not provide dedicated English dub streams');
   }
+  const consumetModuleName = ['@consumet', 'extensions'].join('/');
+  const consumetMod = (await import(/* @vite-ignore */ consumetModuleName)) as {
+    ANIME?: {
+      Hianime?: new () => {
+        search: (q: string) => Promise<{ results?: ConsumetAnimeResultLike[] }>;
+        fetchAnimeInfo: (id: string) => Promise<{
+          title?: string | TitleVariantInput;
+          episodes?: ConsumetEpisodeLike[];
+        }>;
+        fetchEpisodeSources: (
+          epId: string,
+          server?: unknown,
+          subOrDub?: unknown
+        ) => Promise<ConsumetSourceLike>;
+      };
+      AnimePahe?: new () => {
+        search: (q: string) => Promise<{ results?: ConsumetAnimeResultLike[] }>;
+        fetchAnimeInfo: (id: string) => Promise<{
+          title?: string | TitleVariantInput;
+          episodes?: ConsumetEpisodeLike[];
+        }>;
+        fetchEpisodeSources: (epId: string) => Promise<ConsumetSourceLike>;
+      };
+    };
+    SubOrSub?: { SUB: unknown; DUB: unknown };
+  };
+  const ANIME_NS = consumetMod?.ANIME;
+  const SubOrSubEnum = consumetMod?.SubOrSub;
   const provider =
-    providerId === 'hianime' ? new ANIME.Hianime() : new ANIME.AnimePahe();
+    providerId === 'hianime'
+      ? ANIME_NS?.Hianime
+        ? new ANIME_NS.Hianime()
+        : null
+      : ANIME_NS?.AnimePahe
+        ? new ANIME_NS.AnimePahe()
+        : null;
+  if (!provider) {
+    throw new Error(`Provider ${providerId} runtime is unavailable`);
+  }
 
-  let searchResults: IAnimeResult[] = [];
+  let searchResults: ConsumetAnimeResultLike[] = [];
   let activeQuery = titleQueries[0] || '';
   for (const q of titleQueries) {
     const res = await withTimeout(
@@ -908,13 +1047,13 @@ async function resolveFromConsumetProvider(
     }
   }
 
-  const rawSource: ISource =
+  const rawSource: ConsumetSourceLike =
     providerId === 'hianime'
       ? await withTimeout(
-          (provider as InstanceType<typeof ANIME.Hianime>).fetchEpisodeSources(
+          provider.fetchEpisodeSources(
             matchedEp.id,
             undefined,
-            audio === 'dub' ? SubOrSub.DUB : SubOrSub.SUB
+            audio === 'dub' ? SubOrSubEnum?.DUB ?? 'dub' : SubOrSubEnum?.SUB ?? 'sub'
           ),
           PROVIDER_STEP_TIMEOUT_MS,
           `${providerId}:sources`
@@ -980,7 +1119,8 @@ async function resolveSingleProvider(
   ids: AniListResolvedIds,
   titleVariants: string[],
   episodeNumber: number,
-  audio: 'sub' | 'dub'
+  audio: 'sub' | 'dub',
+  excludedSet?: ReadonlySet<StreamProviderId>
 ): Promise<StreamExtractionPayload> {
   switch (providerId) {
     case 'megaplay':
@@ -993,7 +1133,8 @@ async function resolveSingleProvider(
         'https://anikoto.cz',
         titleVariants,
         episodeNumber,
-        audio
+        audio,
+        excludedSet
       );
     case 'animekaitv':
       return resolveFromAnikotoTemplateSite(
@@ -1001,7 +1142,8 @@ async function resolveSingleProvider(
         'https://animekaitv.to',
         titleVariants,
         episodeNumber,
-        audio
+        audio,
+        excludedSet
       );
     case 'hianime':
     case 'animepahe':
@@ -1072,11 +1214,58 @@ export async function extractAnimeStream(params: {
   }
 
   const pending = (async (): Promise<{ status: number; body: Record<string, unknown> }> => {
-    const resolvedIds = await resolveIdsFromAniList(
+    const hasDirectAniListSeason1 =
+      Number.isInteger(anilistIdNum) && anilistIdNum > 0 && (!seasonNum || seasonNum <= 1);
+    const aniIdsPromise = resolveIdsFromAniList(
       rawTitle,
       Number.isInteger(anilistIdNum) && anilistIdNum > 0 ? anilistIdNum : undefined,
       seasonNum
     );
+
+    const errors: Array<{ provider: StreamProviderId; reason: string }> = [];
+    // Strictly resolve the requested audio track — never silently fall back to Japanese Sub when English Dub is requested
+    const audioOrder: Array<'sub' | 'dub'> = [requestedAudio];
+
+    // Fast path: when we already have an AniList ID for season 1, start direct player hosts immediately
+    // without blocking 2.5s–4s on AniList GraphQL first.
+    if (hasDirectAniListSeason1) {
+      const fastDirectWave = attemptOrder.filter(
+        (p): p is 'megaplay' | 'vidtube' => p === 'megaplay' || p === 'vidtube'
+      );
+      if (fastDirectWave.length > 0) {
+        const fastIds: AniListResolvedIds = {
+          anilistId: anilistIdNum,
+          titles: rawTitle ? [rawTitle] : [],
+        };
+        const fastWaveToRun =
+          requestedProvider && attemptOrder[0] === requestedProvider
+            ? fastDirectWave.slice(0, 1)
+            : fastDirectWave;
+        try {
+          const fastResult = await Promise.any(
+            fastWaveToRun.map((providerId) =>
+              resolveSingleProvider(
+                providerId,
+                fastIds,
+                fastIds.titles,
+                episodeNum,
+                requestedAudio,
+                excludedSet
+              )
+            )
+          );
+          setBoundedStreamCache(cacheKey, fastResult);
+          return {
+            status: 200,
+            body: fastResult as unknown as Record<string, unknown>,
+          };
+        } catch {
+          // Fall through cleanly to AniList-enriched multi-wave extraction below
+        }
+      }
+    }
+
+    const resolvedIds = await aniIdsPromise;
     const titleVariants = Array.from(
       new Set(
         [...resolvedIds.titles, rawTitle]
@@ -1084,10 +1273,6 @@ export async function extractAnimeStream(params: {
           .flatMap((t) => buildTitleSearchVariants(t, seasonNum))
       )
     );
-
-    const errors: Array<{ provider: StreamProviderId; reason: string }> = [];
-    // Strictly resolve the requested audio track — never silently fall back to Japanese Sub when English Dub is requested
-    const audioOrder: Array<'sub' | 'dub'> = [requestedAudio];
 
     for (const audioTry of audioOrder) {
       const waves: StreamProviderId[][] = [];
@@ -1111,7 +1296,8 @@ export async function extractAnimeStream(params: {
               resolvedIds,
               titleVariants,
               episodeNum,
-              audioTry
+              audioTry,
+              excludedSet
             );
             setBoundedStreamCache(cacheKey, result);
             return {
@@ -1135,7 +1321,8 @@ export async function extractAnimeStream(params: {
                 resolvedIds,
                 titleVariants,
                 episodeNum,
-                audioTry
+                audioTry,
+                excludedSet
               ).catch((err) => {
                 errors.push({
                   provider: providerId,

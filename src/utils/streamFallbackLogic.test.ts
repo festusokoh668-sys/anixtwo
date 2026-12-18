@@ -1,10 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  classifyStreamHttpError,
+  extractStreamHost,
   isPausedDeploymentResponse,
   resolveStreamApiOrigins,
   resolveStreamFailureMessage,
 } from './streamFallbackLogic.ts';
+import { matchesExcludedEmbedOrigin, type StreamProviderId } from './streamExtractor.ts';
 
 describe('streamFallbackLogic', () => {
   it('orders same-origin first followed by distinct public fallback origins', () => {
@@ -33,6 +36,43 @@ describe('streamFallbackLogic', () => {
       true
     );
     assert.equal(isPausedDeploymentResponse(404, '{"error":"No stream"}'), false);
+  });
+
+  it('classifies HTTP 504 timeout, 500 server error, and API error messages cleanly', () => {
+    const paused = classifyStreamHttpError(402, 'paused');
+    assert.equal(paused.isPaused, true);
+    assert.match(paused.message, /HTTP 402/);
+
+    const timeout = classifyStreamHttpError(504, 'FUNCTION_INVOCATION_TIMEOUT');
+    assert.equal(timeout.isPaused, false);
+    assert.match(timeout.message, /HTTP 504/);
+
+    const serverErr = classifyStreamHttpError(500, 'Internal error');
+    assert.equal(serverErr.isPaused, false);
+    assert.match(serverErr.message, /HTTP 500/);
+
+    const apiMsg = classifyStreamHttpError(404, '{"error":"No stream"}', 'Episode 1 not found');
+    assert.equal(apiMsg.message, 'Episode 1 not found');
+  });
+
+  it('extracts normalized CDN hostnames for deduplicated failover', () => {
+    assert.equal(
+      extractStreamHost('https://fetch1.nexabloom.top/anime/abc/master.m3u8?token=123'),
+      'fetch1.nexabloom.top'
+    );
+    assert.equal(extractStreamHost('not-a-url'), '');
+  });
+
+  it('detects excluded embed hosts during template provider failover', () => {
+    const excluded = new Set<StreamProviderId>(['megaplay']);
+    assert.equal(
+      matchesExcludedEmbedOrigin('https://megaplay.buzz/stream/s-2/2142/sub', excluded),
+      true
+    );
+    assert.equal(
+      matchesExcludedEmbedOrigin('https://vidtube.site/stream/s-2/2142/sub', excluded),
+      false
+    );
   });
 
   it('returns clear paused-hosting error message when sawPausedHost is true', () => {

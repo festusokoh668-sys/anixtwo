@@ -221,7 +221,9 @@ export interface AppNotification {
   title: string;
   message: string;
   animeSlug?: string;
+  episodeId?: string;
   createdAt: string;
+  createdAtMs?: number;
   read: boolean;
 }
 

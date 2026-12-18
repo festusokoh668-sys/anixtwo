@@ -49,6 +49,53 @@ export function isPausedDeploymentResponse(status: number, bodyText?: string | n
   );
 }
 
+export function classifyStreamHttpError(
+  status: number,
+  bodyText?: string | null,
+  apiErrorMessage?: string | null
+): { isPaused: boolean; message: string } {
+  if (isPausedDeploymentResponse(status, bodyText)) {
+    return {
+      isPaused: true,
+      message:
+        'App hosting is paused (HTTP 402). Open your active live URL or reactivate your hosting, or play your saved Downloads.',
+    };
+  }
+  if (status === 408 || status === 504 || status === 524) {
+    return {
+      isPaused: false,
+      message: `Streaming server timed out (HTTP ${status}). Tap Retry to try again.`,
+    };
+  }
+  if (status >= 500) {
+    return {
+      isPaused: false,
+      message: `Streaming service error (HTTP ${status}). Tap Retry to try again.`,
+    };
+  }
+  const cleanApiErr = String(apiErrorMessage || '').trim();
+  if (cleanApiErr) {
+    return {
+      isPaused: false,
+      message: cleanApiErr,
+    };
+  }
+  return {
+    isPaused: false,
+    message: 'Video playback is temporarily unavailable. Please try again.',
+  };
+}
+
+export function extractStreamHost(rawUrl?: string | null): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  try {
+    return new URL(trimmed).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
 export function resolveStreamFailureMessage(params: {
   sawPausedHost: boolean;
   lastError?: string | null;

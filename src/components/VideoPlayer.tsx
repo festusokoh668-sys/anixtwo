@@ -40,6 +40,8 @@ import {
   type SeekTargetLock,
 } from '../utils/playerGestureLogic';
 import {
+  classifyStreamHttpError,
+  extractStreamHost,
   isPausedDeploymentResponse,
   resolveStreamApiOrigins,
   resolveStreamFailureMessage,
@@ -305,6 +307,8 @@ export function VideoPlayer({
   const userInteractedSeekRef = useRef<boolean>(false);
   const localSeekLockRef = useRef<SeekTargetLock | null>(null);
   const failedProvidersRef = useRef<string[]>([]);
+  const failedStreamHostsRef = useRef<string[]>([]);
+  const lastStreamErrorRef = useRef<string | null>(null);
   const initialPositionRef = useRef<number>(initialPositionSeconds);
   initialPositionRef.current = initialPositionSeconds;
   const preferredQualityRef = useRef<string>(preferredQuality);
@@ -406,6 +410,8 @@ export function VideoPlayer({
   // Reset provider state & tear down previous episode media when switching episodes or audio track
   useEffect(() => {
     failedProvidersRef.current = [];
+    failedStreamHostsRef.current = [];
+    lastStreamErrorRef.current = null;
     setExcludedProviders([]);
     setSourceIndex(0);
     setStreamData(null);
@@ -496,6 +502,8 @@ export function VideoPlayer({
       );
 
       let sawPausedHost = false;
+      let primaryError: string | null = null;
+      let latestError: string | null = null;
 
       try {
         for (let i = 0; i < candidateOrigins.length; i += 1) {
@@ -535,6 +543,15 @@ export function VideoPlayer({
             }
 
             if (!res.ok || !data || !data.sources || data.sources.length === 0) {
+              const classified = classifyStreamHttpError(res.status, rawText, data?.error);
+              if (classified.isPaused) {
+                sawPausedHost = true;
+              } else {
+                latestError = classified.message;
+                if (i === 0 && res.status !== 404) {
+                  primaryError = classified.message;
+                }
+              }
               continue;
             }
 
@@ -542,28 +559,51 @@ export function VideoPlayer({
               continue;
             }
 
+            // Skip source URLs belonging to CDN hosts that already failed in hls.js during this episode session
+            const failedHosts = failedStreamHostsRef.current;
+            const preferredSourceIdx =
+              failedHosts.length > 0
+                ? data.sources.findIndex((s) => {
+                    const h = extractStreamHost(s.url);
+                    return h && !failedHosts.includes(h);
+                  })
+                : 0;
+            const resolvedStartIdx = preferredSourceIdx >= 0 ? preferredSourceIdx : 0;
+
+            lastStreamErrorRef.current = null;
             setActiveApiOrigin(apiOrigin);
             setStreamData(data);
             onStreamSkipTimesRef.current?.(
               data.intro || data.outro ? { intro: data.intro, outro: data.outro } : null
             );
-            setSourceIndex(0);
+            setSourceIndex(resolvedStartIdx);
             setLocalSubtitleIndex(data.subtitles?.length ? 0 : -1);
             return;
-          } catch {
+          } catch (err) {
             if (controller.signal.aborted || cancelled) return;
-            // Try next candidate origin
+            const errMsg = err instanceof Error ? err.message : '';
+            if (i === 0 && errMsg) {
+              primaryError = 'Unable to reach streaming server. Check your connection and tap Retry.';
+            }
           }
         }
 
         if (controller.signal.aborted || cancelled) return;
+        const resolvedFailure = resolveStreamFailureMessage({
+          sawPausedHost,
+          lastError: primaryError || latestError || lastStreamErrorRef.current,
+        });
         setStreamData(null);
-        setPlayerError(resolveStreamFailureMessage({ sawPausedHost }));
+        setPlayerError(resolvedFailure);
         setLoadingStream(false);
       } catch {
         if (controller.signal.aborted || cancelled) return;
+        const resolvedFailure = resolveStreamFailureMessage({
+          sawPausedHost,
+          lastError: primaryError || latestError || lastStreamErrorRef.current,
+        });
         setStreamData(null);
-        setPlayerError(resolveStreamFailureMessage({ sawPausedHost }));
+        setPlayerError(resolvedFailure);
         setLoadingStream(false);
       }
     };
@@ -632,25 +672,48 @@ export function VideoPlayer({
     }));
   }, [offlineRecord, offlineSubtitleUrls, streamData, activeApiOrigin]);
 
-  const triggerSilentFailover = useCallback(() => {
-    if (streamData && sourceIndex + 1 < streamData.sources.length) {
-      setSourceIndex((idx) => idx + 1);
-      return;
-    }
-
-    const used = streamData?.providerUsed;
-    const allKnown = streamData?.availableProviders || [];
-    if (used && !failedProvidersRef.current.includes(used)) {
-      failedProvidersRef.current = [...failedProvidersRef.current, used];
-      if (failedProvidersRef.current.length < allKnown.length) {
-        setExcludedProviders(failedProvidersRef.current);
-        return;
+  const triggerSilentFailover = useCallback(
+    (overrideError?: string) => {
+      if (overrideError) {
+        lastStreamErrorRef.current = overrideError;
       }
-    }
 
-    setLoadingStream(false);
-    setPlayerError('Video playback is temporarily unavailable. Please try again.');
-  }, [streamData, sourceIndex]);
+      const currentHost = extractStreamHost(activeSource?.url);
+      if (currentHost && !failedStreamHostsRef.current.includes(currentHost)) {
+        failedStreamHostsRef.current = [...failedStreamHostsRef.current, currentHost];
+      }
+
+      if (streamData && streamData.sources.length > 1) {
+        const nextUnusedIdx = streamData.sources.findIndex((s, idx) => {
+          if (idx <= sourceIndex) return false;
+          const h = extractStreamHost(s.url);
+          return !h || !failedStreamHostsRef.current.includes(h);
+        });
+        if (nextUnusedIdx !== -1) {
+          setSourceIndex(nextUnusedIdx);
+          return;
+        }
+      }
+
+      const used = streamData?.providerUsed;
+      const allKnown = streamData?.availableProviders || [];
+      if (used && !failedProvidersRef.current.includes(used)) {
+        failedProvidersRef.current = [...failedProvidersRef.current, used];
+        if (failedProvidersRef.current.length < allKnown.length) {
+          setExcludedProviders(failedProvidersRef.current);
+          return;
+        }
+      }
+
+      setLoadingStream(false);
+      setPlayerError(
+        overrideError ||
+          lastStreamErrorRef.current ||
+          'Video playback is temporarily unavailable. Please try again.'
+      );
+    },
+    [streamData, sourceIndex, activeSource]
+  );
 
   // Attach offline IndexedDB playback (HLS segments or direct MP4) when offlineRecord is loaded
   useEffect(() => {
@@ -877,7 +940,7 @@ export function VideoPlayer({
       const startPos = initialPositionRef.current > 1 ? initialPositionRef.current : -1;
       const initialPrefQuality = preferredQualityRef.current;
       const hls = new Hls({
-        enableWorker: true,
+        enableWorker: false,
         lowLatencyMode: false,
         autoStartLoad: false,
         startPosition: startPos,
@@ -893,13 +956,15 @@ export function VideoPlayer({
         nudgeOffset: 0.1,
         nudgeMaxRetry: 4,
         maxFragLookUpTolerance: 0.25,
-        fragLoadingTimeOut: 10000,
-        manifestLoadingTimeOut: 8000,
-        levelLoadingTimeOut: 8000,
-        manifestLoadingMaxRetry: 1,
-        levelLoadingMaxRetry: 1,
-        fragLoadingMaxRetry: 3,
-        fragLoadingRetryDelay: 350,
+        fragLoadingTimeOut: 20000,
+        manifestLoadingTimeOut: 20000,
+        levelLoadingTimeOut: 20000,
+        manifestLoadingMaxRetry: 3,
+        manifestLoadingRetryDelay: 500,
+        levelLoadingMaxRetry: 3,
+        levelLoadingRetryDelay: 500,
+        fragLoadingMaxRetry: 4,
+        fragLoadingRetryDelay: 450,
       });
       hlsRef.current = hls;
 
@@ -982,7 +1047,18 @@ export function VideoPlayer({
         if (!data.fatal) {
           return;
         }
-        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && retryCountsRef.current.network < 1) {
+        const httpCode = Number((data as { response?: { code?: number } }).response?.code || 0);
+        const httpText = String((data as { response?: { text?: string } }).response?.text || '');
+        if (httpCode > 0 && isPausedDeploymentResponse(httpCode, httpText)) {
+          teardownMediaPipeline(video, hls);
+          if (hlsRef.current === hls) {
+            hlsRef.current = null;
+          }
+          setLoadingStream(false);
+          setPlayerError(resolveStreamFailureMessage({ sawPausedHost: true }));
+          return;
+        }
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR && retryCountsRef.current.network < 2) {
           retryCountsRef.current.network += 1;
           hls.startLoad();
           return;
@@ -993,11 +1069,15 @@ export function VideoPlayer({
           return;
         }
 
+        const failureDiag =
+          httpCode >= 500
+            ? classifyStreamHttpError(httpCode, httpText).message
+            : undefined;
         teardownMediaPipeline(video, hls);
         if (hlsRef.current === hls) {
           hlsRef.current = null;
         }
-        triggerSilentFailover();
+        triggerSilentFailover(failureDiag);
       });
 
       hls.loadSource(proxiedStreamUrl);
@@ -1382,6 +1462,8 @@ export function VideoPlayer({
 
   const handleManualRetry = () => {
     failedProvidersRef.current = [];
+    failedStreamHostsRef.current = [];
+    lastStreamErrorRef.current = null;
     setExcludedProviders([]);
     setSourceIndex(0);
     setReloadNonce((n) => n + 1);
