@@ -1,5 +1,6 @@
 import type { StreamApiResponse } from '../components/VideoPlayer';
 import {
+  readResponseBytesStreaming,
   resolveNetworkAdaptiveQuality,
   runAdaptiveSegmentPool,
   waitUntilOnline,
@@ -203,11 +204,11 @@ async function downloadViaClientFallback(options: EpisodeDownloadOptions): Promi
   await runAdaptiveSegmentPool<{ index: number; buffer: ArrayBuffer }>({
     indices,
     signal,
-    fetchItem: async (segIndex, segSignal) => {
+    fetchItem: async (segIndex, segSignal, onChunkBytes) => {
       await waitUntilOnline(segSignal);
       const segRes = await fetchWithBackgroundRetry(parsed.urls[segIndex], segSignal);
       if (!segRes.ok) throw new Error('Episode download interrupted.');
-      const buffer = await segRes.arrayBuffer();
+      const buffer = await readResponseBytesStreaming(segRes, onChunkBytes, segSignal);
       return { item: { index: segIndex, buffer }, byteLength: buffer.byteLength };
     },
     onFlushBatch: async (items) => {
@@ -216,7 +217,7 @@ async function downloadViaClientFallback(options: EpisodeDownloadOptions): Promi
       }
     },
     onProgress: (poolProg) => {
-      const pct = Math.min(99, Math.round((poolProg.completedMissing / total) * 100));
+      const pct = Math.min(99, Math.round((poolProg.fractionalCompleted / total) * 100));
       onProgress?.(pct, 'downloading');
     },
   });

@@ -4,6 +4,7 @@ import {
   computeEtaSeconds,
   computeNetworkFlowProfile,
   formatEtaDuration,
+  readResponseBytesStreaming,
   resolveNetworkAdaptiveQuality,
   runAdaptiveSegmentPool,
   updateSpeedEwma,
@@ -168,5 +169,105 @@ describe('adaptiveNetworkDownloader', () => {
 
     assert.equal(result.completedCount, 6);
     assert.equal(peak, 2);
+  });
+
+  it('streams response bytes incrementally with and without Content-Length and handles overflow', async () => {
+    const buildStreamedResponse = (chunks: Uint8Array[], contentLength?: number): Response => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of chunks) {
+            controller.enqueue(chunk);
+          }
+          controller.close();
+        },
+      });
+      const headers = new Headers();
+      if (contentLength !== undefined) {
+        headers.set('content-length', String(contentLength));
+      }
+      return new Response(stream, { status: 200, headers });
+    };
+
+    const partA = new Uint8Array([1, 2, 3, 4]);
+    const partB = new Uint8Array([5, 6, 7]);
+    const partC = new Uint8Array([8, 9]);
+
+    const seenWithLen: Array<[number, number, number | undefined]> = [];
+    const bytesWithLen = await readResponseBytesStreaming(
+      buildStreamedResponse([partA, partB, partC], 9),
+      (delta, total, expected) => seenWithLen.push([delta, total, expected])
+    );
+    assert.deepEqual(Array.from(new Uint8Array(bytesWithLen)), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.deepEqual(seenWithLen, [
+      [4, 4, 9],
+      [3, 7, 9],
+      [2, 9, 9],
+    ]);
+
+    const seenNoLen: Array<[number, number, number | undefined]> = [];
+    const bytesNoLen = await readResponseBytesStreaming(
+      buildStreamedResponse([partA, partB]),
+      (delta, total, expected) => seenNoLen.push([delta, total, expected])
+    );
+    assert.deepEqual(Array.from(new Uint8Array(bytesNoLen)), [1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual(seenNoLen, [
+      [4, 4, undefined],
+      [3, 7, undefined],
+    ]);
+
+    // Simulate gzip-expanded body exceeding Content-Length
+    const bytesOverflow = await readResponseBytesStreaming(
+      buildStreamedResponse([partA, partB, partC], 4)
+    );
+    assert.deepEqual(Array.from(new Uint8Array(bytesOverflow)), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  it('tracks mid-segment fractional progress and backs off concurrency on transient failure', async () => {
+    const progressSnapshots: Array<{ completed: number; fractional: number; inFlightBytes: number }> = [];
+    let failedOnce = false;
+    let inFlight = 0;
+    let peakAfterError = 0;
+    let sawError = false;
+
+    const result = await runAdaptiveSegmentPool<number>({
+      indices: [0, 1, 2, 3, 4, 5],
+      getConnection: () => ({ online: true, effectiveType: '4g', downlinkMbps: 20 }),
+      onProgress: (p) => {
+        progressSnapshots.push({
+          completed: p.completedMissing,
+          fractional: p.fractionalCompleted,
+          inFlightBytes: p.inFlightBytes,
+        });
+      },
+      fetchItem: async (segIndex, _signal, onChunkBytes) => {
+        inFlight += 1;
+        if (sawError) {
+          peakAfterError = Math.max(peakAfterError, inFlight);
+        }
+        onChunkBytes?.(50_000, 50_000, 100_000);
+        await new Promise((r) => setTimeout(r, 15));
+        if (segIndex === 0 && !failedOnce) {
+          failedOnce = true;
+          sawError = true;
+          inFlight -= 1;
+          throw new Error('transient network blip');
+        }
+        onChunkBytes?.(50_000, 100_000, 100_000);
+        inFlight -= 1;
+        return { item: segIndex, byteLength: 100_000 };
+      },
+      onFlushBatch: async () => {},
+    });
+
+    assert.equal(result.completedCount, 6);
+    assert.equal(result.totalBytesAdded, 600_000);
+    assert.ok(
+      progressSnapshots.some((s) => s.inFlightBytes > 0 && s.fractional > s.completed),
+      'Expected mid-segment fractional progress and in-flight bytes to be reported'
+    );
+    assert.ok(
+      peakAfterError <= 4,
+      `Expected concurrency backoff after transient error, got peak ${peakAfterError}`
+    );
   });
 });

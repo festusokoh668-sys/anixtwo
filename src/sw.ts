@@ -57,6 +57,7 @@ import {
 import { estimateEpisodeDownloadBytes } from './utils/batchDownloadLogic';
 import {
   computeEtaSeconds,
+  readResponseBytesStreaming,
   resolveNetworkAdaptiveQuality,
   runAdaptiveSegmentPool,
 } from './utils/adaptiveNetworkDownloader';
@@ -751,9 +752,9 @@ async function downloadEpisodeDirectInSw(
     return runAdaptiveSegmentPool<StoredVideoSegment>({
       indices,
       signal: controller.signal,
-      fetchItem: async (segIndex, segSignal) => {
+      fetchItem: async (segIndex, segSignal, onChunkBytes) => {
         const segUrl = currentPlan.segmentUrls[segIndex];
-        const segRes = await fetchWithTimeout(segUrl, { signal: segSignal, timeoutMs: 15_000 });
+        const segRes = await fetchWithTimeout(segUrl, { signal: segSignal, timeoutMs: 22_000 });
         if (!segRes.ok) {
           const segErr = new Error(`Segment ${segIndex} returned ${segRes.status}`) as Error & {
             statusCode?: number;
@@ -761,7 +762,7 @@ async function downloadEpisodeDirectInSw(
           segErr.statusCode = segRes.status;
           throw segErr;
         }
-        const buf = await segRes.arrayBuffer();
+        const buf = await readResponseBytesStreaming(segRes, onChunkBytes, segSignal);
         return {
           item: {
             key: buildSegmentStorageKey(episodeKey, 'seg', segIndex),
@@ -791,13 +792,14 @@ async function downloadEpisodeDirectInSw(
         await putVideoSegmentsBatch(batchRecords);
       },
       onProgress: (poolProg) => {
-        const currentBytes = startBytes + poolProg.totalBytesAdded;
+        const currentBytes = startBytes + poolProg.totalBytesAdded + poolProg.inFlightBytes;
+        const completedBytesOnly = startBytes + poolProg.totalBytesAdded;
         const currentCompleted = startCompleted + poolProg.completedMissing;
-        totalBytes = currentBytes;
+        totalBytes = completedBytesOnly;
         completedSegments = currentCompleted;
 
         const now = Date.now();
-        if (poolProg.completedMissing < poolProg.totalMissing && now - lastProgressAt < 250) {
+        if (poolProg.completedMissing < poolProg.totalMissing && now - lastProgressAt < 180) {
           return;
         }
         lastProgressAt = now;
@@ -808,6 +810,11 @@ async function downloadEpisodeDirectInSw(
           currentBytes,
           fallbackEstimate
         );
+        const smoothCompleted = startCompleted + poolProg.fractionalCompleted;
+        const smoothProgress =
+          segTotal > 0
+            ? Math.min(97, Math.max(computed.progress, (smoothCompleted / segTotal) * 97))
+            : computed.progress;
         const estTotal = computed.estimatedTotalBytes || fallbackEstimate;
         const remainingBytes =
           estTotal && estTotal > currentBytes ? estTotal - currentBytes : undefined;
@@ -818,6 +825,7 @@ async function downloadEpisodeDirectInSw(
           queueJobId: job.id,
           phase: 'downloading',
           progress: computed.progress,
+          smoothProgress,
           receivedBytes: currentBytes,
           estimatedTotalBytes: estTotal,
           completedSegments: currentCompleted,

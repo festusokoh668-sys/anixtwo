@@ -77,6 +77,7 @@ import {
 import {
   computeEtaSeconds,
   computeNetworkFlowProfile,
+  readResponseBytesStreaming,
   resolveNetworkAdaptiveQuality,
   runAdaptiveSegmentPool,
   updateSpeedEwma,
@@ -626,6 +627,7 @@ export interface OfflineDownloadProgressDetails {
   speedBytesPerSec?: number;
   etaSeconds?: number;
   networkLabel?: string;
+  smoothProgress?: number;
 }
 
 export interface SaveOfflineEpisodeParams {
@@ -1522,8 +1524,13 @@ export async function downloadEpisodeForOffline(
         let chunkWindowStart = Date.now();
         let lastEmitAt = 0;
         let lastPartialRecordAt = 0;
+        let directFlushChain: Promise<void> = Promise.resolve();
+        let directFlushError: unknown = null;
+        const directSamples: Array<{ at: number; bytes: number }> = [];
+        const directStartedAt = Date.now();
+        let lastDirectByteAt = directStartedAt;
 
-        const flushPendingDirectBuffer = async () => {
+        const enqueueDirectFlush = () => {
           if (chunkBufBytes <= 0) return;
           const combined = new Uint8Array(chunkBufBytes);
           let off = 0;
@@ -1535,21 +1542,30 @@ export async function downloadEpisodeForOffline(
           chunkBufBytes = 0;
           const idx = nextChunkIndex;
           nextChunkIndex += 1;
-          await putVideoSegmentsBatch([
-            {
-              key: buildSegmentStorageKey(episodeKey, 'direct', idx),
-              episodeKey,
-              kind: 'direct',
-              index: idx,
-              data: combined.buffer,
-              mimeType,
-            },
-          ]);
-          const now = Date.now();
-          if (idx === 0 || now - lastPartialRecordAt >= 4000) {
-            lastPartialRecordAt = now;
-            await persistDirectPartialRecord(totalReceived, nextChunkIndex);
-          }
+          const snapshotTotal = totalReceived;
+          const snapshotChunks = nextChunkIndex;
+          directFlushChain = directFlushChain.then(async () => {
+            if (directFlushError !== null) return;
+            try {
+              await putVideoSegmentsBatch([
+                {
+                  key: buildSegmentStorageKey(episodeKey, 'direct', idx),
+                  episodeKey,
+                  kind: 'direct',
+                  index: idx,
+                  data: combined.buffer,
+                  mimeType,
+                },
+              ]);
+              const now = Date.now();
+              if (idx === 0 || now - lastPartialRecordAt >= 4000) {
+                lastPartialRecordAt = now;
+                await persistDirectPartialRecord(snapshotTotal, snapshotChunks);
+              }
+            } catch (err) {
+              directFlushError = err;
+            }
+          });
         };
 
         try {
@@ -1558,6 +1574,7 @@ export async function downloadEpisodeForOffline(
             const { done, value } = await reader.read();
             if (done) break;
             if (signal?.aborted) throw new Error('Download cancelled.');
+            if (directFlushError !== null) throw directFlushError;
             if (!value || value.byteLength === 0) continue;
 
             let sliceToWrite = value;
@@ -1577,25 +1594,43 @@ export async function downloadEpisodeForOffline(
             chunkWindowBytes += sliceToWrite.byteLength;
 
             if (chunkBufBytes >= DIRECT_CHUNK_BYTES) {
-              await flushPendingDirectBuffer();
+              enqueueDirectFlush();
             }
 
             const now = Date.now();
+            lastDirectByteAt = now;
+            directSamples.push({ at: now, bytes: sliceToWrite.byteLength });
+            const cutoff = now - 2800;
+            while (directSamples.length > 0 && directSamples[0].at < cutoff) {
+              directSamples.shift();
+            }
+            let winBytes = 0;
+            for (let si = 0; si < directSamples.length; si += 1) {
+              winBytes += directSamples[si].bytes;
+            }
+            const spanSec =
+              now - directStartedAt < 2800
+                ? Math.max(0.05, (now - directStartedAt) / 1000)
+                : Math.max(0.25, (now - directSamples[0].at) / 1000);
+            const liveSampleSpeed = winBytes / spanSec;
+            speedEwma =
+              speedEwma > 0
+                ? speedEwma * 0.55 + liveSampleSpeed * 0.45
+                : liveSampleSpeed;
+
             if (now - chunkWindowStart >= 220) {
-              speedEwma = updateSpeedEwma(speedEwma, chunkWindowBytes, now - chunkWindowStart);
               chunkWindowBytes = 0;
               chunkWindowStart = now;
             }
-            if (now - lastEmitAt >= 160) {
+            if (now - lastEmitAt >= 90) {
               lastEmitAt = now;
               const liveSpeed =
-                speedEwma > 0
-                  ? speedEwma
-                  : updateSpeedEwma(0, chunkWindowBytes, now - chunkWindowStart);
+                now - lastDirectByteAt > 1200 ? speedEwma * 0.6 : speedEwma;
               const flowProfile = computeNetworkFlowProfile({ observedBytesPerSec: liveSpeed });
               if (stableDisplayTotal && stableDisplayTotal > 0) {
                 const denom = Math.max(stableDisplayTotal, totalReceived);
-                const pct = Math.min(97, Math.max(1, Math.round((totalReceived / denom) * 97)));
+                const exactPct = Math.min(97, Math.max(0.5, (totalReceived / denom) * 97));
+                const pct = Math.min(97, Math.max(1, Math.round(exactPct)));
                 onProgress?.(pct, 'downloading', {
                   receivedBytes: totalReceived,
                   estimatedTotalBytes: denom,
@@ -1604,24 +1639,30 @@ export async function downloadEpisodeForOffline(
                   speedBytesPerSec: liveSpeed,
                   etaSeconds: computeEtaSeconds(Math.max(0, denom - totalReceived), liveSpeed),
                   networkLabel: flowProfile.label,
+                  smoothProgress: exactPct,
                 });
               } else {
                 const approxTotal = 85 * 1024 * 1024;
-                const pct = Math.min(92, Math.max(1, Math.round((totalReceived / approxTotal) * 92)));
+                const exactPct = Math.min(92, Math.max(0.5, (totalReceived / approxTotal) * 92));
+                const pct = Math.min(92, Math.max(1, Math.round(exactPct)));
                 onProgress?.(pct, 'downloading', {
                   receivedBytes: totalReceived,
                   completedSegments: nextChunkIndex,
                   totalSegments: nextChunkIndex + 1,
                   speedBytesPerSec: liveSpeed,
                   networkLabel: flowProfile.label,
+                  smoothProgress: exactPct,
                 });
               }
             }
           }
-          await flushPendingDirectBuffer();
+          enqueueDirectFlush();
+          await directFlushChain;
+          if (directFlushError !== null) throw directFlushError;
         } catch (err) {
           // Persist any already-downloaded tail chunk before throwing on Pause/Suspend
-          await flushPendingDirectBuffer().catch(() => {});
+          enqueueDirectFlush();
+          await directFlushChain.catch(() => {});
           await persistDirectPartialRecord(totalReceived, nextChunkIndex);
           throw err;
         }
@@ -1795,7 +1836,7 @@ export async function downloadEpisodeForOffline(
       initialSpeedBytesPerSec: params.initialSpeedBytesPerSec,
       getDynamicConcurrencyCap: params.getSegmentConcurrencyCap,
       signal,
-      fetchItem: async (segIndex, segSignal) => {
+      fetchItem: async (segIndex, segSignal, onChunkBytes) => {
         const segUrl = activePlan.segmentUrls[segIndex];
         const sig = buildCanonicalSegmentSignature(segUrl);
         const existingShared = sharedSegMap.get(sig);
@@ -1827,7 +1868,15 @@ export async function downloadEpisodeForOffline(
           }
         }
 
-        const segRes = await fetchWithTimeout(segUrl, { signal: segSignal, timeoutMs: 15_000 });
+        const profileNow = computeNetworkFlowProfile({
+          observedBytesPerSec: params.initialSpeedBytesPerSec,
+        });
+        const segTimeoutMs =
+          profileNow.tier === 'constrained' || profileNow.tier === 'moderate' ? 28_000 : 18_000;
+        const segRes = await fetchWithTimeout(segUrl, {
+          signal: segSignal,
+          timeoutMs: segTimeoutMs,
+        });
         if (!segRes.ok) {
           const err = new Error(`Segment ${segIndex} returned ${segRes.status}`) as Error & {
             statusCode?: number;
@@ -1835,7 +1884,7 @@ export async function downloadEpisodeForOffline(
           err.statusCode = segRes.status;
           throw err;
         }
-        const buf = await segRes.arrayBuffer();
+        const buf = await readResponseBytesStreaming(segRes, onChunkBytes, segSignal);
         const mimeType = segRes.headers.get('content-type') || 'video/mp2t';
         return {
           item: {
@@ -1876,27 +1925,33 @@ export async function downloadEpisodeForOffline(
         }
       },
       onProgress: (poolProg) => {
-        const currentBytes = startExistingBytes + poolProg.totalBytesAdded;
+        const currentBytes = startExistingBytes + poolProg.totalBytesAdded + poolProg.inFlightBytes;
+        const completedBytesOnly = startExistingBytes + poolProg.totalBytesAdded;
         const currentCompleted = startCompletedCount + poolProg.completedMissing;
-        totalBytes = currentBytes;
+        totalBytes = completedBytesOnly;
         completedSegments = currentCompleted;
 
         const now = Date.now();
         if (now - lastPartialSaveAt >= 4500) {
           lastPartialSaveAt = now;
-          void persistHlsPartialRecord(currentCompleted, currentBytes);
+          void persistHlsPartialRecord(currentCompleted, completedBytesOnly);
         }
-        if (poolProg.completedMissing < poolProg.totalMissing && now - lastEmitAt < 140) {
+        if (poolProg.completedMissing < poolProg.totalMissing && now - lastEmitAt < 90) {
           return;
         }
         lastEmitAt = now;
 
+        const smoothCompleted = startCompletedCount + poolProg.fractionalCompleted;
         const computed = computeResumedProgress(
           currentCompleted,
           totalSegments,
           currentBytes,
           initialBaselineBytes
         );
+        const smoothProgress =
+          totalSegments > 0
+            ? Math.min(97, Math.max(computed.progress, (smoothCompleted / totalSegments) * 97))
+            : computed.progress;
         const estTotal = computed.estimatedTotalBytes || initialBaselineBytes;
         const remainingBytes =
           estTotal && estTotal > currentBytes ? estTotal - currentBytes : undefined;
@@ -1909,6 +1964,7 @@ export async function downloadEpisodeForOffline(
           speedBytesPerSec: poolProg.speedBytesPerSec,
           etaSeconds: computeEtaSeconds(remainingBytes, poolProg.speedBytesPerSec),
           networkLabel: poolProg.profile.label,
+          smoothProgress,
         });
       },
     }).finally(() => {

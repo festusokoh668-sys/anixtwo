@@ -60,6 +60,7 @@ import {
 } from '../utils/offlineManifestLogic';
 import {
   buildSafeLocalStorageQueueMirror,
+  computePerEpisodeSegmentCap,
   computeResumedProgress,
   getAutoRequeueDelayMs,
   isRetryableEpisodeDownloadError,
@@ -67,6 +68,7 @@ import {
   mergeRestoredDownloadJobs,
   parseMultiDownloadPreference,
   parseQueueJobsMirror,
+  resolveMultiDownloadConcurrencyLimit,
   shouldDeferAutoReloadForDownloads,
   sortEpisodeQueueItems,
   type DownloadQueuePhase,
@@ -91,6 +93,8 @@ export interface ActiveOfflineDownload {
   title: string;
   subtitle: string;
   progress: number;
+  /** High-precision floating progress (0..100) for silky-smooth compositor bar transitions. */
+  smoothProgress?: number;
   phase: DownloadQueuePhase;
   errorMessage?: string;
   pausedByUser?: boolean;
@@ -541,7 +545,24 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   const isOnlineRef = useRef<boolean>(isOnline);
   isOnlineRef.current = isOnline;
   const latestThroughputRef = useRef<number>(0);
+  const speedByEpisodeRef = useRef<Map<string, { bytesPerSec: number; updatedAt: number }>>(new Map());
   const latestCatalogRef = useRef<SavedCatalogMirror>(initialCatalog);
+
+  const computeAggregateThroughput = useCallback((now = Date.now()): number => {
+    let sum = 0;
+    const staleBefore = now - 4500;
+    speedByEpisodeRef.current.forEach((entry, key) => {
+      if (entry.updatedAt < staleBefore) {
+        speedByEpisodeRef.current.delete(key);
+      } else if (entry.bytesPerSec > 0) {
+        sum += entry.bytesPerSec;
+      }
+    });
+    if (sum > 0) {
+      latestThroughputRef.current = sum;
+    }
+    return sum > 0 ? sum : latestThroughputRef.current;
+  }, []);
 
   const [multiDownloadPreference, setMultiDownloadPrefState] = useState<MultiDownloadPreference>(() => {
     try {
@@ -556,9 +577,16 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   multiDownloadPrefRef.current = multiDownloadPreference;
 
   const getEffectiveMaxConcurrent = useCallback(() => {
-    if (!isOnlineRef.current) return 0;
-    const ram = getDeviceMemoryGb();
-    return ram !== undefined && ram <= 1 ? 2 : 4;
+    const profile = computeNetworkFlowProfile({
+      observedBytesPerSec:
+        latestThroughputRef.current > 0 ? latestThroughputRef.current : undefined,
+    });
+    return resolveMultiDownloadConcurrencyLimit(multiDownloadPrefRef.current, {
+      online: isOnlineRef.current,
+      profileEpisodeConcurrency: profile.episodeConcurrency,
+      effectiveMbps: profile.effectiveMbps,
+      deviceMemoryGb: getDeviceMemoryGb(),
+    });
   }, []);
 
   const lastMirrorFlushAtRef = useRef<number>(0);
@@ -882,6 +910,10 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
               ...existing,
               phase: nextPhase,
               progress: nextPct,
+              smoothProgress:
+                typeof data.smoothProgress === 'number'
+                  ? Math.max(existing.smoothProgress ?? existing.progress ?? 0, data.smoothProgress)
+                  : existing.smoothProgress,
               bgFetchId:
                 typeof data.bgFetchId === 'string' ? data.bgFetchId : existing.bgFetchId,
               receivedBytes:
@@ -1212,6 +1244,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     novelParamsByIdRef.current.delete(id);
     novelBatchParamsByIdRef.current.delete(id);
     lastSavedPctRef.current.delete(id);
+    speedByEpisodeRef.current.delete(id);
 
     const ctrl = abortControllersRef.current.get(id);
     if (ctrl) {
@@ -1264,6 +1297,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     novelParamsByIdRef.current.clear();
     novelBatchParamsByIdRef.current.clear();
     lastSavedPctRef.current.clear();
+    speedByEpisodeRef.current.clear();
     for (const ctrl of abortControllersRef.current.values()) {
       ctrl.abort();
     }
@@ -1451,7 +1485,20 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             await downloadEpisodeForOffline({
               ...latestParams,
               initialSpeedBytesPerSec:
-                latestThroughputRef.current > 0 ? latestThroughputRef.current : undefined,
+                latestThroughputRef.current > 0
+                  ? latestThroughputRef.current / Math.max(1, runningEpisodesCountRef.current)
+                  : undefined,
+              getSegmentConcurrencyCap: () => {
+                const liveAggregate = computeAggregateThroughput();
+                const profile = computeNetworkFlowProfile({
+                  observedBytesPerSec: liveAggregate > 0 ? liveAggregate : undefined,
+                });
+                return computePerEpisodeSegmentCap(
+                  Math.max(1, runningEpisodesCountRef.current),
+                  profile.segmentConcurrency,
+                  getDeviceMemoryGb()
+                );
+              },
               onPlanResolved: (plan) => {
                 latestParams = { ...latestParams, pinnedPlan: plan };
                 episodeParamsByIdRef.current.set(id, latestParams);
@@ -1463,8 +1510,16 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
                 if (userPausedIdsRef.current.has(id) || userCancelledIdsRef.current.has(id)) {
                   return;
                 }
-                if (details?.speedBytesPerSec && details.speedBytesPerSec > 0) {
-                  latestThroughputRef.current = details.speedBytesPerSec;
+                if (details?.speedBytesPerSec !== undefined && Number.isFinite(details.speedBytesPerSec)) {
+                  if (details.speedBytesPerSec > 0) {
+                    speedByEpisodeRef.current.set(id, {
+                      bytesPerSec: details.speedBytesPerSec,
+                      updatedAt: Date.now(),
+                    });
+                  } else {
+                    speedByEpisodeRef.current.delete(id);
+                  }
+                  computeAggregateThroughput();
                 }
                 const segsNow = details?.completedSegments ?? 0;
                 if (segsNow >= baselineCompletedSegments + 4) {
@@ -1476,8 +1531,10 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
                   const receivedBytes = details?.receivedBytes ?? existing.receivedBytes;
                   const estTotal = details?.estimatedTotalBytes ?? existing.estimatedTotalBytes;
                   const speedBytesPerSec =
-                    details?.speedBytesPerSec && details.speedBytesPerSec > 0
-                      ? details.speedBytesPerSec
+                    details?.speedBytesPerSec !== undefined && Number.isFinite(details.speedBytesPerSec)
+                      ? details.speedBytesPerSec > 0
+                        ? details.speedBytesPerSec
+                        : undefined
                       : existing.speedBytesPerSec;
                   const remainingBytes =
                     estTotal && receivedBytes && estTotal > receivedBytes
@@ -1490,10 +1547,22 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
                     computeNetworkFlowProfile({ observedBytesPerSec: speedBytesPerSec }).label;
 
                   const monotonicProgress = Math.max(existing.progress || 0, percent);
+                  const rawSmooth =
+                    details?.smoothProgress !== undefined
+                      ? details.smoothProgress
+                      : phase === 'saving'
+                      ? Math.max(monotonicProgress, percent)
+                      : monotonicProgress;
+                  const monotonicSmooth = Math.max(
+                    existing.smoothProgress ?? existing.progress ?? 0,
+                    monotonicProgress,
+                    Math.min(100, rawSmooth)
+                  );
 
                   const updated: ActiveOfflineDownload = {
                     ...existing,
                     progress: monotonicProgress,
+                    smoothProgress: monotonicSmooth,
                     phase,
                     pausedByUser: false,
                     receivedBytes,
@@ -1559,6 +1628,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         episodeParamsByIdRef.current.delete(id);
         episodeQueuedAtRef.current.delete(id);
         lastSavedPctRef.current.delete(id);
+        speedByEpisodeRef.current.delete(id);
         updateActiveDownloadsSync((prev) => {
           if (!prev[id]) return prev;
           const next = { ...prev };
@@ -1770,10 +1840,11 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           }
         }
       } finally {
+        speedByEpisodeRef.current.delete(id);
         abortControllersRef.current.delete(id);
       }
     },
-    [clearRetryTimerForId, notify, persistJobSnapshot, refreshOfflineIndex, updateActiveDownloadsSync]
+    [clearRetryTimerForId, computeAggregateThroughput, notify, persistJobSnapshot, refreshOfflineIndex, updateActiveDownloadsSync]
   );
 
   const sortPendingEpisodeQueue = useCallback(() => {

@@ -506,6 +506,34 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                 <h2 className="text-xs font-mono uppercase tracking-wider text-madder-300 font-semibold">
                   Download Queue ({activeList.length})
                 </h2>
+                {(() => {
+                  let totalActiveSpeed = 0;
+                  let liveNetworkLabel = '';
+                  for (const item of activeList) {
+                    if (
+                      item.phase === 'downloading' ||
+                      item.phase === 'background' ||
+                      item.phase === 'preparing' ||
+                      item.phase === 'saving'
+                    ) {
+                      if (item.speedBytesPerSec && item.speedBytesPerSec > 0) {
+                        totalActiveSpeed += item.speedBytesPerSec;
+                      }
+                      if (!liveNetworkLabel && item.networkLabel) {
+                        liveNetworkLabel = item.networkLabel;
+                      }
+                    }
+                  }
+                  const aggSpeedLabel = formatDownloadSpeed(totalActiveSpeed);
+                  if (!aggSpeedLabel && !liveNetworkLabel) return null;
+                  return (
+                    <span className="text-[11px] font-mono tabular-nums text-emerald-300/90">
+                      {liveNetworkLabel && aggSpeedLabel
+                        ? `${liveNetworkLabel} · ${aggSpeedLabel}`
+                        : aggSpeedLabel || liveNetworkLabel}
+                    </span>
+                  );
+                })()}
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 {hasPausedDownloads && isOnline && (
@@ -646,23 +674,61 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                           </span>
                         </div>
 
-                        <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
-                          <div
-                            className={`h-full transition-all duration-200 ${
-                              dl.phase === 'failed' || dl.phase === 'paused'
-                                ? 'bg-amber-500'
-                                : dl.phase === 'queued'
-                                ? 'bg-slate-500/40'
-                                : 'bg-madder-500'
-                            }`}
-                            style={{
-                              width: `${dl.phase === 'queued' ? 0 : dl.progress}%`,
-                            }}
-                          />
-                        </div>
+                        {(() => {
+                          const isActivelyFlowing =
+                            dl.phase === 'downloading' ||
+                            dl.phase === 'background' ||
+                            dl.phase === 'preparing' ||
+                            dl.phase === 'saving';
+                          const rawPct =
+                            dl.phase === 'queued'
+                              ? 0
+                              : Math.max(0, Math.min(100, dl.smoothProgress ?? dl.progress));
+                          const progressRatio = rawPct / 100;
+                          const speedBps = dl.speedBytesPerSec || 0;
+                          const sheenDuration =
+                            speedBps >= 4 * 1024 * 1024
+                              ? '0.95s'
+                              : speedBps >= 1.5 * 1024 * 1024
+                              ? '1.35s'
+                              : speedBps >= 400 * 1024
+                              ? '1.9s'
+                              : '2.6s';
+                          const rightInsetPct = Math.max(0, (1 - progressRatio) * 100);
+                          return (
+                            <div className="relative h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                              <div
+                                className={`h-full w-full origin-left transition-transform duration-200 ease-linear will-change-transform ${
+                                  dl.phase === 'failed' || dl.phase === 'paused'
+                                    ? 'bg-amber-500'
+                                    : dl.phase === 'queued'
+                                    ? 'bg-slate-500/40'
+                                    : 'bg-gradient-to-r from-madder-600 via-madder-500 to-emerald-400'
+                                }`}
+                                style={{
+                                  transform: `scaleX(${progressRatio})`,
+                                }}
+                              />
+                              {isActivelyFlowing && progressRatio > 0.01 && (
+                                <div
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute inset-0 overflow-hidden rounded-full transition-[clip-path] duration-200 ease-linear"
+                                  style={{
+                                    clipPath: `inset(0 ${rightInsetPct}% 0 0 round 9999px)`,
+                                  }}
+                                >
+                                  <div
+                                    className="sora-dl-flow-sheen"
+                                    style={{ animationDuration: sheenDuration }}
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         {/* Detailed Telemetry Row */}
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-400">
                           {dl.phase === 'failed' || dl.phase === 'paused' ? (
                             <span className="inline-flex items-center gap-1 text-amber-300/90 truncate">
                               <AlertCircle className="w-3 h-3 shrink-0" />
@@ -679,7 +745,7 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                               </span>
                             </span>
                           ) : (
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums">
                               {receivedLabel ? (
                                 <span>
                                   {receivedLabel}

@@ -213,16 +213,16 @@ export function computeNetworkFlowProfile(input?: {
     };
   }
 
-  // Ultra / high-bandwidth Wi-Fi / 5G: scale smoothly to 6-8 workers + 3 concurrent episodes
-  const segmentConcurrency = effectiveMbps >= 30 ? 8 : 6;
+  // Ultra / high-bandwidth Wi-Fi / 5G: scale smoothly to 6-10 workers + 3 concurrent episodes
+  const segmentConcurrency = effectiveMbps >= 60 ? 10 : effectiveMbps >= 30 ? 8 : 6;
   return {
     tier: 'ultra',
     effectiveMbps,
     segmentConcurrency,
     episodeConcurrency: 3,
     recommendedQuality: '1080p',
-    flushBatchSize: 4,
-    retryBaseDelayMs: 320,
+    flushBatchSize: effectiveMbps >= 30 ? 6 : 4,
+    retryBaseDelayMs: 300,
     label: 'High-Speed Flow',
   };
 }
@@ -330,7 +330,10 @@ export async function waitUntilOnline(signal?: AbortSignal): Promise<void> {
 export interface AdaptiveSegmentPoolProgress {
   completedMissing: number;
   totalMissing: number;
+  /** Smooth fractional completed count including bytes already streamed for in-flight segments. */
+  fractionalCompleted: number;
   totalBytesAdded: number;
+  inFlightBytes: number;
   speedBytesPerSec: number;
   profile: NetworkFlowProfile;
 }
@@ -343,17 +346,21 @@ export interface AdaptiveSegmentPoolOptions<T> {
   getDynamicConcurrencyCap?: () => number | undefined;
   fetchItem: (
     segIndex: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onChunkBytes?: (deltaBytes: number, totalLoadedBytes: number, expectedTotalBytes?: number) => void
   ) => Promise<{ item: T; byteLength: number }>;
   onFlushBatch: (items: T[]) => Promise<void>;
   onProgress?: (progress: AdaptiveSegmentPoolProgress) => void;
 }
 
+const SPEED_WINDOW_MS = 2800;
+const HEARTBEAT_INTERVAL_MS = 260;
+
 /**
  * Dynamic streaming worker pool for HLS segments:
- * Continuously pulls segments one-by-one without batch barriers, scales active worker count
- * up or down in real time according to live throughput and NetworkInformation hints,
- * backs off gracefully on transient congestion, and pauses cleanly when offline.
+ * Continuously pulls segments one-by-one without batch barriers, measures real-time
+ * byte-by-byte throughput (with stall decay when the link slows), scales active worker
+ * count smoothly via AIMD + NetworkInformation hints, and pauses cleanly when offline.
  */
 export async function runAdaptiveSegmentPool<T>(
   options: AdaptiveSegmentPoolOptions<T>
@@ -387,12 +394,100 @@ export async function runAdaptiveSegmentPool<T>(
   let speedBytesPerSec = initialSpeedBytesPerSec || 0;
   let activeWorkers = 0;
   let fatalError: unknown = null;
+  let congestionCap: number | null = null;
+  let cleanCompletionsSinceCongestion = 0;
+  let lastByteAt = Date.now();
+  let lastHeartbeatEmitAt = 0;
   const poolStartedAt = Date.now();
   const rollingSamples: Array<{ at: number; bytes: number }> = [];
+  const inFlightBytesBySeg = new Map<number, number>();
+  const inFlightExpectedBySeg = new Map<number, number>();
+
   let currentProfile = computeNetworkFlowProfile({
     observedBytesPerSec: speedBytesPerSec,
     connection: getConnection(),
   });
+
+  const getSumInFlightBytes = (): number => {
+    let sum = 0;
+    inFlightBytesBySeg.forEach((v) => {
+      sum += v;
+    });
+    return sum;
+  };
+
+  const getFractionalInFlightSegments = (): number => {
+    if (inFlightBytesBySeg.size === 0) return 0;
+    const avgCompletedBytes =
+      completedMissing > 0 && totalBytesAdded > 0 ? totalBytesAdded / completedMissing : 0;
+    let frac = 0;
+    inFlightBytesBySeg.forEach((loaded, segIdx) => {
+      const expected = inFlightExpectedBySeg.get(segIdx) || avgCompletedBytes;
+      if (expected > 0 && loaded > 0) {
+        frac += Math.min(0.95, loaded / expected);
+      }
+    });
+    return frac;
+  };
+
+  const pruneRollingSamples = (now: number) => {
+    const cutoff = now - SPEED_WINDOW_MS;
+    while (rollingSamples.length > 0 && rollingSamples[0].at < cutoff) {
+      rollingSamples.shift();
+    }
+  };
+
+  const recordTransferredBytes = (deltaBytes: number, now: number) => {
+    if (!Number.isFinite(deltaBytes) || deltaBytes <= 0) return;
+    lastByteAt = now;
+    rollingSamples.push({ at: now, bytes: deltaBytes });
+    pruneRollingSamples(now);
+
+    const elapsedSinceStart = now - poolStartedAt;
+    let windowBytes = 0;
+    for (let i = 0; i < rollingSamples.length; i += 1) {
+      windowBytes += rollingSamples[i].bytes;
+    }
+
+    let spanSec: number;
+    if (elapsedSinceStart < SPEED_WINDOW_MS) {
+      spanSec = Math.max(0.05, elapsedSinceStart / 1000);
+    } else if (rollingSamples.length <= 1) {
+      // Avoid dividing a single late chunk by 50ms and causing a fake speed spike
+      spanSec = Math.max(0.28, (now - rollingSamples[0].at) / 1000);
+    } else {
+      spanSec = Math.max(0.2, (now - rollingSamples[0].at) / 1000);
+    }
+
+    const aggregateRate = windowBytes / spanSec;
+    if (speedBytesPerSec <= 0) {
+      speedBytesPerSec = aggregateRate;
+    } else {
+      // Respond briskly to speed shifts while smoothing tiny packet bursts
+      const alpha = aggregateRate > speedBytesPerSec ? 0.5 : 0.38;
+      speedBytesPerSec = speedBytesPerSec * (1 - alpha) + aggregateRate * alpha;
+    }
+  };
+
+  const emitProgressSnapshot = (now: number) => {
+    currentProfile = computeNetworkFlowProfile({
+      observedBytesPerSec: speedBytesPerSec,
+      connection: getConnection(),
+    });
+    const inFlightBytes = getSumInFlightBytes();
+    const fracInFlight = getFractionalInFlightSegments();
+    const fractionalCompleted = Math.min(indices.length, completedMissing + fracInFlight);
+    lastHeartbeatEmitAt = now;
+    onProgress?.({
+      completedMissing,
+      totalMissing: indices.length,
+      fractionalCompleted,
+      totalBytesAdded,
+      inFlightBytes,
+      speedBytesPerSec,
+      profile: currentProfile,
+    });
+  };
 
   const pendingFlush: T[] = [];
   let flushChain: Promise<void> = Promise.resolve();
@@ -416,10 +511,32 @@ export async function runAdaptiveSegmentPool<T>(
 
   await new Promise<void>((resolve, reject) => {
     let finalizing = false;
+    let heartbeatId: ReturnType<typeof setInterval> | null = null;
+
+    const resolveTargetConcurrency = (profileSegConcurrency: number): number => {
+      let base = Math.max(1, profileSegConcurrency || 1);
+      if (congestionCap !== null) {
+        base = Math.min(base, Math.max(1, congestionCap));
+      }
+      const cap = getDynamicConcurrencyCap?.();
+      if (typeof cap === 'number' && Number.isFinite(cap) && cap >= 1) {
+        return Math.max(1, Math.min(base, Math.floor(cap)));
+      }
+      return base;
+    };
+
+    const stopTimers = () => {
+      if (heartbeatId !== null) {
+        clearInterval(heartbeatId);
+        heartbeatId = null;
+      }
+    };
+
     const maybeResolve = () => {
       if (fatalError !== null) {
         if (activeWorkers === 0 && !finalizing) {
           finalizing = true;
+          stopTimers();
           const finishErr = fatalError;
           if (pendingFlush.length > 0) {
             enqueueFlush(true);
@@ -433,21 +550,13 @@ export async function runAdaptiveSegmentPool<T>(
       }
       if (cursor >= indices.length && activeWorkers === 0 && !finalizing) {
         finalizing = true;
+        stopTimers();
         enqueueFlush(true);
         flushChain.then(() => {
           if (flushError !== null) reject(flushError);
           else resolve();
         }, reject);
       }
-    };
-
-    const resolveTargetConcurrency = (profileSegConcurrency: number): number => {
-      const base = Math.max(1, profileSegConcurrency || 1);
-      const cap = getDynamicConcurrencyCap?.();
-      if (typeof cap === 'number' && Number.isFinite(cap) && cap >= 1) {
-        return Math.max(1, Math.min(base, Math.floor(cap)));
-      }
-      return base;
     };
 
     const spawnNeededWorkers = () => {
@@ -496,52 +605,76 @@ export async function runAdaptiveSegmentPool<T>(
           let lastErr: unknown;
           for (let attempt = 0; attempt < 4; attempt += 1) {
             if (signal?.aborted) throw new Error('Download cancelled.');
+            let streamedForThisAttempt = 0;
+            inFlightBytesBySeg.set(segIndex, 0);
             try {
-              const { item, byteLength } = await fetchItem(segIndex, signal);
-
-              if (byteLength > 0) {
-                const now = Date.now();
-                totalBytesAdded += byteLength;
-                rollingSamples.push({ at: now, bytes: byteLength });
-                const cutoff = now - 3000;
-                while (rollingSamples.length > 0 && rollingSamples[0].at < cutoff) {
-                  rollingSamples.shift();
+              const { item, byteLength } = await fetchItem(
+                segIndex,
+                signal,
+                (deltaBytes, totalLoadedBytes, expectedTotalBytes) => {
+                  if (deltaBytes > 0) {
+                    const nowChunk = Date.now();
+                    streamedForThisAttempt += deltaBytes;
+                    inFlightBytesBySeg.set(segIndex, totalLoadedBytes);
+                    if (expectedTotalBytes && expectedTotalBytes > 0) {
+                      inFlightExpectedBySeg.set(segIndex, expectedTotalBytes);
+                    }
+                    recordTransferredBytes(deltaBytes, nowChunk);
+                    if (nowChunk - lastHeartbeatEmitAt >= 90) {
+                      emitProgressSnapshot(nowChunk);
+                    }
+                  }
                 }
-                const effectiveStart =
-                  now - poolStartedAt < 3000 ? poolStartedAt : rollingSamples[0].at;
-                const spanSec = Math.max(0.05, (now - effectiveStart) / 1000);
-                const windowBytes =
-                  now - poolStartedAt < 3000
-                    ? totalBytesAdded
-                    : rollingSamples.reduce((sum, s) => sum + s.bytes, 0);
-                const aggregateRate = windowBytes / spanSec;
-                speedBytesPerSec =
-                  speedBytesPerSec > 0
-                    ? speedBytesPerSec * 0.45 + aggregateRate * 0.55
-                    : aggregateRate;
+              );
+
+              inFlightBytesBySeg.delete(segIndex);
+              inFlightExpectedBySeg.delete(segIndex);
+
+              const now = Date.now();
+              if (byteLength > 0) {
+                totalBytesAdded += byteLength;
+                const uncountedBytes = Math.max(0, byteLength - streamedForThisAttempt);
+                if (uncountedBytes > 0) {
+                  recordTransferredBytes(uncountedBytes, now);
+                }
               }
               completedMissing += 1;
               pendingFlush.push(item);
+
+              // Recover gracefully from temporary congestion after clean segment completions
+              if (congestionCap !== null) {
+                cleanCompletionsSinceCongestion += 1;
+                if (cleanCompletionsSinceCongestion >= 2) {
+                  cleanCompletionsSinceCongestion = 0;
+                  const targetBase = Math.max(1, currentProfile.segmentConcurrency);
+                  if (congestionCap >= targetBase) {
+                    congestionCap = null;
+                  } else {
+                    congestionCap += 1;
+                  }
+                }
+              }
 
               currentProfile = computeNetworkFlowProfile({
                 observedBytesPerSec: speedBytesPerSec,
                 connection: getConnection(),
               });
               enqueueFlush(false);
-
-              onProgress?.({
-                completedMissing,
-                totalMissing: indices.length,
-                totalBytesAdded,
-                speedBytesPerSec,
-                profile: currentProfile,
-              });
+              emitProgressSnapshot(now);
 
               succeeded = true;
               break;
             } catch (err) {
+              inFlightBytesBySeg.delete(segIndex);
+              inFlightExpectedBySeg.delete(segIndex);
               if (signal?.aborted) throw err;
               lastErr = err;
+              // Gently back off concurrency on congestion/timeouts instead of hammering the link
+              cleanCompletionsSinceCongestion = 0;
+              congestionCap = Math.max(
+                1,
+                Math.floor((congestionCap ?? Math.max(2, activeWorkers)) / 2)
+              );
               await waitUntilOnline(signal);
               if (attempt < 3) {
                 const jitter = Math.round(Math.random() * 180);
@@ -578,15 +711,42 @@ export async function runAdaptiveSegmentPool<T>(
 
     const unsubscribe = subscribeToNetworkFlowChanges(() => {
       if (fatalError === null && !signal?.aborted) {
+        congestionCap = null;
         spawnNeededWorkers();
       }
     });
 
+    // Live stall-decay heartbeat: when internet dips mid-segment, smoothly lower displayed
+    // speed and concurrency so the progress indicator genuinely moves with the network.
+    heartbeatId = setInterval(() => {
+      if (fatalError !== null || signal?.aborted || finalizing) return;
+      const now = Date.now();
+      pruneRollingSamples(now);
+      const idleMs = now - lastByteAt;
+      if (activeWorkers > 0 && idleMs > 1200) {
+        if (rollingSamples.length === 0) {
+          speedBytesPerSec = speedBytesPerSec > 4096 ? speedBytesPerSec * 0.65 : 0;
+        } else {
+          let windowBytes = 0;
+          for (let i = 0; i < rollingSamples.length; i += 1) {
+            windowBytes += rollingSamples[i].bytes;
+          }
+          const spanSec = Math.max(0.5, (now - rollingSamples[0].at) / 1000);
+          speedBytesPerSec = speedBytesPerSec * 0.5 + (windowBytes / spanSec) * 0.5;
+        }
+        emitProgressSnapshot(now);
+      } else if (activeWorkers > 0 && now - lastHeartbeatEmitAt >= 260 && inFlightBytesBySeg.size > 0) {
+        emitProgressSnapshot(now);
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+
     const origResolve = resolve;
     const origReject = reject;
     void flushChain;
-    // Ensure network subscription always cleans up when pool finishes
-    const wrapCleanup = () => unsubscribe();
+    const wrapCleanup = () => {
+      stopTimers();
+      unsubscribe();
+    };
     const wrappedResolve = () => {
       wrapCleanup();
       origResolve();
@@ -610,3 +770,89 @@ export async function runAdaptiveSegmentPool<T>(
     completedCount: completedMissing,
   };
 }
+
+/**
+ * Reads a Fetch Response body incrementally as bytes arrive from the network socket,
+ * invoking `onChunk` for real-time speed and progress tracking while assembling a single
+ * contiguous ArrayBuffer cleanly (pre-allocated when Content-Length is known).
+ */
+export async function readResponseBytesStreaming(
+  res: Response,
+  onChunk?: (deltaBytes: number, totalLoadedBytes: number, expectedTotalBytes?: number) => void,
+  signal?: AbortSignal
+): Promise<ArrayBuffer> {
+  const headerLen = Number(res.headers.get('content-length') || 0);
+  const expectedTotal =
+    Number.isFinite(headerLen) && headerLen > 0 ? Math.floor(headerLen) : undefined;
+
+  const reader = res.body?.getReader?.();
+  if (!reader) {
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > 0) {
+      onChunk?.(buf.byteLength, buf.byteLength, expectedTotal || buf.byteLength);
+    }
+    return buf;
+  }
+
+  let prealloc: Uint8Array | null =
+    expectedTotal && expectedTotal <= 32 * 1024 * 1024 ? new Uint8Array(expectedTotal) : null;
+  const overflowChunks: Uint8Array[] = [];
+  let totalLoaded = 0;
+
+  try {
+    while (true) {
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        throw new Error('Download cancelled.');
+      }
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+
+      if (prealloc && totalLoaded + value.byteLength <= prealloc.byteLength) {
+        prealloc.set(value, totalLoaded);
+      } else {
+        if (prealloc) {
+          if (totalLoaded > 0) {
+            overflowChunks.push(prealloc.subarray(0, totalLoaded));
+          }
+          prealloc = null;
+        }
+        overflowChunks.push(value);
+      }
+
+      totalLoaded += value.byteLength;
+      onChunk?.(value.byteLength, totalLoaded, expectedTotal);
+    }
+  } catch (err) {
+    await reader.cancel().catch(() => {});
+    throw err;
+  }
+
+  if (prealloc) {
+    if (totalLoaded === prealloc.byteLength) {
+      return prealloc.buffer.slice(prealloc.byteOffset, prealloc.byteOffset + totalLoaded) as ArrayBuffer;
+    }
+    const exact = new Uint8Array(totalLoaded);
+    exact.set(prealloc.subarray(0, totalLoaded));
+    return exact.buffer;
+  }
+
+  if (overflowChunks.length === 0) {
+    return new ArrayBuffer(0);
+  }
+  if (overflowChunks.length === 1) {
+    const single = overflowChunks[0];
+    return single.buffer.slice(single.byteOffset, single.byteOffset + single.byteLength) as ArrayBuffer;
+  }
+
+  const combined = new Uint8Array(totalLoaded);
+  let offset = 0;
+  for (let i = 0; i < overflowChunks.length; i += 1) {
+    const part = overflowChunks[i];
+    combined.set(part, offset);
+    offset += part.byteLength;
+  }
+  return combined.buffer;
+}
+

@@ -584,7 +584,7 @@ export async function putVideoSegmentsBatch(segments: StoredVideoSegment[]): Pro
       caches.open(VIDEO_SEGMENTS_CACHE_NAME),
       caches.open(VIDEO_BLOBS_CACHE_NAME),
     ]);
-    const maxChunk = 6;
+    const maxChunk = 8;
     for (let start = 0; start < segments.length; start += maxChunk) {
       const chunk = segments.slice(start, start + maxChunk);
       await Promise.all(
