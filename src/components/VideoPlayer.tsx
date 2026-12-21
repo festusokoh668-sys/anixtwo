@@ -502,6 +502,7 @@ export function VideoPlayer({
       );
 
       let sawPausedHost = false;
+      let sawMissingBackend = false;
       let primaryError: string | null = null;
       let latestError: string | null = null;
 
@@ -543,9 +544,16 @@ export function VideoPlayer({
             }
 
             if (!res.ok || !data || !data.sources || data.sources.length === 0) {
-              const classified = classifyStreamHttpError(res.status, rawText, data?.error);
+              const classified = classifyStreamHttpError(
+                res.status,
+                rawText,
+                data?.error,
+                res.headers.get('content-type')
+              );
               if (classified.isPaused) {
                 sawPausedHost = true;
+              } else if (classified.isMissingBackend) {
+                sawMissingBackend = true;
               } else {
                 latestError = classified.message;
                 if (i === 0 && res.status !== 404) {
@@ -591,6 +599,7 @@ export function VideoPlayer({
         if (controller.signal.aborted || cancelled) return;
         const resolvedFailure = resolveStreamFailureMessage({
           sawPausedHost,
+          sawMissingBackend,
           lastError: primaryError || latestError || lastStreamErrorRef.current,
         });
         setStreamData(null);
@@ -600,6 +609,7 @@ export function VideoPlayer({
         if (controller.signal.aborted || cancelled) return;
         const resolvedFailure = resolveStreamFailureMessage({
           sawPausedHost,
+          sawMissingBackend,
           lastError: primaryError || latestError || lastStreamErrorRef.current,
         });
         setStreamData(null);
@@ -1069,9 +1079,20 @@ export function VideoPlayer({
           return;
         }
 
+        let parsedProxyError: string | undefined;
+        if (httpText && httpText.trim().startsWith('{')) {
+          try {
+            const parsed = JSON.parse(httpText) as { error?: unknown };
+            if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+              parsedProxyError = parsed.error.trim();
+            }
+          } catch {
+            // ignore non-JSON body
+          }
+        }
         const failureDiag =
-          httpCode >= 500
-            ? classifyStreamHttpError(httpCode, httpText).message
+          httpCode >= 400
+            ? classifyStreamHttpError(httpCode, httpText, parsedProxyError).message
             : undefined;
         teardownMediaPipeline(video, hls);
         if (hlsRef.current === hls) {

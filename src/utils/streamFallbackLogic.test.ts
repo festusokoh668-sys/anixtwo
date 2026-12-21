@@ -81,4 +81,21 @@ describe('streamFallbackLogic', () => {
     const genericMsg = resolveStreamFailureMessage({ sawPausedHost: false });
     assert.equal(genericMsg, 'Video playback is temporarily unavailable. Please try again.');
   });
+
+  it('detects HTML SPA fallback responses separately so missing serverless backends are clearly reported', () => {
+    const htmlErr = classifyStreamHttpError(
+      200,
+      '<!doctype html><html><body>SPA</body></html>',
+      undefined,
+      'text/html; charset=utf-8'
+    );
+    assert.equal(htmlErr.isPaused, false);
+    assert.equal(htmlErr.isMissingBackend, true);
+
+    const resolved = resolveStreamFailureMessage({
+      sawPausedHost: false,
+      sawMissingBackend: true,
+    });
+    assert.match(resolved, /backend functions enabled/i);
+  });
 });

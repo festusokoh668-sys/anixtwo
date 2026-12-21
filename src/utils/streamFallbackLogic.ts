@@ -49,16 +49,36 @@ export function isPausedDeploymentResponse(status: number, bodyText?: string | n
   );
 }
 
+export function isHtmlBackendFallback(
+  status: number,
+  bodyText?: string | null,
+  contentType?: string | null
+): boolean {
+  if (isPausedDeploymentResponse(status, bodyText)) return false;
+  const ct = String(contentType || '').toLowerCase();
+  const sample = String(bodyText || '').trimStart().slice(0, 300).toLowerCase();
+  if (ct.includes('text/html')) return true;
+  return sample.startsWith('<!doctype html') || sample.startsWith('<html');
+}
+
 export function classifyStreamHttpError(
   status: number,
   bodyText?: string | null,
-  apiErrorMessage?: string | null
-): { isPaused: boolean; message: string } {
+  apiErrorMessage?: string | null,
+  contentType?: string | null
+): { isPaused: boolean; isMissingBackend?: boolean; message: string } {
   if (isPausedDeploymentResponse(status, bodyText)) {
     return {
       isPaused: true,
       message:
         'App hosting is paused (HTTP 402). Open your active live URL or reactivate your hosting, or play your saved Downloads.',
+    };
+  }
+  if (isHtmlBackendFallback(status, bodyText, contentType)) {
+    return {
+      isPaused: false,
+      isMissingBackend: true,
+      message: 'Streaming API backend is unavailable on this host.',
     };
   }
   if (status === 408 || status === 504 || status === 524) {
@@ -98,12 +118,17 @@ export function extractStreamHost(rawUrl?: string | null): string {
 
 export function resolveStreamFailureMessage(params: {
   sawPausedHost: boolean;
+  sawMissingBackend?: boolean;
   lastError?: string | null;
 }): string {
   if (params.sawPausedHost) {
     return 'App hosting is paused (HTTP 402). Open your active live URL or reactivate your hosting, or play your saved Downloads.';
   }
-  return params.lastError && params.lastError.trim()
-    ? params.lastError.trim()
-    : 'Video playback is temporarily unavailable. Please try again.';
+  if (params.lastError && params.lastError.trim()) {
+    return params.lastError.trim();
+  }
+  if (params.sawMissingBackend) {
+    return 'Streaming backend is not active on this host. Redeploy with backend functions enabled or open your active live URL.';
+  }
+  return 'Video playback is temporarily unavailable. Please try again.';
 }

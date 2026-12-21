@@ -24,7 +24,9 @@ interface CacheEntry<T> {
 const EPISODE_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const MAL_ID_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const OVERRIDES_FILE =
-  process.env.VERCEL === '1'
+  process.env.VERCEL === '1' ||
+  process.env.NETLIFY === 'true' ||
+  Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME)
     ? path.join('/tmp', '.twintails-skip-overrides.json')
     : path.resolve(process.cwd(), '.twintails-skip-overrides.json');
 

@@ -28,9 +28,20 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       triggerCleanReload();
     },
     onRegisteredSW(_swUrl, registration) {
+      const checkForUpdate = () => {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        void registration?.update().catch(() => {});
+      };
+      checkForUpdate();
       window.addEventListener('online', () => {
         if (document.visibilityState === 'visible') {
-          void registration?.update().catch(() => {});
+          checkForUpdate();
+        }
+      });
+      window.addEventListener('focus', checkForUpdate);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          checkForUpdate();
         }
       });
     },
