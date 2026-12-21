@@ -939,12 +939,14 @@ export async function cancelBackgroundFetchById(bgFetchId?: string): Promise<voi
  */
 export async function triggerServiceWorkerDownloadPump(options?: {
   closing?: boolean;
+  hidden?: boolean;
   jobs?: PersistedDownloadJob[];
 }): Promise<void> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
   const message = {
     type: 'SW_PUMP_DOWNLOADS',
     closing: Boolean(options?.closing),
+    hidden: Boolean(options?.hidden),
     jobs: options?.jobs,
   };
   let postedToController = false;
@@ -1072,10 +1074,11 @@ export async function tryStartEpisodeBackgroundFetch(
       : undefined;
 
   try {
+    // Omit downloadTotal so Chromium never aborts with download-total-exceeded when
+    // actual HLS segment size exceeds the initial estimate.
     await manager.fetch(bgFetchId, urls, {
       title: `${params.animeTitle} · Ep ${params.episodeNumber}`,
       icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
-      ...(downloadTotal ? { downloadTotal } : {}),
     });
     return {
       bgFetchId,
@@ -1088,7 +1091,6 @@ export async function tryStartEpisodeBackgroundFetch(
     try {
       await manager.fetch(bgFetchId, urls, {
         title: `${params.animeTitle} · Ep ${params.episodeNumber}`,
-        ...(downloadTotal ? { downloadTotal } : {}),
       });
       return {
         bgFetchId,

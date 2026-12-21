@@ -833,9 +833,14 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
 
       bgListenersAttachedRef.current.add(bgFetchId);
 
+      let lastDownloaded = reg.downloaded || 0;
+      let lastTickAt = Date.now();
+      let smoothedSpeed = 0;
+
       const syncRegProgress = () => {
         if (reg.result === 'success') {
           bgListenersAttachedRef.current.delete(bgFetchId);
+          speedByEpisodeRef.current.delete(jobId);
           void removeDownloadQueueJob(jobId).catch(() => {});
           updateActiveDownloadsSync((prev) => {
             if (!prev[jobId]) return prev;
@@ -848,14 +853,29 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         }
         if (reg.result === 'failure') {
           bgListenersAttachedRef.current.delete(bgFetchId);
+          speedByEpisodeRef.current.delete(jobId);
           return;
         }
+        const now = Date.now();
         const downloaded = reg.downloaded || 0;
-        const total = reg.downloadTotal || 0;
-        const pct = total > 0 ? Math.min(98, Math.max(4, Math.round((downloaded / total) * 98))) : 15;
+        const dtSec = Math.max(0.2, (now - lastTickAt) / 1000);
+        const deltaBytes = downloaded - lastDownloaded;
+        if (deltaBytes > 0) {
+          const sample = deltaBytes / dtSec;
+          smoothedSpeed = smoothedSpeed > 0 ? smoothedSpeed * 0.6 + sample * 0.4 : sample;
+          lastDownloaded = downloaded;
+          lastTickAt = now;
+          speedByEpisodeRef.current.set(jobId, { bytesPerSec: smoothedSpeed, updatedAt: now });
+          computeAggregateThroughput();
+        }
         updateActiveDownloadsSync((prev) => {
           const existing = prev[jobId];
           if (!existing) return prev;
+          const total = reg.downloadTotal > 0 ? reg.downloadTotal : existing.estimatedTotalBytes || 0;
+          const rawPct = total > 0 ? Math.min(98, (downloaded / total) * 98) : existing.progress || 10;
+          const pct = total > 0 ? Math.min(98, Math.max(existing.progress || 1, Math.round(rawPct))) : Math.max(existing.progress || 1, 10);
+          const smoothPct = Math.max(existing.smoothProgress ?? existing.progress ?? 0, rawPct);
+          const remainingBytes = total > downloaded ? total - downloaded : undefined;
           return {
             ...prev,
             [jobId]: {
@@ -863,9 +883,14 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
               phase: 'background',
               bgFetchId,
               progress: pct,
+              smoothProgress: smoothPct,
               receivedBytes: downloaded > 0 ? downloaded : existing.receivedBytes,
               estimatedTotalBytes: total > 0 ? total : existing.estimatedTotalBytes,
               totalSegments: totalSegments || existing.totalSegments,
+              speedBytesPerSec: smoothedSpeed > 0 ? smoothedSpeed : existing.speedBytesPerSec,
+              etaSeconds:
+                smoothedSpeed > 0 ? computeEtaSeconds(remainingBytes, smoothedSpeed) : existing.etaSeconds,
+              networkLabel: existing.networkLabel || 'Background Fetch',
             },
           };
         });
@@ -874,7 +899,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       reg.addEventListener('progress', syncRegProgress);
       syncRegProgress();
     },
-    [refreshOfflineIndex, updateActiveDownloadsSync]
+    [computeAggregateThroughput, refreshOfflineIndex, updateActiveDownloadsSync]
   );
 
   // Listen to Service Worker & BroadcastChannel completion messages from OS Background Fetch
@@ -890,6 +915,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         episodeQueuedAtRef.current.delete(queueJobId);
         mangaParamsByIdRef.current.delete(queueJobId);
         lastSavedPctRef.current.delete(queueJobId);
+        speedByEpisodeRef.current.delete(queueJobId);
         updateActiveDownloadsSync((prev) => {
           if (!prev[queueJobId]) return prev;
           const next = { ...prev };
@@ -898,6 +924,17 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         });
         void refreshOfflineIndex();
       } else if (type === 'sw_download_progress' && queueJobId) {
+        if (typeof data.speedBytesPerSec === 'number' && Number.isFinite(data.speedBytesPerSec)) {
+          if (data.speedBytesPerSec > 0) {
+            speedByEpisodeRef.current.set(queueJobId, {
+              bytesPerSec: data.speedBytesPerSec,
+              updatedAt: Date.now(),
+            });
+          } else {
+            speedByEpisodeRef.current.delete(queueJobId);
+          }
+          computeAggregateThroughput();
+        }
         updateActiveDownloadsSync((prev) => {
           const existing = prev[queueJobId];
           if (!existing) return prev;
@@ -933,12 +970,16 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
                   ? data.totalSegments
                   : existing.totalSegments,
               speedBytesPerSec:
-                typeof data.speedBytesPerSec === 'number' && data.speedBytesPerSec > 0
-                  ? data.speedBytesPerSec
+                typeof data.speedBytesPerSec === 'number' && Number.isFinite(data.speedBytesPerSec)
+                  ? data.speedBytesPerSec > 0
+                    ? data.speedBytesPerSec
+                    : undefined
                   : existing.speedBytesPerSec,
               etaSeconds:
                 typeof data.etaSeconds === 'number' && data.etaSeconds > 0
                   ? data.etaSeconds
+                  : data.speedBytesPerSec === 0
+                  ? undefined
                   : existing.etaSeconds,
               networkLabel:
                 typeof data.networkLabel === 'string' && data.networkLabel
@@ -1011,7 +1052,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         navigator.serviceWorker.removeEventListener('message', onSwMessage);
       }
     };
-  }, [refreshOfflineIndex, updateActiveDownloadsSync]);
+  }, [computeAggregateThroughput, refreshOfflineIndex, updateActiveDownloadsSync]);
 
   const openPWAGate = useCallback((reason?: string, onInstalled?: () => void) => {
     pendingActionRef.current = onInstalled || null;
@@ -1591,13 +1632,13 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             ) {
               throw attemptErr;
             }
-            const isMobileHidden =
-              isMobileDeviceRef.current &&
+            const yieldToSwWhileHidden =
+              handingOffToSwRef.current &&
               typeof document !== 'undefined' &&
               document.visibilityState === 'hidden';
             const canRetry =
               attempt < maxTransientInlineRetries &&
-              !isMobileHidden &&
+              !yieldToSwWhileHidden &&
               isOnlineRef.current &&
               isRetryableEpisodeDownloadError(attemptErr, {
                 isHidden: false,
@@ -1747,8 +1788,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             return;
           }
 
-          const canResumeImmediately =
-            (!isMobileDeviceRef.current || !isHidden) && isOnlineRef.current;
+          const canResumeImmediately = isOnlineRef.current && !handingOffToSwRef.current;
           const retryAttempt = autoRetryCountByIdRef.current.get(id) ?? 0;
           const retryDelayMs = canResumeImmediately ? getAutoRequeueDelayMs(retryAttempt) : null;
 
@@ -1875,7 +1915,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (
-        isMobileDeviceRef.current &&
+        handingOffToSwRef.current &&
         typeof document !== 'undefined' &&
         document.visibilityState === 'hidden'
       ) {
@@ -2692,9 +2732,25 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             continue;
           }
 
-          // Recover any previously stalled OS BackgroundFetch jobs back into the resumable adaptive queue
+          let activeBgFetchId: string | undefined;
+          let bgFetchStillActive = false;
           if (job.bgFetchId) {
-            void cancelBackgroundFetchById(job.bgFetchId);
+            const bgReg = await getActiveBackgroundFetchRegistration(job.bgFetchId).catch(() => null);
+            if (bgReg && bgReg.result === '') {
+              activeBgFetchId = job.bgFetchId;
+              bgFetchStillActive = true;
+            } else if (bgReg && bgReg.result === 'success') {
+              activeBgFetchId = job.bgFetchId;
+              bgFetchStillActive = true;
+              if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+                navigator.serviceWorker.controller?.postMessage({
+                  type: 'SW_FINALIZE_BG_FETCH',
+                  bgFetchId: job.bgFetchId,
+                });
+              }
+            } else {
+              void cancelBackgroundFetchById(job.bgFetchId);
+            }
           }
 
           let recoveredProgress = job.progress;
@@ -2747,9 +2803,12 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             userPausedIdsRef.current.add(job.id);
           }
 
-          // User-paused jobs always remain paused on reload; interrupted jobs resume cleanly
+          // User-paused jobs always remain paused on reload; active Background Fetch stays attached;
+          // interrupted jobs resume cleanly from their last saved segment.
           const recoveredPhase: DownloadQueuePhase = pausedByUser
             ? 'paused'
+            : bgFetchStillActive
+            ? 'background'
             : job.phase === 'failed' && !wasTransientFailure
             ? 'failed'
             : isOnlineRef.current
@@ -2772,7 +2831,9 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
             title: job.title,
             subtitle: job.subtitle,
             progress: recoveredProgress,
+            smoothProgress: recoveredProgress,
             phase: recoveredPhase,
+            bgFetchId: activeBgFetchId,
             pausedByUser: pausedByUser || undefined,
             receivedBytes: recoveredBytes,
             estimatedTotalBytes: recoveredEstBytes,
@@ -2787,6 +2848,10 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
               : undefined,
             startedAt: job.createdAt,
           };
+
+          if (bgFetchStillActive && activeBgFetchId) {
+            void attachBgFetchProgressTracker(job.id, activeBgFetchId, recoveredTotalSegs || 0);
+          }
 
           if (idbAvailable && job.payload && !idbById.has(job.id)) {
             void upsertDownloadQueueJob(
@@ -2946,7 +3011,8 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           const bgReg = dl.bgFetchId
             ? await getActiveBackgroundFetchRegistration(dl.bgFetchId)
             : null;
-          if (savedEpisodeKeys.has(dl.id) || bgReg?.result === 'success') {
+          if (savedEpisodeKeys.has(dl.id)) {
+            speedByEpisodeRef.current.delete(dl.id);
             await refreshOfflineIndex();
             await removeDownloadQueueJob(dl.id).catch(() => {});
             updateActiveDownloadsSync((prev) => {
@@ -2955,7 +3021,18 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
               delete next[dl.id];
               return next;
             });
+          } else if (bgReg?.result === 'success' && dl.bgFetchId) {
+            if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+              navigator.serviceWorker.controller?.postMessage({
+                type: 'SW_FINALIZE_BG_FETCH',
+                bgFetchId: dl.bgFetchId,
+              });
+            }
+          } else if (bgReg && bgReg.result === '' && dl.bgFetchId) {
+            // Keep active OS Background Fetch running seamlessly instead of cancelling it!
+            void attachBgFetchProgressTracker(dl.id, dl.bgFetchId, dl.totalSegments || 0);
           } else {
+            speedByEpisodeRef.current.delete(dl.id);
             if (dl.bgFetchId) void cancelBackgroundFetchById(dl.bgFetchId);
             updateActiveDownloadsSync((prev) => {
               const existing = prev[dl.id];
@@ -3074,6 +3151,18 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      // On desktop/laptop without Background Fetch API, keep fast multi-episode in-page
+      // downloads alive via the active Web Lock when merely switching tabs, rather than
+      // aborting in-flight segments to restart in a single-episode SW fallback loop.
+      const shouldHandOffToSw =
+        closing ||
+        isMobileDeviceRef.current ||
+        isBackgroundFetchSupported;
+
+      if (!shouldHandOffToSw) {
+        return;
+      }
+
       if (hasSwController && hasActiveSwEligibleWork) {
         handingOffToSwRef.current = true;
         // Abort in-page episode/manga writers when SW takes over so both never contend
@@ -3088,6 +3177,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       if (hasActiveSwEligibleWork) {
         void triggerServiceWorkerDownloadPump({
           closing,
+          hidden: !closing,
           jobs: swHandoffJobs,
         });
       }
@@ -3123,7 +3213,9 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('online', onOnline);
     };
   }, [
+    attachBgFetchProgressTracker,
     flushQueueMirrorToLocalStorage,
+    isBackgroundFetchSupported,
     persistJobSnapshot,
     refreshOfflineIndex,
     resumePausedDownloadsInternal,

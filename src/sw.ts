@@ -472,6 +472,10 @@ async function tryStartEpisodeBgFetchInSw(
   const bgFetchId = buildBgFetchId('episode', episodeKey);
 
   const existingReg = await manager.get(bgFetchId).catch(() => undefined);
+  if (existingReg && existingReg.result === 'success') {
+    await persistPartialOrFullBackgroundFetch(existingReg, true);
+    return true;
+  }
   if (existingReg && existingReg.result === '') {
     await upsertDownloadQueueJob({
       ...job,
@@ -548,16 +552,16 @@ async function tryStartEpisodeBgFetchInSw(
   const urls = slots.map((s) => s.url);
 
   try {
+    // Omit downloadTotal so Chromium never aborts with download-total-exceeded when
+    // actual HLS segment size is larger than the heuristic estimate.
     await manager.fetch(bgFetchId, urls, {
       title: `${payload.animeTitle} · Ep ${payload.episodeNumber}`,
       icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
-      downloadTotal,
     });
   } catch {
     try {
       await manager.fetch(bgFetchId, urls, {
         title: `${payload.animeTitle} · Ep ${payload.episodeNumber}`,
-        downloadTotal,
       });
     } catch {
       await removeBgFetchJob(bgFetchId).catch(() => {});
@@ -620,12 +624,37 @@ async function downloadEpisodeDirectInSw(
   }
 
   if (!plan.isHls) {
-    const mediaRes = await fetchWithTimeout(plan.entryUrl, { timeoutMs: 25_000 });
+    const mediaRes = await fetchWithTimeout(plan.entryUrl, { timeoutMs: 60_000 });
     if (!mediaRes.ok) throw new Error('Unable to download episode video in background.');
 
     const contentLength = Number(mediaRes.headers.get('content-length') || 0);
     const mimeType = mediaRes.headers.get('content-type') || 'video/mp4';
-    const fullBuffer = await mediaRes.arrayBuffer();
+    const estTotal = contentLength > 0 ? contentLength : fallbackEstimate;
+    const directStartedAt = Date.now();
+    let lastEmitAt = 0;
+
+    const fullBuffer = await readResponseBytesStreaming(mediaRes, (_delta, totalLoaded, expected) => {
+      const now = Date.now();
+      if (now - lastEmitAt < 220 && (!expected || totalLoaded < expected)) return;
+      lastEmitAt = now;
+      const denom = expected && expected > 0 ? expected : estTotal;
+      const ratio = denom > 0 ? Math.min(0.97, totalLoaded / denom) : 0;
+      const pct = denom > 0 ? Math.min(97, Math.max(1, Math.round(ratio * 97))) : 1;
+      const elapsedSec = Math.max(0.25, (now - directStartedAt) / 1000);
+      const speedBps = totalLoaded / elapsedSec;
+      const remainingBytes = denom > totalLoaded ? denom - totalLoaded : undefined;
+      broadcastDownloadEvent({
+        type: 'sw_download_progress',
+        queueJobId: job.id,
+        phase: 'downloading',
+        progress: pct,
+        smoothProgress: ratio * 97,
+        receivedBytes: totalLoaded,
+        estimatedTotalBytes: denom > 0 ? denom : undefined,
+        speedBytesPerSec: speedBps,
+        etaSeconds: computeEtaSeconds(remainingBytes, speedBps),
+      });
+    });
 
     await putVideoSegmentsBatch([
       {
@@ -1058,9 +1087,9 @@ async function downloadMangaDirectInSw(
 
 const recentlyClosingClients = new Map<string, number>();
 
-function markClientAsClosing(clientId: string): void {
+function markClientAsClosing(clientId: string, ttlMs = 6000): void {
   if (!clientId) return;
-  recentlyClosingClients.set(clientId, Date.now() + 6000);
+  recentlyClosingClients.set(clientId, Date.now() + ttlMs);
 }
 
 function unmarkClientAsClosing(clientId: string): void {
@@ -1113,7 +1142,7 @@ async function mergeIncomingHandoffJobsToIdb(incoming: PersistedDownloadJob[]): 
 let swPumpRunning = false;
 let swPumpRequested = false;
 
-async function pumpDownloadQueueInSw(): Promise<void> {
+async function pumpDownloadQueueInSw(retryOnceIfNotReady = false): Promise<void> {
   if (swPumpRunning) {
     swPumpRequested = true;
     return;
@@ -1131,10 +1160,22 @@ async function pumpDownloadQueueInSw(): Promise<void> {
         type: 'window',
         includeUncontrolled: true,
       });
-      const canTakeOver = shouldServiceWorkerTakeOverDownloads(
+      let canTakeOver = shouldServiceWorkerTakeOverDownloads(
         clients,
         getActiveExcludedClientIds()
       );
+      if (!canTakeOver && retryOnceIfNotReady) {
+        // Guard against a brief visibilityState flip race right after switching apps/tabs
+        await new Promise((r) => setTimeout(r, 220));
+        const recheckClients = await self.clients.matchAll({
+          type: 'window',
+          includeUncontrolled: true,
+        });
+        canTakeOver = shouldServiceWorkerTakeOverDownloads(
+          recheckClients,
+          getActiveExcludedClientIds()
+        );
+      }
       if (!canTakeOver) {
         break;
       }
@@ -1182,13 +1223,14 @@ async function pumpDownloadQueueInSw(): Promise<void> {
           while (!handledCleanly) {
             try {
               const plan = await resolveEpisodeStreamPlanInSw(payload);
-              if (!plan.isHls) {
-                const handedOffToBg = await tryStartEpisodeBgFetchInSw(job, payload, plan);
-                if (handedOffToBg) {
-                  handledCleanly = true;
-                  handedOffToBgFetch = true;
-                  break;
-                }
+              // Hand both HLS and direct MP4 episodes to the OS native Background Fetch manager
+              // so downloads continue at full speed even when the user switches apps, locks the
+              // screen, or closes the browser completely. Falls back gracefully if unsupported.
+              const handedOffToBg = await tryStartEpisodeBgFetchInSw(job, payload, plan);
+              if (handedOffToBg) {
+                handledCleanly = true;
+                handedOffToBgFetch = true;
+                break;
               }
               await downloadEpisodeDirectInSw(job, payload, plan);
               handledCleanly = true;
@@ -1299,6 +1341,9 @@ async function persistPartialOrFullBackgroundFetch(
   if (meta.kind === 'episode' && meta.episodeBase) {
     const segBatch: StoredVideoSegment[] = [];
     const subtitles: OfflineSubtitleTrack[] = [];
+    let directMimeType: string | undefined;
+    let directByteLength = 0;
+    let persistedAnyBytes = 0;
 
     for (let i = 0; i < records.length; i += 1) {
       const slot = meta.slots[i];
@@ -1319,35 +1364,47 @@ async function persistPartialOrFullBackgroundFetch(
         if (buf.byteLength <= 0) continue;
 
         const kind = slot.slotType as 'seg' | 'key' | 'map' | 'direct';
+        const resolvedMime =
+          response.headers.get('content-type') ||
+          (kind === 'direct' || kind === 'map'
+            ? 'video/mp4'
+            : kind === 'key'
+            ? 'application/octet-stream'
+            : 'video/mp2t');
+        if (kind === 'direct') {
+          directMimeType = resolvedMime;
+          directByteLength = buf.byteLength;
+        }
+        persistedAnyBytes += buf.byteLength;
         segBatch.push({
           key: buildSegmentStorageKey(meta.targetKey, kind, slot.index),
           episodeKey: meta.targetKey,
           kind,
           index: slot.index,
           data: buf,
-          mimeType:
-            response.headers.get('content-type') ||
-            (kind === 'direct' || kind === 'map'
-              ? 'video/mp4'
-              : kind === 'key'
-              ? 'application/octet-stream'
-              : 'video/mp2t'),
+          mimeType: resolvedMime,
         });
+
+        // Flush incrementally in chunks of 8 to keep mobile Service Worker RAM flat
+        if (segBatch.length >= 8) {
+          const chunk = segBatch.splice(0, segBatch.length);
+          await putVideoSegmentsBatch(chunk);
+        }
       } catch {
         // Ignore failed individual slot when persisting partial progress
       }
     }
 
     if (segBatch.length > 0) {
-      await putVideoSegmentsBatch(segBatch);
+      const remaining = segBatch.splice(0, segBatch.length);
+      await putVideoSegmentsBatch(remaining);
     }
 
     if (isSuccess) {
       const summary = await getExistingEpisodeSegmentSummary(meta.targetKey);
-      const directSeg = !meta.isHls ? segBatch.find((s) => s.kind === 'direct') : undefined;
       const totalBytes = meta.isHls
-        ? summary.totalBytes
-        : directSeg?.data.byteLength || segBatch.reduce((acc, s) => acc + s.data.byteLength, 0);
+        ? Math.max(summary.totalBytes, persistedAnyBytes)
+        : directByteLength || summary.totalBytes || persistedAnyBytes;
 
       const record: OfflineEpisodeRecord = {
         id: meta.targetKey,
@@ -1363,7 +1420,7 @@ async function persistPartialOrFullBackgroundFetch(
         quality: meta.resolvedQuality || '720p',
         isHls: Boolean(meta.isHls),
         manifestText: meta.manifestText,
-        directMimeType: directSeg?.mimeType,
+        directMimeType,
         segmentCount: meta.isHls ? summary.segIndices.size : 1,
         subtitles,
         totalBytes,
@@ -1419,13 +1476,18 @@ async function persistPartialOrFullBackgroundFetch(
           blob,
           mimeType: blob.type || 'image/jpeg',
         });
+        if (pageBatch.length >= 8) {
+          const chunk = pageBatch.splice(0, pageBatch.length);
+          await putMangaPagesBatch(chunk);
+        }
       } catch {
         // Ignore individual page failure when persisting partials
       }
     }
 
     if (pageBatch.length > 0) {
-      await putMangaPagesBatch(pageBatch);
+      const remaining = pageBatch.splice(0, pageBatch.length);
+      await putMangaPagesBatch(remaining);
     }
 
     if (isSuccess) {
@@ -1479,6 +1541,7 @@ self.addEventListener('message', (rawEvent) => {
   const data = event.data as {
     type?: string;
     closing?: boolean;
+    hidden?: boolean;
     jobs?: PersistedDownloadJob[];
   } | null;
   const sourceId = event.source?.id;
@@ -1486,9 +1549,28 @@ self.addEventListener('message', (rawEvent) => {
     unmarkClientAsClosing(sourceId);
     return;
   }
+  if (data?.type === 'SW_FINALIZE_BG_FETCH') {
+    const bgFetchId = typeof (data as { bgFetchId?: unknown }).bgFetchId === 'string'
+      ? (data as { bgFetchId: string }).bgFetchId
+      : '';
+    if (bgFetchId && self.registration?.backgroundFetch) {
+      event.waitUntil(
+        (async () => {
+          const reg = await self.registration?.backgroundFetch?.get(bgFetchId).catch(() => undefined);
+          if (reg && reg.result === 'success') {
+            await persistPartialOrFullBackgroundFetch(reg, true);
+            await pumpDownloadQueueInSw();
+          }
+        })()
+      );
+    }
+    return;
+  }
   if (data?.type === 'SW_PUMP_DOWNLOADS') {
-    if (data.closing && sourceId) {
-      markClientAsClosing(sourceId);
+    const leavingNow = Boolean(data.closing || data.hidden);
+    if (sourceId && leavingNow) {
+      // Closing tabs expire quickly; hidden/backgrounded tabs stay marked until SW_CLIENT_VISIBLE
+      markClientAsClosing(sourceId, data.closing ? 6000 : 120_000);
     }
     const jobs = Array.isArray(data.jobs) ? data.jobs : [];
     event.waitUntil(
@@ -1496,7 +1578,7 @@ self.addEventListener('message', (rawEvent) => {
         if (jobs.length > 0) {
           await mergeIncomingHandoffJobsToIdb(jobs);
         }
-        await pumpDownloadQueueInSw();
+        await pumpDownloadQueueInSw(leavingNow);
       })()
     );
   }
