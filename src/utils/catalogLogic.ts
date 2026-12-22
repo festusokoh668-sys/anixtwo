@@ -720,3 +720,343 @@ export function buildHeroTrailerEmbedUrl(
   return `https://www.youtube-nocookie.com/embed/${videoId}?${params.toString()}`;
 }
 
+const GENRE_ALIASES: Record<string, string> = {
+  'science fiction': 'sci-fi',
+  'sci fi': 'sci-fi',
+  scifi: 'sci-fi',
+  'slice-of-life': 'slice of life',
+  sliceoflife: 'slice of life',
+  shounen: 'shonen',
+  shoujo: 'shojo',
+  'magical girl': 'mahou shoujo',
+  'mahou-shoujo': 'mahou shoujo',
+  'fan service': 'ecchi',
+  fanservice: 'ecchi',
+  sexy: 'ecchi',
+  suggestive: 'ecchi',
+  harem: 'ecchi',
+  'reverse harem': 'ecchi',
+};
+
+const GENRE_SPECIFICITY_WEIGHTS: Record<string, number> = {
+  ecchi: 5.0,
+  'sci-fi': 4.4,
+  mecha: 4.4,
+  sports: 4.4,
+  horror: 4.4,
+  music: 4.4,
+  'mahou shoujo': 4.4,
+  psychological: 3.9,
+  mystery: 3.6,
+  thriller: 3.6,
+  romance: 3.6,
+  'slice of life': 3.6,
+  isekai: 3.5,
+  historical: 3.5,
+  supernatural: 2.3,
+  fantasy: 1.4,
+  drama: 1.2,
+  comedy: 1.2,
+  adventure: 1.1,
+  action: 1.0,
+  seinen: 0.9,
+  shonen: 0.9,
+  shojo: 0.9,
+};
+
+const ANILIST_COMPATIBLE_GENRES: Record<string, string> = {
+  action: 'Action',
+  adventure: 'Adventure',
+  comedy: 'Comedy',
+  drama: 'Drama',
+  ecchi: 'Ecchi',
+  fantasy: 'Fantasy',
+  horror: 'Horror',
+  'mahou shoujo': 'Mahou Shoujo',
+  mecha: 'Mecha',
+  music: 'Music',
+  mystery: 'Mystery',
+  psychological: 'Psychological',
+  romance: 'Romance',
+  'sci-fi': 'Sci-Fi',
+  'slice of life': 'Slice of Life',
+  sports: 'Sports',
+  supernatural: 'Supernatural',
+  thriller: 'Thriller',
+};
+
+const DEFINING_GENRE_THRESHOLD = 3.0;
+const STRICT_PRIMARY_GENRE_THRESHOLD = 4.0;
+
+export interface RankRelatedAnimeOptions {
+  recommendedIds?: ReadonlySet<number>;
+  strictDefining?: boolean;
+}
+
+function normalizeTitleKey(raw: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export function normalizeGenreToken(raw: string): string {
+  const cleaned = String(raw || '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!cleaned) return '';
+  return GENRE_ALIASES[cleaned] || cleaned;
+}
+
+function getGenreSpecificityWeight(normalizedGenre: string): number {
+  return GENRE_SPECIFICITY_WEIGHTS[normalizedGenre] ?? 1.8;
+}
+
+/**
+ * Picks up to `maxCount` AniList-compatible genres ordered by specificity so a show tagged
+ * `['Action', 'Adventure', 'Sci-Fi', 'Shonen']` fetches related `Sci-Fi` anime and a show
+ * tagged `['Comedy', 'Ecchi', 'Romance']` fetches related `Ecchi` anime rather than generic tags.
+ */
+export function pickPrimaryRelatedGenres(
+  anime: Pick<Anime, 'genres'>,
+  maxCount = 2
+): string[] {
+  const seen = new Set<string>();
+  const scored: Array<{ canonical: string; score: number; index: number }> = [];
+  const rawGenres = Array.isArray(anime.genres) ? anime.genres : [];
+
+  for (let i = 0; i < rawGenres.length; i += 1) {
+    const norm = normalizeGenreToken(rawGenres[i]);
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    const canonical = ANILIST_COMPATIBLE_GENRES[norm];
+    if (!canonical) continue;
+    const leadBonus = i === 0 ? 0.35 : 0;
+    scored.push({
+      canonical,
+      score: getGenreSpecificityWeight(norm) + leadBonus,
+      index: i,
+    });
+  }
+
+  scored.sort((a, b) => b.score - a.score || a.index - b.index);
+  return scored.slice(0, Math.max(0, maxCount)).map((s) => s.canonical);
+}
+
+/**
+ * Ranks related anime strictly by normalized genre affinity — prioritizing defining genres
+ * (e.g. Ecchi, Sci-Fi, Mecha, Sports, Horror, Music, Mahou Shoujo) over broad tags
+ * (Action/Adventure/Comedy/Romance). When the target has a strict defining primary genre
+ * and matching candidates exist, non-matching entries are excluded rather than diluting
+ * the rail, and AniList community recommendations matching that theme are boosted to the top.
+ */
+export function rankRelatedAnime(
+  target: Anime,
+  candidates: Anime[],
+  limit = 12,
+  options?: RankRelatedAnimeOptions
+): Anime[] {
+  if (!target || limit <= 0 || !Array.isArray(candidates) || candidates.length === 0) {
+    return [];
+  }
+
+  const recommendedIds = options?.recommendedIds;
+  const strictDefining = options?.strictDefining !== false;
+
+  const targetTitleKey = normalizeTitleKey(target.title);
+  const targetGenresList: string[] = [];
+  const targetGenresSet = new Set<string>();
+  const rawTargetGenres = Array.isArray(target.genres) ? target.genres : [];
+  for (let i = 0; i < rawTargetGenres.length; i += 1) {
+    const norm = normalizeGenreToken(rawTargetGenres[i]);
+    if (!norm || targetGenresSet.has(norm)) continue;
+    targetGenresSet.add(norm);
+    targetGenresList.push(norm);
+  }
+
+  const leadGenre = targetGenresList[0] || '';
+  const primaryCanonical = pickPrimaryRelatedGenres(target, 1)[0] || '';
+  const primaryNorm = normalizeGenreToken(primaryCanonical);
+  const isStrictPrimary = Boolean(
+    primaryNorm && getGenreSpecificityWeight(primaryNorm) >= STRICT_PRIMARY_GENRE_THRESHOLD
+  );
+  const definingGenres = new Set<string>(
+    targetGenresList.filter((g) => getGenreSpecificityWeight(g) >= DEFINING_GENRE_THRESHOLD)
+  );
+  const similarIdSet = new Set<string>(Array.isArray(target.similarIds) ? target.similarIds : []);
+
+  const seenIds = new Set<string>([target.id]);
+  const seenSlugs = new Set<string>([target.slug]);
+  const seenTitles = new Set<string>(targetTitleKey ? [targetTitleKey] : []);
+  const seenAnilistIds = new Set<number>(target.anilistId ? [target.anilistId] : []);
+
+  const scored: Array<{
+    anime: Anime;
+    tier: number;
+    score: number;
+  }> = [];
+
+  for (let i = 0; i < candidates.length; i += 1) {
+    const candidate = candidates[i];
+    if (!candidate) continue;
+    const candTitleKey = normalizeTitleKey(candidate.title);
+    if (
+      seenIds.has(candidate.id) ||
+      seenSlugs.has(candidate.slug) ||
+      (candidate.anilistId && seenAnilistIds.has(candidate.anilistId)) ||
+      (candTitleKey && seenTitles.has(candTitleKey))
+    ) {
+      continue;
+    }
+
+    seenIds.add(candidate.id);
+    seenSlugs.add(candidate.slug);
+    if (candidate.anilistId) seenAnilistIds.add(candidate.anilistId);
+    if (candTitleKey) seenTitles.add(candTitleKey);
+
+    const isCuratedSimilar = similarIdSet.has(candidate.id) || similarIdSet.has(candidate.slug);
+    const isRecommended = Boolean(
+      candidate.anilistId && recommendedIds && recommendedIds.has(candidate.anilistId)
+    );
+
+    if (targetGenresSet.size === 0) {
+      if (!isCuratedSimilar && !isRecommended) continue;
+      scored.push({
+        anime: candidate,
+        tier: isRecommended ? 2 : 1,
+        score:
+          (isRecommended ? 4.0 : 0) +
+          candidate.communityRating +
+          (candidate.popularityScore || 0) * 0.05,
+      });
+      continue;
+    }
+
+    const candGenresSet = new Set<string>();
+    const rawCandGenres = Array.isArray(candidate.genres) ? candidate.genres : [];
+    for (let j = 0; j < rawCandGenres.length; j += 1) {
+      const norm = normalizeGenreToken(rawCandGenres[j]);
+      if (norm) candGenresSet.add(norm);
+    }
+
+    let sharedCount = 0;
+    let sharedWeight = 0;
+    let matchedDefining = 0;
+    candGenresSet.forEach((g) => {
+      if (targetGenresSet.has(g)) {
+        sharedCount += 1;
+        sharedWeight += getGenreSpecificityWeight(g);
+        if (definingGenres.has(g)) {
+          matchedDefining += 1;
+        }
+      }
+    });
+
+    if (sharedCount === 0 && !isRecommended) {
+      continue;
+    }
+
+    const matchesPrimary = Boolean(primaryNorm && candGenresSet.has(primaryNorm));
+    const matchesLead = Boolean(leadGenre && candGenresSet.has(leadGenre));
+    const unionCount = targetGenresSet.size + candGenresSet.size - sharedCount;
+    const jaccard = unionCount > 0 ? sharedCount / unionCount : 0;
+    const qualityScore =
+      (candidate.communityRating || 0) * 0.08 + (candidate.popularityScore || 0) * 0.005;
+
+    let tier = 0;
+    if (definingGenres.size > 0) {
+      if (matchesPrimary) {
+        tier = 3;
+      } else if (matchedDefining > 0) {
+        tier = 2;
+      } else {
+        tier = 1;
+      }
+    } else {
+      tier = 2;
+    }
+
+    const score =
+      matchedDefining * 10 +
+      (matchesPrimary ? 8 : 0) +
+      (isRecommended ? 4.0 : 0) +
+      sharedWeight * 2.2 +
+      (matchesLead ? 1.5 : 0) +
+      jaccard * 3.0 +
+      (isCuratedSimilar ? 1.2 : 0) +
+      qualityScore;
+
+    scored.push({ anime: candidate, tier, score });
+  }
+
+  let finalPool = scored;
+  if (strictDefining && isStrictPrimary) {
+    const primaryOnly = scored.filter((entry) => entry.tier === 3);
+    if (primaryOnly.length > 0) {
+      finalPool = primaryOnly;
+    } else {
+      const definingOnly = scored.filter((entry) => entry.tier >= 2);
+      if (definingOnly.length > 0) {
+        finalPool = definingOnly;
+      }
+    }
+  } else if (strictDefining && definingGenres.size > 0) {
+    const definingOnly = scored.filter((entry) => entry.tier >= 2);
+    if (definingOnly.length > 0) {
+      finalPool = definingOnly;
+    }
+  }
+
+  finalPool.sort(
+    (a, b) =>
+      b.tier - a.tier ||
+      b.score - a.score ||
+      (b.anime.communityRating || 0) - (a.anime.communityRating || 0) ||
+      (b.anime.popularityScore || 0) - (a.anime.popularityScore || 0)
+  );
+
+  return finalPool.slice(0, limit).map((entry) => entry.anime);
+}
+
+export function buildHomeAllVideosList(
+  catalogue: Anime[],
+  liveExtras: Anime[] = []
+): Anime[] {
+  const sortedBase = filterAndSortAnime(catalogue, DEFAULT_BROWSE_FILTERS);
+  if (!liveExtras || liveExtras.length === 0) {
+    return sortedBase;
+  }
+
+  const seenIds = new Set<string>();
+  const seenAnilistIds = new Set<number>();
+  const seenTitles = new Set<string>();
+  const normalizeKey = (title: string) =>
+    String(title || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+
+  const combined: Anime[] = [];
+  for (const item of sortedBase) {
+    seenIds.add(item.id);
+    if (item.anilistId) seenAnilistIds.add(item.anilistId);
+    const key = normalizeKey(item.title);
+    if (key) seenTitles.add(key);
+    combined.push(item);
+  }
+
+  for (const extra of liveExtras) {
+    if (!extra?.id) continue;
+    if (seenIds.has(extra.id)) continue;
+    if (extra.anilistId && seenAnilistIds.has(extra.anilistId)) continue;
+    const key = normalizeKey(extra.title);
+    if (key && seenTitles.has(key)) continue;
+
+    seenIds.add(extra.id);
+    if (extra.anilistId) seenAnilistIds.add(extra.anilistId);
+    if (key) seenTitles.add(key);
+    combined.push(extra);
+  }
+
+  return combined;
+}

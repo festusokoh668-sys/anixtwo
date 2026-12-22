@@ -116,6 +116,16 @@ export function extractStreamHost(rawUrl?: string | null): string {
   }
 }
 
+export function isNonRetryableStreamHttpStatus(status: number): boolean {
+  return (
+    status === 401 ||
+    status === 403 ||
+    status === 404 ||
+    status === 410 ||
+    status === 415
+  );
+}
+
 export function resolveStreamFailureMessage(params: {
   sawPausedHost: boolean;
   sawMissingBackend?: boolean;

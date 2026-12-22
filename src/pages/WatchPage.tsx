@@ -41,8 +41,12 @@ import { VideoPlayer, type QualityLevelOption } from '../components/VideoPlayer'
 import { WatchPartyPanel, type PartyConnectionStatus } from '../components/WatchPartyPanel';
 import { HorizontalRail } from '../components/HorizontalRail';
 import { AnimeCastSection } from '../components/AnimeCastSection';
+import { AnimeBackdropImage } from '../components/AnimeBackdropImage';
+import { useRelatedAnime } from '../hooks/useRelatedAnime';
 import { downloadEpisodeVideo } from '../utils/episodeDownloader';
 import { resolveNetworkAdaptiveQuality } from '../utils/adaptiveNetworkDownloader';
+import { prefetchStreamResponse } from '../utils/instantPlaybackLogic';
+import { resolveStreamApiOrigins } from '../utils/streamFallbackLogic';
 import {
   GUEST_WATCH_CUTOFF_SECONDS,
   buildOfflineEpisodeKey,
@@ -283,30 +287,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     });
   }, [catalogAnime, offlineEpisodes, savedOfflineForRoute, slug, enrichAnimeSeasons]);
 
-  const similarAnime = useMemo(() => {
-    if (!anime) return [];
-    const primary =
-      anime.similarIds.length > 0
-        ? anime.similarIds
-            .map((id) => catalog.find((a) => a.id === id))
-            .filter((a): a is Anime => Boolean(a))
-        : catalog.filter(
-            (a) =>
-              a.id !== anime.id &&
-              a.genres.some((g) => anime.genres.includes(g))
-          );
-
-    if (primary.length >= 8) {
-      return primary.slice(0, 12);
-    }
-
-    const seen = new Set<string>([anime.id, ...primary.map((a) => a.id)]);
-    const extras = catalog
-      .filter((a) => !seen.has(a.id))
-      .sort((a, b) => (b.popularityScore || 0) - (a.popularityScore || 0) || b.communityRating - a.communityRating);
-
-    return [...primary, ...extras].slice(0, 12);
-  }, [anime, catalog]);
+  const { items: similarAnime, primaryGenre: relatedPrimaryGenre } = useRelatedAnime(anime, 12);
 
   // Enforce PWA install gate when opening offline playback without installed app
   useEffect(() => {
@@ -977,26 +958,69 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
     }
     setProbedEpBytes(null);
     const controller = new AbortController();
-    void probeRealEpisodeSize(
-      {
-        episodeId: episode.id,
-        animeId: anime.id,
-        slug: anime.slug,
-        title: activeSeasonObj?.streamTitle || anime.title,
-        anilistId: activeSeasonObj?.anilistId || anime.anilistId,
-        seasonNumber: activeSeasonObj?.anilistId ? 1 : episode.seasonNumber,
-        episodeNumber: episode.episodeNumber,
-        audioTrack: resolvedAudioTrack,
-        quality: effectiveProbeQuality,
-      },
-      controller.signal
-    ).then((res) => {
-      if (res && !controller.signal.aborted) {
-        setProbedEpBytes(res.bytes);
-      }
-    });
-    return () => controller.abort();
+    const timer = window.setTimeout(() => {
+      void probeRealEpisodeSize(
+        {
+          episodeId: episode.id,
+          animeId: anime.id,
+          slug: anime.slug,
+          title: activeSeasonObj?.streamTitle || anime.title,
+          anilistId: activeSeasonObj?.anilistId || anime.anilistId,
+          seasonNumber: activeSeasonObj?.anilistId ? 1 : episode.seasonNumber,
+          episodeNumber: episode.episodeNumber,
+          audioTrack: resolvedAudioTrack,
+          quality: effectiveProbeQuality,
+        },
+        controller.signal
+      ).then((res) => {
+        if (res && !controller.signal.aborted) {
+          setProbedEpBytes(res.bytes);
+        }
+      });
+    }, 1800);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, [activeSeasonObj, anime, effectiveProbeQuality, episode, resolvedAudioTrack]);
+
+  // Silently warm up next episode's stream link once current episode has had time to start playing
+  useEffect(() => {
+    const isOfflineRoute =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('offline') === '1';
+    if (!anime || !adjacent.next || !isOnline || isOfflineRoute) return;
+    const nextEp = adjacent.next;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      const origins = resolveStreamApiOrigins(
+        typeof window !== 'undefined' ? window.location.origin : '',
+        liveSyncState?.mainWebUrl
+      );
+      void prefetchStreamResponse(
+        {
+          title: activeSeasonObj?.streamTitle || anime.title,
+          anilistId: activeSeasonObj?.anilistId || anime.anilistId,
+          seasonNumber: activeSeasonObj?.anilistId ? 1 : nextEp.seasonNumber,
+          episodeNumber: nextEp.episodeNumber,
+          audioTrack: resolvedAudioTrack,
+        },
+        origins,
+        controller.signal
+      );
+    }, 3000);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    anime,
+    adjacent.next,
+    isOnline,
+    activeSeasonObj,
+    resolvedAudioTrack,
+    liveSyncState?.mainWebUrl,
+  ]);
 
   const availableMp4Qualities = useMemo(
     () => getAvailableMp4Qualities(effectiveSource, resolvedAudioTrack),
@@ -3279,8 +3303,9 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
 
   const offlineEpKey = buildOfflineEpisodeKey(anime.slug, episode.id, resolvedAudioTrack);
   const savedOfflineEpisode = getSavedEpisode(anime.slug, episode.id, resolvedAudioTrack);
-  const isOfflineModeRoute =
-    !isOnline || (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('offline') === '1');
+  const isExplicitOfflineRoute =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('offline') === '1';
+  const isOfflineModeRoute = !isOnline || isExplicitOfflineRoute;
   const isPlayingSavedOffline = Boolean(savedOfflineEpisode && isOfflineModeRoute);
   isPlayingSavedOfflineRef.current = isPlayingSavedOffline;
   const activeOfflineDl = getActiveDownload(offlineEpKey);
@@ -3516,14 +3541,14 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                   onClick={(e) => e.stopPropagation()}
                   className="relative w-full h-full flex flex-col items-center justify-center bg-[#0A0F0D] p-6 sm:p-10 text-center overflow-y-auto"
                 >
-                  {(episode.thumbnail || anime.coverImage) && (
-                    <img
-                      src={episode.thumbnail || anime.coverImage}
+                  <div className="pointer-events-none absolute inset-0 opacity-20 blur-md">
+                    <AnimeBackdropImage
+                      anime={anime}
+                      extraCandidates={[episode.thumbnail]}
                       alt=""
-                      referrerPolicy="no-referrer"
-                      className="absolute inset-0 w-full h-full object-cover opacity-15 blur-md pointer-events-none"
+                      disablePortraitLayer
                     />
-                  )}
+                  </div>
                   <div className="relative z-10 max-w-lg space-y-4">
                     <p className="text-xs font-mono font-semibold uppercase tracking-widest text-madder-400">
                       Daily Viewing Limit Reached
@@ -3573,10 +3598,11 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       seasonNumber={activeSeasonObj?.anilistId ? 1 : episode.seasonNumber}
                       episodeNumber={episode.episodeNumber}
                       episodeId={episode.id}
-                      poster={episode.thumbnail || anime.coverImage}
+                      poster={episode.thumbnail || anime.coverImage || anime.fallbackCoverImage || anime.posterImage}
                       audioTrack={resolvedAudioTrack}
                       preferredQuality={streamQuality}
                       subtitleLang={subtitleLang}
+                      preferOffline={isExplicitOfflineRoute}
                       controlsMode="external"
                       fillContainer={isFullscreen}
                       externalVideoRef={videoRef}
@@ -3736,7 +3762,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       key={`${episode.id}::${resolvedAudioTrack}`}
                       ref={videoRef}
                       src={activeVideoUrl}
-                      poster={episode.thumbnail || anime.coverImage}
+                      poster={episode.thumbnail || anime.coverImage || anime.fallbackCoverImage || anime.posterImage}
                       playsInline
                       preload="auto"
                       style={
@@ -3870,6 +3896,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                           });
                         }
                       }}
+                      onCanPlayThrough={() => setIsDirectBuffering(false)}
                       onWaiting={() => setIsDirectBuffering(true)}
                       onSeeking={() => setIsDirectBuffering(true)}
                       onPlaying={() => setIsDirectBuffering(false)}
@@ -3885,7 +3912,11 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         }
                       }}
                       onTimeUpdate={(e) => {
-                        handleVideoTimeUpdate(e.currentTarget);
+                        const v = e.currentTarget;
+                        if (!v.paused && v.readyState >= 2) {
+                          setIsDirectBuffering((prev) => (prev ? false : prev));
+                        }
+                        handleVideoTimeUpdate(v);
                       }}
                       onPlay={(e) => {
                         if (enforceGuestWatchGate(e.currentTarget, e.currentTarget.currentTime)) return;
@@ -4169,12 +4200,14 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                         </div>
 
                         <div className="flex items-center gap-3">
-                          <img
-                            src={adjacent.next.thumbnail || anime.coverImage || anime.posterImage}
-                            alt={adjacent.next.title}
-                            referrerPolicy="no-referrer"
-                            className="w-24 h-14 rounded-lg object-cover shrink-0 bg-[#121B16]"
-                          />
+                          <div className="w-24 h-14 rounded-lg overflow-hidden shrink-0 bg-[#121B16]">
+                            <AnimeBackdropImage
+                              anime={anime}
+                              extraCandidates={[adjacent.next.thumbnail]}
+                              alt={adjacent.next.title}
+                              disablePortraitLayer
+                            />
+                          </div>
                           <div className="min-w-0 flex-1">
                             <p className="text-[11px] text-slate-400 truncate">{anime.title}</p>
                             <p className="text-xs font-mono text-madder-300">
@@ -5396,7 +5429,11 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
           {similarAnime.length > 0 && (
             <HorizontalRail
               title="Related Anime"
-              subtitle={`More series and films like ${anime.title}`}
+              subtitle={
+                relatedPrimaryGenre
+                  ? `More ${relatedPrimaryGenre} series and films like ${anime.title}`
+                  : `More series and films like ${anime.title}`
+              }
               items={similarAnime}
               onOpenDetails={(a) => onNavigate(`/anime/${a.slug}`)}
               onQuickPlay={(a) => {

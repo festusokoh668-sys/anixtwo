@@ -39,6 +39,10 @@ import {
   findHorizontalScrollContainer,
 } from './utils/horizontalWheelScroll';
 import { resolveSearchReturnPath, shouldHideNavChrome } from './utils/routeChromeLogic';
+import {
+  shouldShowEntranceIntro,
+  SORA_INTRO_SESSION_KEY,
+} from './utils/appSessionLifecycle';
 import type { HelpModalTab } from './utils/keyboardShortcutsLogic';
 
 const WATCH_ORIGIN_STORAGE_KEY = 'anix_watch_origin';
@@ -82,9 +86,26 @@ function AppShell() {
   const { liveSyncState, announcementDismissed, dismissAnnouncement } = useLibrary();
   const [introActive, setIntroActive] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
-    const params = new URLSearchParams(window.location.search);
-    return params.get('autostart') !== '1';
+    let sessionSeen: string | null = null;
+    try {
+      sessionSeen = sessionStorage.getItem(SORA_INTRO_SESSION_KEY);
+    } catch {
+      sessionSeen = null;
+    }
+    return shouldShowEntranceIntro({
+      search: window.location.search || '',
+      sessionSeen,
+    });
   });
+
+  const handleIntroComplete = useCallback(() => {
+    setIntroActive(false);
+    try {
+      sessionStorage.setItem(SORA_INTRO_SESSION_KEY, '1');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [searchOverlayOpen, setSearchOverlayOpen] = useState(false);
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
   const [shortcutsModalTab, setShortcutsModalTab] = useState<HelpModalTab>('about');
@@ -408,7 +429,7 @@ function AppShell() {
         </aside>
       )}
       <ToastContainer />
-      {introActive && <EntranceIntro onComplete={() => setIntroActive(false)} />}
+      {introActive && <EntranceIntro onComplete={handleIntroComplete} />}
     </div>
   );
 }

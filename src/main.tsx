@@ -7,43 +7,15 @@ import './index.css';
 // Capture beforeinstallprompt before React mounts so mobile browsers never miss the event
 initPWAInstallListener();
 
-// Register Sora PWA service worker for offline caching without forced idle page reloads
+// Register Sora PWA service worker for offline caching without forced reloads while the app is open
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  let pendingReloadListenerAttached = false;
-  const triggerCleanReload = () => {
-    window.location.reload();
-  };
-
   registerSW({
     immediate: true,
-    onNeedReload() {
-      const win = window as Window & { __soraHasActiveDownloads?: boolean };
-      if (win.__soraHasActiveDownloads) {
-        if (!pendingReloadListenerAttached) {
-          pendingReloadListenerAttached = true;
-          window.addEventListener('sora-downloads-idle', triggerCleanReload, { once: true });
-        }
-        return;
-      }
-      triggerCleanReload();
+    onNeedRefresh() {
+      // Never interrupt or reload an open/idle session; updates activate cleanly on next launch
     },
-    onRegisteredSW(_swUrl, registration) {
-      const checkForUpdate = () => {
-        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-        void registration?.update().catch(() => {});
-      };
-      checkForUpdate();
-      window.addEventListener('online', () => {
-        if (document.visibilityState === 'visible') {
-          checkForUpdate();
-        }
-      });
-      window.addEventListener('focus', checkForUpdate);
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-          checkForUpdate();
-        }
-      });
+    onNeedReload() {
+      // Never force-reload while the user has the app open or left it idle
     },
     onRegisterError() {
       // Non-fatal in environments that restrict service workers

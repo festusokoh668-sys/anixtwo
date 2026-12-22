@@ -3,6 +3,7 @@ import { Download, Star } from 'lucide-react';
 import { useOffline } from '../context/OfflineContext';
 import type { Anime } from '../types/anime';
 import { formatSeasonSummary, getCardBadges } from '../utils/catalogLogic';
+import { buildAnimePosterCandidates } from '../utils/animeImageLogic';
 import { ANIME_CONTEXT_MENU_EVENT, AnimeContextMenu } from './AnimeContextMenu';
 
 interface AnimePosterCardProps {
@@ -22,13 +23,16 @@ export function AnimePosterCard({
   directWatchOnly = false,
   homepageMode = false,
 }: AnimePosterCardProps) {
-  const [imgSrc, setImgSrc] = useState(anime.posterImage || anime.fallbackPosterImage || '');
+  const posterCandidates = React.useMemo(() => buildAnimePosterCandidates(anime), [anime]);
+  const [candidateIdx, setCandidateIdx] = useState(0);
   const [imgError, setImgError] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const menuId = useId();
 
+  const imgSrc = posterCandidates[candidateIdx] || '';
+
   useEffect(() => {
-    setImgSrc(anime.posterImage || anime.fallbackPosterImage || '');
+    setCandidateIdx(0);
     setImgError(false);
   }, [anime.id, anime.posterImage, anime.fallbackPosterImage]);
 
@@ -63,8 +67,8 @@ export function AnimePosterCard({
             alt={anime.title}
             referrerPolicy="no-referrer"
             onError={() => {
-              if (anime.fallbackPosterImage && imgSrc !== anime.fallbackPosterImage) {
-                setImgSrc(anime.fallbackPosterImage);
+              if (candidateIdx + 1 < posterCandidates.length) {
+                setCandidateIdx((prev) => prev + 1);
               } else {
                 setImgError(true);
               }

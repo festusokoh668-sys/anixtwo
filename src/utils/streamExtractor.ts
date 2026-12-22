@@ -36,13 +36,37 @@ export type StreamProviderId =
   | 'animepahe';
 
 export const PROVIDER_PRIORITY: readonly StreamProviderId[] = [
-  'megaplay',
   'vidtube',
+  'megaplay',
   'anikoto',
   'animekaitv',
   'hianime',
   'animepahe',
 ];
+
+export function isValidM3u8ManifestResponse(status: number, bodyText: string): boolean {
+  if (status < 200 || status >= 400) return false;
+  return String(bodyText || '').trimStart().startsWith('#EXTM3U');
+}
+
+export function orderEmbedCandidatesByReliability<T extends { url: string }>(
+  candidates: T[]
+): T[] {
+  const rankHost = (url: string): number => {
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      if (host.includes('vidtube.')) return 0;
+      if (host.includes('megaplay.')) return 2;
+      return 1;
+    } catch {
+      return 1;
+    }
+  };
+  return candidates
+    .map((item, idx) => ({ item, idx, rank: rankHost(item.url) }))
+    .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.idx - b.idx))
+    .map((entry) => entry.item);
+}
 
 export interface ExtractedVideoSource {
   url: string;
@@ -89,7 +113,7 @@ const DEFAULT_USER_AGENT =
 const ENC_DEC_API = 'https://enc-dec.app/api';
 const ANILIST_GRAPHQL = 'https://graphql.anilist.co';
 
-const STREAM_CACHE_TTL_MS = 4 * 60 * 1000;
+const STREAM_CACHE_TTL_MS = 6 * 60 * 1000;
 const ANILIST_IDS_CACHE_TTL_MS = 15 * 60 * 1000;
 const MAX_STREAM_CACHE_ENTRIES = 120;
 const PROVIDER_STEP_TIMEOUT_MS = 5_500;
@@ -484,6 +508,11 @@ async function resolvePlayerEmbedUrl(
   let extractedIntro = parseStreamSkipWindow(sourceJson.intro);
   let extractedOutro = parseStreamSkipWindow(sourceJson.outro);
 
+  const rawTracks: Array<{ file?: string; url?: string; label?: string; lang?: string; kind?: string }> = [];
+  if (Array.isArray(sourceJson.tracks)) {
+    rawTracks.push(...sourceJson.tracks);
+  }
+
   if (sourceJson.enc) {
     const dec = await fetchJson<{
       status?: number;
@@ -492,6 +521,7 @@ async function resolvePlayerEmbedUrl(
         intro?: unknown;
         outro?: unknown;
         sources?: Array<{ file?: string; url?: string; label?: string }>;
+        tracks?: Array<{ file?: string; url?: string; label?: string; lang?: string; kind?: string }>;
       };
     }>(
       `${ENC_DEC_API}/dec-megaplay`,
@@ -510,6 +540,9 @@ async function resolvePlayerEmbedUrl(
     }
     if (!extractedOutro && dec?.result?.outro) {
       extractedOutro = parseStreamSkipWindow(dec.result.outro);
+    }
+    if (Array.isArray(dec?.result?.tracks)) {
+      rawTracks.push(...dec.result.tracks);
     }
     if (Array.isArray(dec?.result?.sources)) {
       for (const s of dec.result.sources) {
@@ -555,62 +588,138 @@ async function resolvePlayerEmbedUrl(
     throw new Error(`No decrypted stream URLs returned by ${baseOrigin}`);
   }
 
-  // When a multi-audio master.m3u8 declares explicit #EXT-X-MEDIA audio tracks, verify the requested language is present
-  if (effectiveAudio && extractedSources[0]?.isM3U8) {
-    try {
-      const m3u8Text = await fetchText(
-        extractedSources[0].url,
-        {
-          headers: {
-            'User-Agent': DEFAULT_USER_AGENT,
-            Referer: `${baseOrigin}/`,
-          },
-        },
-        3_200
-      );
-      const audioLines = m3u8Text
-        .split(/\r?\n/)
-        .filter((l) => l.trim().startsWith('#EXT-X-MEDIA:') && l.includes('TYPE=AUDIO'));
-      if (audioLines.length > 0) {
-        if (effectiveAudio === 'dub' && !audioLines.some(isEnglishAudioMediaLine)) {
-          throw new Error(`Multi-audio playlist at ${baseOrigin} does not include an English dub track`);
-        }
-        if (effectiveAudio === 'sub' && !audioLines.some(isJapaneseAudioMediaLine)) {
-          throw new Error(`Multi-audio playlist at ${baseOrigin} does not include a Japanese sub track`);
-        }
-      }
-    } catch (verifyErr) {
-      if (
-        verifyErr instanceof Error &&
-        (verifyErr.message.includes('does not include an English dub track') ||
-          verifyErr.message.includes('does not include a Japanese sub track'))
-      ) {
-        throw verifyErr;
-      }
-      // If manifest probe times out, continue with extracted source
+  const verifiedSources = await verifyExtractedM3u8Sources(
+    extractedSources,
+    `${baseOrigin}/`,
+    baseOrigin,
+    effectiveAudio
+  );
+
+  const seenSubUrls = new Set<string>();
+  const subtitles: ExtractedSubtitleTrack[] = [];
+  for (const t of rawTracks) {
+    if (!t) continue;
+    const rawKind = String(t.kind || '').toLowerCase();
+    const rawLabel = String(t.label || t.lang || 'English').trim();
+    if (
+      rawKind === 'thumbnails' ||
+      rawKind === 'metadata' ||
+      /thumbnail|sprite/i.test(rawLabel)
+    ) {
+      continue;
     }
+    const rawSubUrl = String(t.file || t.url || '').trim();
+    if (!rawSubUrl) continue;
+    let resolvedSubUrl = rawSubUrl;
+    if (!/^https?:\/\//i.test(resolvedSubUrl)) {
+      try {
+        resolvedSubUrl = new URL(resolvedSubUrl, `${baseOrigin}/`).toString();
+      } catch {
+        continue;
+      }
+    }
+    if (!/^https?:\/\//i.test(resolvedSubUrl) || seenSubUrls.has(resolvedSubUrl)) {
+      continue;
+    }
+    seenSubUrls.add(resolvedSubUrl);
+    subtitles.push({
+      url: resolvedSubUrl,
+      lang: rawLabel || 'English',
+    });
   }
 
-  const subtitles: ExtractedSubtitleTrack[] = (sourceJson.tracks || [])
-    .filter(
-      (t) =>
-        t &&
-        typeof (t.file || t.url) === 'string' &&
-        /^https?:\/\//i.test(String(t.file || t.url)) &&
-        String(t.kind || '').toLowerCase() !== 'thumbnails'
-    )
-    .map((t) => ({
-      url: String(t.file || t.url),
-      lang: String(t.label || 'English'),
-    }));
-
   return {
-    sources: extractedSources,
+    sources: verifiedSources,
     subtitles,
     referer: `${baseOrigin}/`,
     intro: extractedIntro,
     outro: extractedOutro,
   };
+}
+
+async function verifyExtractedM3u8Sources(
+  sources: ExtractedVideoSource[],
+  referer: string,
+  originLabel: string,
+  effectiveAudio?: 'sub' | 'dub'
+): Promise<ExtractedVideoSource[]> {
+  const outcomes = await Promise.all(
+    sources.map(async (source): Promise<{
+      source: ExtractedVideoSource;
+      ok: boolean;
+      error?: Error;
+      isAudioMismatch?: boolean;
+    }> => {
+      if (!source.isM3U8) {
+        return { source, ok: true };
+      }
+      try {
+        const headers: Record<string, string> = {
+          'User-Agent': DEFAULT_USER_AGENT,
+        };
+        if (referer) {
+          headers.Referer = referer;
+        }
+        const res = await fetch(source.url, {
+          headers,
+          signal: AbortSignal.timeout(4_000),
+        });
+        const bodyText = await res.text();
+        if (!isValidM3u8ManifestResponse(res.status, bodyText)) {
+          return {
+            source,
+            ok: false,
+            error: new Error(
+              `Blocked or invalid playlist (HTTP ${res.status}) from ${new URL(source.url).hostname}`
+            ),
+          };
+        }
+        if (effectiveAudio) {
+          const audioLines = bodyText
+            .split(/\r?\n/)
+            .filter((l) => l.trim().startsWith('#EXT-X-MEDIA:') && l.includes('TYPE=AUDIO'));
+          if (audioLines.length > 0) {
+            if (effectiveAudio === 'dub' && !audioLines.some(isEnglishAudioMediaLine)) {
+              return {
+                source,
+                ok: false,
+                isAudioMismatch: true,
+                error: new Error(
+                  `Multi-audio playlist at ${originLabel} does not include an English dub track`
+                ),
+              };
+            }
+            if (effectiveAudio === 'sub' && !audioLines.some(isJapaneseAudioMediaLine)) {
+              return {
+                source,
+                ok: false,
+                isAudioMismatch: true,
+                error: new Error(
+                  `Multi-audio playlist at ${originLabel} does not include a Japanese sub track`
+                ),
+              };
+            }
+          }
+        }
+        return { source, ok: true };
+      } catch (err) {
+        return {
+          source,
+          ok: false,
+          error: err instanceof Error ? err : new Error(String(err)),
+        };
+      }
+    })
+  );
+
+  const verified = outcomes.filter((o) => o.ok).map((o) => o.source);
+  if (verified.length > 0) {
+    return verified;
+  }
+
+  const audioMismatch = outcomes.find((o) => o.isAudioMismatch && o.error)?.error;
+  const firstError = outcomes.find((o) => o.error)?.error;
+  throw audioMismatch || firstError || new Error(`No playable playlist verified at ${originLabel}`);
 }
 
 async function resolveDirectPlayerHost(
@@ -897,14 +1006,13 @@ async function resolveFromAnikotoTemplateSite(
     );
   }
 
-  // Prioritize embed hosts that were NOT excluded during failover so retries switch CDN cleanly
+  // Prioritize embed hosts that were NOT excluded during failover and prefer reliable hosts first
   const nonExcluded = embedCandidates.filter(
     (c) => !matchesExcludedEmbedOrigin(c.url, excludedSet)
   );
-  const orderedCandidates =
-    nonExcluded.length > 0
-      ? nonExcluded
-      : embedCandidates;
+  const orderedCandidates = orderEmbedCandidatesByReliability(
+    nonExcluded.length > 0 ? nonExcluded : embedCandidates
+  );
 
   for (const candidate of orderedCandidates) {
     try {
@@ -1077,12 +1185,15 @@ async function resolveFromConsumetProvider(
   }
 
   const validSubtitles: ExtractedSubtitleTrack[] = (rawSource.subtitles || [])
-    .filter(
-      (sub) =>
+    .filter((sub) => {
+      const lbl = String(sub.lang || '').toLowerCase();
+      return (
         typeof sub.url === 'string' &&
         /^https?:\/\//i.test(sub.url) &&
-        !String(sub.lang || '').toLowerCase().includes('thumbnail')
-    )
+        !lbl.includes('thumbnail') &&
+        !lbl.includes('sprite')
+      );
+    })
     .map((sub) => ({
       url: sub.url,
       lang: String(sub.lang || 'English'),
@@ -1096,8 +1207,14 @@ async function resolveFromConsumetProvider(
         ? rawHeaders.referer
         : '';
 
+  const verifiedSources = await verifyExtractedM3u8Sources(
+    validSources,
+    referer,
+    providerId
+  );
+
   return {
-    sources: validSources,
+    sources: verifiedSources,
     subtitles: validSubtitles,
     headers: {
       Referer: referer,

@@ -24,9 +24,11 @@ import {
   createShareRoom,
   deleteShareRoom,
   drainShareInbox,
+  exportShareRoomsSnapshot,
   getShareRoom,
   joinShareRoom,
   pushToShareInbox,
+  restoreShareRoomsSnapshot,
   verifyRoomParticipant,
 } from './qrShareServerStore.ts';
 
@@ -267,6 +269,37 @@ describe('qrShareServerStore', () => {
       assert.equal(verifyRoomParticipant(room, 'receiver', first.receiverToken), false);
       assert.equal(verifyRoomParticipant(room, 'receiver', reclaimed.receiverToken), true);
     }
+
+    deleteShareRoom(room.code);
+  });
+
+  it('allows immediate receiver reclaim when reconnecting with matching previousToken and round-trips snapshots', () => {
+    const room = createShareRoom();
+    const first = joinShareRoom(room.code);
+    assert.equal(first.ok, true);
+    if (!first.ok) return;
+
+    // Immediate rejoin using the same receiver token succeeds even within the 8s window
+    const rejoined = joinShareRoom(room.code, {
+      allowReclaimIfReceiverSocketClosed: false,
+      previousToken: first.receiverToken,
+    });
+    assert.equal(rejoined.ok, true);
+    if (rejoined.ok) {
+      assert.equal(rejoined.receiverToken, first.receiverToken);
+    }
+
+    // Export snapshot, clear room from memory, and restore cleanly
+    const snapshot = exportShareRoomsSnapshot();
+    deleteShareRoom(room.code);
+    assert.equal(getShareRoom(room.code), null);
+
+    const restoredCount = restoreShareRoomsSnapshot(snapshot);
+    assert.ok(restoredCount >= 1);
+    const restoredRoom = getShareRoom(room.code);
+    assert.ok(restoredRoom);
+    assert.equal(verifyRoomParticipant(restoredRoom, 'sender', room.senderToken), true);
+    assert.equal(verifyRoomParticipant(restoredRoom, 'receiver', first.receiverToken), true);
 
     deleteShareRoom(room.code);
   });

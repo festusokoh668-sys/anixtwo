@@ -7,6 +7,7 @@ import {
   pickRandomSlideIndex,
   sanitizeYoutubeVideoId,
 } from '../utils/catalogLogic';
+import { AnimeBackdropImage } from './AnimeBackdropImage';
 
 const HERO_LAST_START_KEY = 'twintails_hero_last_start_idx';
 const TRAILER_SLIDE_DURATION_MS = 16_000;
@@ -132,14 +133,6 @@ export function HeroBanner({ featured, onWatch, onDetails }: HeroBannerProps) {
   }, []);
 
   const current = featured[index] || featured[0];
-  const targetHeroImg = current
-    ? current.coverImage || current.fallbackCoverImage || current.posterImage || ''
-    : '';
-  const [heroImgSrc, setHeroImgSrc] = useState(targetHeroImg);
-
-  useEffect(() => {
-    setHeroImgSrc(targetHeroImg);
-  }, [current?.id, targetHeroImg]);
 
   const activeTrailerId = useMemo(
     () => sanitizeYoutubeVideoId(current?.trailerYoutubeId),
@@ -332,20 +325,15 @@ export function HeroBanner({ featured, onWatch, onDetails }: HeroBannerProps) {
       }}
       className="group relative w-full min-h-[360px] sm:min-h-[520px] lg:min-h-[600px] flex items-end overflow-hidden bg-[#050706]"
     >
-      {/* Instant Cover Artwork Backdrop & Graceful Fallback */}
-      <img
-        key={current.id}
-        src={heroImgSrc}
-        alt={current.title}
-        referrerPolicy="no-referrer"
-        onError={() => {
-          const fallback = current.fallbackCoverImage || current.fallbackPosterImage;
-          if (fallback && heroImgSrc !== fallback) {
-            setHeroImgSrc(fallback);
-          }
-        }}
-        className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-700 group-hover:scale-[1.02]"
-      />
+      {/* Instant Cover Artwork Backdrop & Graceful Multi-Stage Fallback */}
+      <div className="absolute inset-0">
+        <AnimeBackdropImage
+          anime={current}
+          alt={current.title}
+          focalAlign="right"
+          className="transition-transform duration-700 group-hover:scale-[1.02]"
+        />
+      </div>
 
       {/* Full-Bleed Silent Background Trailer (Overscanned to Crop All YouTube Chrome) */}
       {trailerEmbedUrl && (

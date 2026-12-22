@@ -30,15 +30,19 @@ import {
   createShareRoom,
   deleteShareRoom,
   drainShareInbox,
+  exportShareRoomsSnapshot,
   getShareRoom,
   joinShareRoom,
   pushToShareInbox,
+  restoreShareRoomsSnapshot,
   verifyRoomParticipant,
   type SharePeerRole,
 } from './src/utils/qrShareServerStore.ts';
+import os from 'os';
 import {
   buildMangaSpreadSvg,
   fetchAniListMediaById,
+  fetchAniListRecommendations,
   resolveLicensedStreamQuery,
   searchAniListCatalog,
 } from './src/utils/serverApiLogic.ts';
@@ -231,11 +235,46 @@ interface ShareRoomSockets {
   receiverGraceTimer: ReturnType<typeof setTimeout> | null;
 }
 
-const SHARE_WS_GRACE_MS = 25_000;
+const SHARE_ROOMS_SNAPSHOT_PATH = path.join(os.tmpdir(), 'sora-qr-share-rooms.json');
+let shareRoomsSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function restoreShareRoomsFromDisk(): void {
+  try {
+    if (fs.existsSync(SHARE_ROOMS_SNAPSHOT_PATH)) {
+      const raw = fs.readFileSync(SHARE_ROOMS_SNAPSHOT_PATH, 'utf8');
+      if (raw.trim()) {
+        restoreShareRoomsSnapshot(JSON.parse(raw));
+      }
+    }
+  } catch {
+    // Non-fatal; fresh store starts cleanly
+  }
+}
+
+function scheduleShareRoomsSnapshotSave(): void {
+  if (shareRoomsSaveTimer) return;
+  shareRoomsSaveTimer = setTimeout(() => {
+    shareRoomsSaveTimer = null;
+    try {
+      const snap = exportShareRoomsSnapshot();
+      const tmpPath = `${SHARE_ROOMS_SNAPSHOT_PATH}.${process.pid}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(snap), 'utf8');
+      fs.renameSync(tmpPath, SHARE_ROOMS_SNAPSHOT_PATH);
+    } catch {
+      // Non-fatal snapshot persistence
+    }
+  }, 150);
+  if (typeof shareRoomsSaveTimer.unref === 'function') {
+    shareRoomsSaveTimer.unref();
+  }
+}
+
+restoreShareRoomsFromDisk();
+
 const shareSocketsByCode = new Map<string, ShareRoomSockets>();
 const shareSocketMeta = new WeakMap<
   WebSocket,
-  { code: string; role: SharePeerRole; alive: boolean }
+  { code: string; role: SharePeerRole; alive: boolean; missedPongs: number }
 >();
 
 function getOrCreateRoomSockets(code: string): ShareRoomSockets {
@@ -340,6 +379,7 @@ function handleShareLeave(code: string, role: SharePeerRole): void {
     }
     deleteShareRoom(cleanCode);
     shareSocketsByCode.delete(cleanCode);
+    scheduleShareRoomsSnapshotSave();
     return;
   }
 
@@ -351,6 +391,7 @@ function handleShareLeave(code: string, role: SharePeerRole): void {
     room.receiverJoined = false;
     room.receiverToken = null;
     deliverShareJson(cleanCode, 'sender', { type: 'share:peer_left', role: 'receiver' });
+    scheduleShareRoomsSnapshotSave();
   }
 }
 
@@ -365,33 +406,16 @@ function detachShareSocket(ws: WebSocket, explicitLeave: boolean): void {
     return;
   }
 
+  // Passive WebSocket drop (mobile backgrounding, camera switch, proxy idle):
+  // Clear only the WS reference so HTTP polling and WS share:resume continue uninterrupted
+  // until an explicit share:leave or the 30-minute room TTL expires.
   const sockets = shareSocketsByCode.get(code);
-  const room = getShareRoom(code);
-  if (!sockets || !room) return;
-
+  if (!sockets) return;
+  clearShareGraceTimer(code, role);
   if (role === 'sender' && sockets.senderWs === ws) {
     sockets.senderWs = null;
-    const dropAt = Date.now();
-    clearShareGraceTimer(code, 'sender');
-    sockets.senderGraceTimer = setTimeout(() => {
-      const curRoom = getShareRoom(code);
-      const curSockets = shareSocketsByCode.get(code);
-      if (!curRoom || (curSockets && curSockets.senderWs)) return;
-      // Stay alive if sender pivoted to HTTP polling/sending after WS dropped
-      if (curRoom.lastActiveAt > dropAt + 250) return;
-      handleShareLeave(code, 'sender');
-    }, SHARE_WS_GRACE_MS);
   } else if (role === 'receiver' && sockets.receiverWs === ws) {
     sockets.receiverWs = null;
-    const dropAt = Date.now();
-    clearShareGraceTimer(code, 'receiver');
-    sockets.receiverGraceTimer = setTimeout(() => {
-      const curRoom = getShareRoom(code);
-      const curSockets = shareSocketsByCode.get(code);
-      if (!curRoom || (curSockets && curSockets.receiverWs)) return;
-      if (curRoom.lastActiveAt > dropAt + 250) return;
-      handleShareLeave(code, 'receiver');
-    }, SHARE_WS_GRACE_MS);
   }
 }
 
@@ -908,6 +932,17 @@ async function startServer() {
     res.status(result.status).json(result.body);
   });
 
+  app.get('/api/anilist/recommendations', async (req, res) => {
+    const result = await fetchAniListRecommendations({
+      id: req.query.id ? String(req.query.id) : undefined,
+      type: req.query.type ? String(req.query.type) : undefined,
+    });
+    if (result.status === 200) {
+      res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    }
+    res.status(result.status).json(result.body);
+  });
+
   app.get('/api/manga/sample-page/:mangaSlug/:chapterNum/:pageNum', (req, res) => {
     const svg = buildMangaSpreadSvg(
       req.params.mangaSlug || 'manga',
@@ -1181,6 +1216,7 @@ async function startServer() {
   const handleShareCreateRequest = (_req: express.Request, res: express.Response) => {
     const room = createShareRoom();
     getOrCreateRoomSockets(room.code);
+    scheduleShareRoomsSnapshotSave();
     res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, code: room.code, token: room.senderToken });
   };
@@ -1198,12 +1234,14 @@ async function startServer() {
     );
     const joined = joinShareRoom(String(body.code || ''), {
       allowReclaimIfReceiverSocketClosed: allowReclaim,
+      previousToken: typeof body.previousToken === 'string' ? body.previousToken : null,
     });
     if (!joined.ok) {
       res.status(joined.status).json({ ok: false, error: joined.error });
       return;
     }
     const sockets = getOrCreateRoomSockets(joined.room.code);
+    scheduleShareRoomsSnapshotSave();
     // If sender has an open WS, push share:peer_joined immediately & trim duplicate inbox item
     if (sockets.senderWs && sockets.senderWs.readyState === WebSocket.OPEN) {
       joined.room.senderInbox = joined.room.senderInbox.filter(
@@ -1238,7 +1276,10 @@ async function startServer() {
     }
 
     clearShareGraceTimer(room.code, role);
-    room.lastActiveAt = Date.now();
+    const activeNow = Date.now();
+    room.lastActiveAt = activeNow;
+    if (role === 'sender') room.senderLastActiveAt = activeNow;
+    else room.receiverLastActiveAt = activeNow;
     const targetRole: SharePeerRole = role === 'sender' ? 'receiver' : 'sender';
     const rawMessages = Array.isArray(body.messages) ? body.messages : [];
 
@@ -1317,8 +1358,13 @@ async function startServer() {
       const meta = shareSocketMeta.get(client);
       if (meta) {
         if (!meta.alive) {
-          client.terminate();
-          return;
+          meta.missedPongs += 1;
+          if (meta.missedPongs >= 4) {
+            client.terminate();
+            return;
+          }
+        } else {
+          meta.missedPongs = 0;
         }
         meta.alive = false;
       }
@@ -1357,12 +1403,18 @@ async function startServer() {
   shareWss.on('connection', (ws) => {
     ws.on('pong', () => {
       const meta = shareSocketMeta.get(ws);
-      if (meta) meta.alive = true;
+      if (meta) {
+        meta.alive = true;
+        meta.missedPongs = 0;
+      }
     });
 
     ws.on('message', (raw, isBinary) => {
       const activeMeta = shareSocketMeta.get(ws);
-      if (activeMeta) activeMeta.alive = true;
+      if (activeMeta) {
+        activeMeta.alive = true;
+        activeMeta.missedPongs = 0;
+      }
 
       if (isBinary) {
         if (!activeMeta) return;
@@ -1403,7 +1455,8 @@ async function startServer() {
         const room = createShareRoom();
         const sockets = getOrCreateRoomSockets(room.code);
         sockets.senderWs = ws;
-        shareSocketMeta.set(ws, { code: room.code, role: 'sender', alive: true });
+        shareSocketMeta.set(ws, { code: room.code, role: 'sender', alive: true, missedPongs: 0 });
+        scheduleShareRoomsSnapshotSave();
         sendJson(ws, { type: 'share:created', code: room.code, token: room.senderToken });
         return;
       }
@@ -1417,6 +1470,7 @@ async function startServer() {
         );
         const joined = joinShareRoom(String(msg.code || ''), {
           allowReclaimIfReceiverSocketClosed: allowReclaim,
+          previousToken: typeof msg.previousToken === 'string' ? msg.previousToken : null,
         });
         if (!joined.ok) {
           sendJson(ws, { type: 'share:error', message: joined.error });
@@ -1425,7 +1479,8 @@ async function startServer() {
         const sockets = getOrCreateRoomSockets(joined.room.code);
         sockets.receiverWs = ws;
         clearShareGraceTimer(joined.room.code, 'receiver');
-        shareSocketMeta.set(ws, { code: joined.room.code, role: 'receiver', alive: true });
+        shareSocketMeta.set(ws, { code: joined.room.code, role: 'receiver', alive: true, missedPongs: 0 });
+        scheduleShareRoomsSnapshotSave();
         sendJson(ws, {
           type: 'share:joined',
           code: joined.room.code,
@@ -1440,7 +1495,7 @@ async function startServer() {
                 typeof item.data === 'object' &&
                 (item.data as Record<string, unknown>).type === 'share:peer_joined'
               )
-      );
+          );
           sendJson(sockets.senderWs, { type: 'share:peer_joined', code: joined.room.code });
         }
         return;
@@ -1455,8 +1510,8 @@ async function startServer() {
         const room = getShareRoom(code);
         if (!room || !role || !verifyRoomParticipant(room, role, token)) {
           sendJson(ws, {
-            type: 'share:error',
-            message: 'Share session expired or was closed.',
+            type: 'share:resume_failed',
+            message: 'WebSocket resume unavailable; continuing over HTTP relay.',
           });
           return;
         }
@@ -1464,7 +1519,7 @@ async function startServer() {
         clearShareGraceTimer(room.code, role);
         if (role === 'sender') sockets.senderWs = ws;
         else sockets.receiverWs = ws;
-        shareSocketMeta.set(ws, { code: room.code, role, alive: true });
+        shareSocketMeta.set(ws, { code: room.code, role, alive: true, missedPongs: 0 });
 
         const { items } = drainShareInbox(room, role, afterSeq);
         sendJson(ws, { type: 'share:resumed', code: room.code, role });

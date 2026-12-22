@@ -155,7 +155,8 @@ export function pickOtherDownloadableAnime(
   catalog: Anime[],
   savedSlugs: Set<string>,
   activeSlugs: Set<string>,
-  limit: number = 8
+  limit: number = 8,
+  batchIndex: number = 0
 ): Anime[] {
   if (!Array.isArray(catalog) || catalog.length === 0 || limit <= 0) return [];
 
@@ -173,8 +174,19 @@ export function pickOtherDownloadableAnime(
 
   const rankedPrimary = [...notDownloaded].sort((a, b) => scoreAnime(b) - scoreAnime(a));
   const rankedSecondary = [...remaining].sort((a, b) => scoreAnime(b) - scoreAnime(a));
+  const pool = [...rankedPrimary, ...rankedSecondary];
 
-  return [...rankedPrimary, ...rankedSecondary].slice(0, limit);
+  if (pool.length <= limit) {
+    return pool;
+  }
+
+  const safeBatch = Number.isFinite(batchIndex) ? Math.max(0, Math.floor(batchIndex)) : 0;
+  const start = (safeBatch * limit) % pool.length;
+  const picked: Anime[] = [];
+  for (let i = 0; i < limit; i += 1) {
+    picked.push(pool[(start + i) % pool.length]);
+  }
+  return picked;
 }
 
 export function getEstimatedEpisodeBytes(quality: string = '720p'): number {

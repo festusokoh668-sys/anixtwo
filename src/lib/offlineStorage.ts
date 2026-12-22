@@ -17,6 +17,7 @@ import {
   rewriteMediaPlaylistForOffline,
   unwrapProxyTargetUrl,
 } from '../utils/offlineManifestLogic';
+import { normalizeSubtitleToWebVtt } from '../utils/subtitleLogic';
 
 import {
   clearAllOfflineCachesAndVault,
@@ -1299,14 +1300,15 @@ export async function downloadEpisodeForOffline(
     plan = await resolveFreshPlan();
   }
 
-  // Start subtitle downloads in background (capped at 2.5s timeout each) so they never block video start
+  // Start subtitle downloads in background (10s timeout each) so they reliably complete without blocking video start
   const startSubtitlesPromise = (subs: Array<{ lang: string; url: string }>): Promise<OfflineSubtitleTrack[]> =>
     subs.length > 0
       ? settleAll(
           subs.map(async (sub) => {
-            const r = await fetchWithTimeout(sub.url, { signal, timeoutMs: 2500 });
+            const r = await fetchWithTimeout(sub.url, { signal, timeoutMs: 10_000 });
             if (!r.ok) return null;
-            const vttText = await r.text();
+            const rawText = await r.text();
+            const vttText = normalizeSubtitleToWebVtt(rawText);
             if (!vttText.trim()) return null;
             return { lang: sub.lang, vttText };
           })

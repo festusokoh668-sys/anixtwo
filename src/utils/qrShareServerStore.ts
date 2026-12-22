@@ -18,6 +18,7 @@ export interface SharedRoomRecord {
   createdAt: number;
   lastActiveAt: number;
   senderOnline: boolean;
+  senderLastActiveAt: number;
   receiverJoined: boolean;
   receiverLastActiveAt: number;
   senderSeq: number;
@@ -87,6 +88,7 @@ export function createShareRoom(): SharedRoomRecord {
     createdAt: now,
     lastActiveAt: now,
     senderOnline: true,
+    senderLastActiveAt: now,
     receiverJoined: false,
     receiverLastActiveAt: 0,
     senderSeq: 0,
@@ -111,9 +113,51 @@ export function deleteShareRoom(rawCode: string): void {
   getRoomsMap().delete(code);
 }
 
+export function exportShareRoomsSnapshot(now = Date.now()): SharedRoomRecord[] {
+  pruneExpiredShareRooms(now);
+  return Array.from(getRoomsMap().values()).map((room) => ({
+    ...room,
+    senderInbox: room.senderInbox.slice(-120),
+    receiverInbox: room.receiverInbox.slice(-120),
+  }));
+}
+
+export function restoreShareRoomsSnapshot(records: unknown, now = Date.now()): number {
+  if (!Array.isArray(records)) return 0;
+  const rooms = getRoomsMap();
+  let restored = 0;
+  for (let i = 0; i < records.length; i += 1) {
+    const rec = records[i] as Partial<SharedRoomRecord> | null;
+    if (!rec || typeof rec !== 'object') continue;
+    const code = normalizeQrShareCode(rec.code);
+    if (!code || typeof rec.senderToken !== 'string' || !rec.senderToken) continue;
+    const lastActiveAt = typeof rec.lastActiveAt === 'number' ? rec.lastActiveAt : now;
+    if (now - lastActiveAt > SHARE_ROOM_TTL_MS) continue;
+    if (!rooms.has(code)) {
+      rooms.set(code, {
+        code,
+        senderToken: rec.senderToken,
+        receiverToken: typeof rec.receiverToken === 'string' ? rec.receiverToken : null,
+        createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : now,
+        lastActiveAt,
+        senderOnline: rec.senderOnline !== false,
+        senderLastActiveAt: typeof rec.senderLastActiveAt === 'number' ? rec.senderLastActiveAt : lastActiveAt,
+        receiverJoined: Boolean(rec.receiverJoined && rec.receiverToken),
+        receiverLastActiveAt: typeof rec.receiverLastActiveAt === 'number' ? rec.receiverLastActiveAt : 0,
+        senderSeq: typeof rec.senderSeq === 'number' ? rec.senderSeq : 0,
+        receiverSeq: typeof rec.receiverSeq === 'number' ? rec.receiverSeq : 0,
+        senderInbox: Array.isArray(rec.senderInbox) ? rec.senderInbox : [],
+        receiverInbox: Array.isArray(rec.receiverInbox) ? rec.receiverInbox : [],
+      });
+      restored += 1;
+    }
+  }
+  return restored;
+}
+
 export function joinShareRoom(
   rawCode: string,
-  options?: { allowReclaimIfReceiverSocketClosed?: boolean }
+  options?: { allowReclaimIfReceiverSocketClosed?: boolean; previousToken?: string | null }
 ):
   | { ok: true; room: SharedRoomRecord; receiverToken: string }
   | { ok: false; status: number; error: string } {
@@ -131,23 +175,28 @@ export function joinShareRoom(
     };
   }
   const now = Date.now();
+  const prevTok = typeof options?.previousToken === 'string' ? options.previousToken.trim() : '';
+  const sameReceiverRejoin = Boolean(prevTok && room.receiverToken && room.receiverToken === prevTok);
   const receiverIsStale =
     Boolean(options?.allowReclaimIfReceiverSocketClosed) &&
     room.receiverLastActiveAt > 0 &&
     now - room.receiverLastActiveAt > RECEIVER_STALE_RECLAIM_MS;
-  if (room.receiverJoined && room.receiverToken && !receiverIsStale) {
+  if (room.receiverJoined && room.receiverToken && !receiverIsStale && !sameReceiverRejoin) {
     return {
       ok: false,
       status: 409,
       error: 'Another device is already receiving from this QR code.',
     };
   }
-  const token = generateSessionToken();
+  const token = sameReceiverRejoin && room.receiverToken ? room.receiverToken : generateSessionToken();
+  const wasAlreadyPairedSameToken = sameReceiverRejoin && room.receiverJoined;
   room.receiverToken = token;
   room.receiverJoined = true;
   room.receiverLastActiveAt = now;
   room.lastActiveAt = now;
-  pushToShareInbox(room, 'sender', 'json', { type: 'share:peer_joined', code });
+  if (!wasAlreadyPairedSameToken) {
+    pushToShareInbox(room, 'sender', 'json', { type: 'share:peer_joined', code });
+  }
   return { ok: true, room, receiverToken: token };
 }
 
@@ -215,7 +264,9 @@ export function drainShareInbox(
 ): { items: QueuedShareItem[]; latestSeq: number } {
   const now = Date.now();
   room.lastActiveAt = now;
-  if (role === 'receiver') {
+  if (role === 'sender') {
+    room.senderLastActiveAt = now;
+  } else {
     room.receiverLastActiveAt = now;
   }
   const inbox = role === 'sender' ? room.senderInbox : room.receiverInbox;

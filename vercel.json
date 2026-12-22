@@ -80,6 +80,10 @@
       "destination": "/api/anilist?__route=media"
     },
     {
+      "source": "/api/anilist/recommendations",
+      "destination": "/api/anilist?__route=recommendations"
+    },
+    {
       "source": "/api/health",
       "destination": "/api/app?__route=health"
     },

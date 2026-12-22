@@ -596,6 +596,82 @@ export async function saveWatchProgress(entry: Omit<WatchHistoryEntry, 'lastWatc
   }
 }
 
+export async function deleteWatchHistoryEntry(
+  uid: string,
+  animeId: string,
+  episodeId: string
+): Promise<void> {
+  const episodeKey = `${animeId}__${episodeId}`;
+  const docKey = `${uid}__${episodeKey}`;
+  const ref = doc(db, 'users', uid, 'watchHistory', episodeKey);
+  try {
+    await deleteDoc(ref);
+    knownWatchHistoryDocs.delete(docKey);
+  } catch (error) {
+    if (!isDocNotFoundError(error)) {
+      handleFirestoreError(error, OperationType.DELETE, `users/${uid}/watchHistory/${episodeKey}`);
+    } else {
+      knownWatchHistoryDocs.delete(docKey);
+    }
+  }
+}
+
+export async function deleteWatchHistoryByAnime(
+  uid: string,
+  animeId: string
+): Promise<void> {
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'watchHistory'),
+      where('userId', '==', uid),
+      limit(250)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return;
+    const matchingDocs = snap.docs.filter((d) => {
+      const data = d.data();
+      return data.animeId === animeId || d.id.startsWith(`${animeId}__`);
+    });
+    for (let i = 0; i < matchingDocs.length; i += 15) {
+      const chunk = matchingDocs.slice(i, i + 15);
+      await Promise.all(
+        chunk.map((d) =>
+          deleteDoc(d.ref).then(() => {
+            knownWatchHistoryDocs.delete(`${uid}__${d.id}`);
+          })
+        )
+      );
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `users/${uid}/watchHistory/${animeId}`);
+  }
+}
+
+export async function clearAllWatchHistory(uid: string): Promise<void> {
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'watchHistory'),
+      where('userId', '==', uid),
+      limit(250)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return;
+    const docs = snap.docs;
+    for (let i = 0; i < docs.length; i += 15) {
+      const chunk = docs.slice(i, i + 15);
+      await Promise.all(
+        chunk.map((d) =>
+          deleteDoc(d.ref).then(() => {
+            knownWatchHistoryDocs.delete(`${uid}__${d.id}`);
+          })
+        )
+      );
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `users/${uid}/watchHistory`);
+  }
+}
+
 // ------------------------------------------------------------------
 // Community Ratings & Reviews
 // ------------------------------------------------------------------

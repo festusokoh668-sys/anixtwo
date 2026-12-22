@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   classifyStreamHttpError,
   extractStreamHost,
+  isNonRetryableStreamHttpStatus,
   isPausedDeploymentResponse,
   resolveStreamApiOrigins,
   resolveStreamFailureMessage,
@@ -97,5 +98,14 @@ describe('streamFallbackLogic', () => {
       sawMissingBackend: true,
     });
     assert.match(resolved, /backend functions enabled/i);
+  });
+
+  it('flags non-retryable upstream HTTP statuses for immediate failover', () => {
+    for (const code of [401, 403, 404, 410, 415]) {
+      assert.equal(isNonRetryableStreamHttpStatus(code), true);
+    }
+    for (const code of [0, 200, 408, 429, 500, 502, 503, 504]) {
+      assert.equal(isNonRetryableStreamHttpStatus(code), false);
+    }
   });
 });

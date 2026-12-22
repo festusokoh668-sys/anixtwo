@@ -35,6 +35,9 @@ import {
 } from '../utils/catalogLogic';
 import { HorizontalRail } from '../components/HorizontalRail';
 import { AnimeCastSection } from '../components/AnimeCastSection';
+import { AnimeBackdropImage } from '../components/AnimeBackdropImage';
+import { useRelatedAnime } from '../hooks/useRelatedAnime';
+import { buildAnimePosterCandidates } from '../utils/animeImageLogic';
 
 interface AnimeDetailPageProps {
   slug: string;
@@ -78,6 +81,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
     ReturnType<typeof getNovelsForAnime>
   >([]);
   const anime = useMemo(() => getAnimeBySlug(slug), [getAnimeBySlug, slug]);
+  const { items: similarAnime, primaryGenre: relatedPrimaryGenre } = useRelatedAnime(anime, 12);
 
   useEffect(() => {
     if (anime) {
@@ -138,15 +142,14 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
     return merged;
   }, [anime, getNovelsForAnime, liveRelatedNovels]);
 
-  const [coverImgSrc, setCoverImgSrc] = useState(anime?.coverImage || '');
-  const [posterImgSrc, setPosterImgSrc] = useState(anime?.posterImage || '');
+  const posterCandidates = useMemo(() => buildAnimePosterCandidates(anime), [anime]);
+  const [posterIdx, setPosterIdx] = useState(0);
 
   useEffect(() => {
-    if (anime) {
-      setCoverImgSrc(anime.coverImage);
-      setPosterImgSrc(anime.posterImage);
-    }
-  }, [anime]);
+    setPosterIdx(0);
+  }, [anime?.id, posterCandidates]);
+
+  const posterImgSrc = posterCandidates[posterIdx] || posterCandidates[posterCandidates.length - 1] || '';
 
   const [selectedSeason, setSelectedSeason] = useState(1);
   const [episodeSearch, setEpisodeSearch] = useState('');
@@ -309,19 +312,6 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
       : b.updatedAt - a.updatedAt
   );
 
-  const similarAnime =
-    anime.similarIds.length > 0
-      ? anime.similarIds
-          .map((id) => catalog.find((a) => a.id === id))
-          .filter((a): a is Anime => Boolean(a))
-      : catalog
-          .filter(
-            (a) =>
-              a.id !== anime.id &&
-              a.genres.some((g) => anime.genres.includes(g))
-          )
-          .slice(0, 8);
-
   const loadingLiveSeasons = isLoadingLiveSeasons(anime.id);
 
   const handleShare = async () => {
@@ -384,37 +374,33 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
   return (
     <main className="min-h-screen bg-[#050706] pb-20 lg:pb-16">
       {/* Cinematic Cover Banner */}
-      <div className="relative w-full h-[200px] sm:h-[440px] overflow-hidden bg-[#0A0F0D]">
-        <img
-          src={coverImgSrc}
+      <div className="relative w-full h-[270px] sm:h-[430px] lg:h-[500px] overflow-hidden bg-[#0A0F0D]">
+        <AnimeBackdropImage
+          anime={anime}
           alt={anime.title}
-          referrerPolicy="no-referrer"
-          onError={() => {
-            if (anime.fallbackCoverImage && coverImgSrc !== anime.fallbackCoverImage) {
-              setCoverImgSrc(anime.fallbackCoverImage);
-            }
-          }}
-          className="w-full h-full object-cover object-center"
+          focalAlign="center"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#050706] via-black/20 to-transparent" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#050706] via-[#050706]/25 to-black/25" />
       </div>
 
       {/* Main Content Container */}
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 -mt-24 sm:-mt-56 relative z-10 space-y-12 sm:space-y-14">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 -mt-16 sm:-mt-40 lg:-mt-44 relative z-10 space-y-12 sm:space-y-14">
         {/* Header Split: Poster + Details */}
         <section className="flex flex-col md:flex-row gap-5 sm:gap-8 items-start">
           <div className="w-28 sm:w-56 shrink-0 rounded-2xl overflow-hidden border border-emerald-400/20 shadow-2xl bg-[#121B16]">
-            <img
-              src={posterImgSrc}
-              alt={`${anime.title} poster`}
-              referrerPolicy="no-referrer"
-              onError={() => {
-                if (anime.fallbackPosterImage && posterImgSrc !== anime.fallbackPosterImage) {
-                  setPosterImgSrc(anime.fallbackPosterImage);
-                }
-              }}
-              className="w-full aspect-[3/4] object-cover"
-            />
+            {posterImgSrc && (
+              <img
+                src={posterImgSrc}
+                alt={`${anime.title} poster`}
+                referrerPolicy="no-referrer"
+                onError={() => {
+                  setPosterIdx((prev) =>
+                    prev + 1 < posterCandidates.length ? prev + 1 : prev
+                  );
+                }}
+                className="w-full aspect-[3/4] object-cover"
+              />
+            )}
           </div>
 
           <div className="flex-1 min-w-0 space-y-5 pt-2">
@@ -1092,7 +1078,11 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
         {similarAnime.length > 0 && (
           <HorizontalRail
             title="Similar Anime"
-            subtitle={`More series and films like ${anime.title}`}
+            subtitle={
+              relatedPrimaryGenre
+                ? `More ${relatedPrimaryGenre} series and films like ${anime.title}`
+                : `More series and films like ${anime.title}`
+            }
             items={similarAnime}
             onOpenDetails={(a) => onNavigate(`/anime/${a.slug}`)}
             onQuickPlay={(a) => {

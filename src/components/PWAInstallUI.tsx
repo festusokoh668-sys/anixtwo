@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Download,
   ExternalLink,
@@ -18,31 +18,28 @@ interface PWAInstallButtonProps {
 
 /**
  * In-app install button mounted in the Navbar / Mobile Drawer.
+ * Always opens a clear "Install or Not Now" confirmation dialog first.
  * Automatically suppresses itself when already running as an installed standalone PWA.
  */
 export function PWAInstallButton({ compact = false, className = '' }: PWAInstallButtonProps) {
-  const { isInstalled, isInstallable, installPWA, openPWAGate } = useOffline();
+  const { isInstalled, openPWAGate } = useOffline();
 
   if (isInstalled) {
     return null;
   }
 
-  const handleClick = async () => {
-    if (isInstallable) {
-      await installPWA();
-    } else {
-      openPWAGate(
-        'Install the Sora Two app on your device to download episodes and manga chapters for offline playback.'
-      );
-    }
+  const handleClick = () => {
+    openPWAGate(
+      'Would you like to install the Sora Two app on your device for offline viewing and quick launch?'
+    );
   };
 
   return (
     <button
       type="button"
-      onClick={() => void handleClick()}
+      onClick={handleClick}
       aria-label="Install Sora Two App"
-      title="Install Sora Two App for offline viewing"
+      title="Install Sora Two App"
       className={`inline-flex items-center gap-1.5 bg-transparent border-0 text-madder-300 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
         compact ? 'px-1 py-1 text-xs font-semibold' : 'px-1.5 py-1 text-xs font-semibold'
       } ${className}`}
@@ -54,8 +51,8 @@ export function PWAInstallButton({ compact = false, className = '' }: PWAInstall
 }
 
 /**
- * Modal gate triggered whenever a user tries to download or watch/read offline
- * or taps Install App when browser prompt isn't directly available (e.g. Android/iOS).
+ * Confirmation modal shown when the user clicks Install App or needs the installed app
+ * for offline playback/downloads. Lets the user explicitly choose Install or Not Now.
  */
 export function PWAInstallGateModal() {
   const {
@@ -68,8 +65,23 @@ export function PWAInstallGateModal() {
     isInAppBrowser,
     installPWA,
   } = useOffline();
+  const [showManualSteps, setShowManualSteps] = useState(false);
+
+  useEffect(() => {
+    if (pwaGate.open) {
+      setShowManualSteps(false);
+    }
+  }, [pwaGate.open]);
 
   if (!pwaGate.open) return null;
+
+  const handleConfirmInstall = async () => {
+    if (isInstallable) {
+      await installPWA();
+      return;
+    }
+    setShowManualSteps(true);
+  };
 
   return (
     <div
@@ -90,10 +102,12 @@ export function PWAInstallGateModal() {
               <h2 id="pwa-gate-title" className="font-display text-base font-bold text-white">
                 {installAcceptedPending && isAndroid
                   ? 'Find Sora Two on Your Phone'
-                  : 'Install Sora Two for Offline Access'}
+                  : 'Install Sora Two?'}
               </h2>
               <p className="text-[11px] font-mono text-madder-400">
-                App required for offline playback &amp; reading
+                {installAcceptedPending && isAndroid
+                  ? 'Sent to your device installer'
+                  : 'Choose whether to install the app'}
               </p>
             </div>
           </div>
@@ -110,81 +124,107 @@ export function PWAInstallGateModal() {
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] p-4 sm:p-5 space-y-4">
           <p className="text-sm text-slate-300 leading-relaxed">{pwaGate.reason}</p>
 
-          {isInAppBrowser ? (
-            <div className="border-t border-emerald-400/15 pt-3 space-y-2 text-xs text-slate-200">
-              <p className="font-semibold text-white flex items-center gap-1.5">
-                <ExternalLink className="w-3.5 h-3.5 text-madder-400" />
-                <span>Open in Chrome or Safari</span>
-              </p>
-              <p className="text-slate-300 leading-relaxed">
-                Tap the top-right menu and choose <strong className="text-white">Open in Chrome</strong> or{' '}
-                <strong className="text-white">Open in Safari</strong>, then install.
-              </p>
+          {installAcceptedPending && isAndroid ? (
+            <div className="space-y-3">
+              <div className="border-t border-emerald-400/15 pt-3 space-y-2 text-xs text-slate-200">
+                <p className="font-semibold text-white flex items-center gap-1.5">
+                  <Smartphone className="w-3.5 h-3.5 text-madder-400" />
+                  <span>Check your Home Screen or App Drawer</span>
+                </p>
+                <p className="text-slate-300 leading-relaxed">
+                  Look for <strong className="text-white">Sora</strong> in your App Drawer if the icon does not appear immediately.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closePWAGate}
+                className="w-full rounded-lg bg-madder-600 hover:bg-madder-500 py-2.5 text-sm font-semibold text-white transition-colors cursor-pointer"
+              >
+                Done
+              </button>
             </div>
-          ) : isInstallable ? (
-            <button
-              type="button"
-              onClick={() => void installPWA()}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-madder-600 hover:bg-madder-500 px-4 py-2.5 text-sm font-semibold text-white transition-colors cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              <span>{pwaGate.actionLabel}</span>
-            </button>
-          ) : isIOS ? (
-            <div className="border-t border-emerald-400/15 pt-3 space-y-2 text-xs text-slate-200">
-              <p className="font-semibold text-white flex items-center gap-1.5">
-                <Share className="w-3.5 h-3.5 text-madder-400" />
-                <span>Install on iPhone / iPad (Safari)</span>
-              </p>
-              <ol className="list-decimal list-inside space-y-1 text-slate-300 leading-relaxed">
-                <li>
-                  Tap <strong className="text-white">Share</strong> in Safari.
-                </li>
-                <li>
-                  Tap <strong className="text-white">Add to Home Screen</strong>, then <strong className="text-white">Add</strong>.
-                </li>
-              </ol>
-            </div>
-          ) : isAndroid ? (
-            <div className="border-t border-emerald-400/15 pt-3 space-y-2 text-xs text-slate-200">
-              <p className="font-semibold text-white flex items-center gap-1.5">
-                <Smartphone className="w-3.5 h-3.5 text-madder-400" />
-                <span>Install on Android</span>
-              </p>
-              <ol className="list-decimal list-inside space-y-1.5 text-slate-300 leading-relaxed">
-                <li>
-                  Tap Chrome&apos;s <strong className="text-white">⋮</strong> menu and choose <strong className="text-white">Install app</strong> or <strong className="text-white">Add to Home screen</strong>.
-                </li>
-                <li>
-                  Check your <strong className="text-white">App Drawer</strong> if the icon is not on Page 1.
-                </li>
-              </ol>
+          ) : !showManualSteps ? (
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                type="button"
+                onClick={closePWAGate}
+                className="w-full inline-flex items-center justify-center rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
+              >
+                Not Now
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmInstall()}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-madder-600 hover:bg-madder-500 px-4 py-2.5 text-sm font-semibold text-white transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>Install</span>
+              </button>
             </div>
           ) : (
-            <div className="border-t border-emerald-400/15 pt-3 space-y-2 text-xs text-slate-200">
-              <p className="font-semibold text-white flex items-center gap-1.5">
-                <HardDriveDownload className="w-3.5 h-3.5 text-madder-400" />
-                <span>Install Sora Two</span>
-              </p>
-              <p className="text-slate-300 leading-relaxed">
-                Use the Install icon in your browser address bar or menu to install Sora Two for offline playback.
-              </p>
+            <div className="space-y-3">
+              {isInAppBrowser ? (
+                <div className="border-t border-emerald-400/15 pt-3 space-y-2 text-xs text-slate-200">
+                  <p className="font-semibold text-white flex items-center gap-1.5">
+                    <ExternalLink className="w-3.5 h-3.5 text-madder-400" />
+                    <span>Open in Chrome or Safari</span>
+                  </p>
+                  <p className="text-slate-300 leading-relaxed">
+                    Tap the top-right menu and choose <strong className="text-white">Open in Chrome</strong> or{' '}
+                    <strong className="text-white">Open in Safari</strong>, then tap <strong className="text-white">Install App</strong>.
+                  </p>
+                </div>
+              ) : isIOS ? (
+                <div className="border-t border-emerald-400/15 pt-3 space-y-2 text-xs text-slate-200">
+                  <p className="font-semibold text-white flex items-center gap-1.5">
+                    <Share className="w-3.5 h-3.5 text-madder-400" />
+                    <span>Install on iPhone / iPad (Safari)</span>
+                  </p>
+                  <ol className="list-decimal list-inside space-y-1 text-slate-300 leading-relaxed">
+                    <li>
+                      Tap <strong className="text-white">Share</strong> in Safari.
+                    </li>
+                    <li>
+                      Tap <strong className="text-white">Add to Home Screen</strong>, then <strong className="text-white">Add</strong>.
+                    </li>
+                  </ol>
+                </div>
+              ) : isAndroid ? (
+                <div className="border-t border-emerald-400/15 pt-3 space-y-2 text-xs text-slate-200">
+                  <p className="font-semibold text-white flex items-center gap-1.5">
+                    <Smartphone className="w-3.5 h-3.5 text-madder-400" />
+                    <span>Install on Android</span>
+                  </p>
+                  <ol className="list-decimal list-inside space-y-1.5 text-slate-300 leading-relaxed">
+                    <li>
+                      Tap Chrome&apos;s <strong className="text-white">⋮</strong> menu and choose <strong className="text-white">Install app</strong> or <strong className="text-white">Add to Home screen</strong>.
+                    </li>
+                    <li>
+                      Check your <strong className="text-white">App Drawer</strong> if the icon is not on Page 1.
+                    </li>
+                  </ol>
+                </div>
+              ) : (
+                <div className="border-t border-emerald-400/15 pt-3 space-y-2 text-xs text-slate-200">
+                  <p className="font-semibold text-white flex items-center gap-1.5">
+                    <HardDriveDownload className="w-3.5 h-3.5 text-madder-400" />
+                    <span>Install Sora Two</span>
+                  </p>
+                  <p className="text-slate-300 leading-relaxed">
+                    Use the Install icon in your browser address bar or browser menu to finish installing Sora Two.
+                  </p>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={closePWAGate}
+                className="w-full rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 py-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
+              >
+                Close
+              </button>
             </div>
           )}
-
-          {isAndroid && isInstallable && !isInAppBrowser && (
-            <p className="text-[11px] text-slate-400 leading-relaxed">
-              Check your <strong className="text-white">App Drawer</strong> for <strong className="text-white">Sora</strong> if the Home Screen shortcut does not appear immediately.
-            </p>
-          )}
-
-          <button
-            type="button"
-            onClick={closePWAGate}
-            className="w-full bg-transparent border-0 py-2 text-xs font-medium text-slate-400 hover:text-white transition-colors cursor-pointer"
-          >
-            {installAcceptedPending ? 'Done' : 'Not Now'}
-          </button>
         </div>
       </div>
     </div>

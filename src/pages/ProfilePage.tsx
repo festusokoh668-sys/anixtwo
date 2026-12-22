@@ -7,14 +7,17 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  Film,
   Globe,
   HardDrive,
   Loader2,
   LogOut,
+  Play,
   Save,
   Share2,
   Shield,
   Star,
+  Trash2,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import { ShareAppModal } from '../components/ShareAppModal';
@@ -93,6 +96,9 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
     allKnownAnime,
     watchlist,
     watchHistory,
+    deleteWatchHistoryItem,
+    deleteAnimeWatchHistory,
+    clearWatchHistory,
     notify,
     fetchOrGetAnimeBySlug,
   } = useLibrary();
@@ -104,7 +110,17 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
     fetchOrGetMangaBySlug,
   } = useManga();
   const { novelCatalog, novelProgress } = useNovel();
-  const { storageSummary, activeDownloads, clearAllOfflineDownloads } = useOffline();
+  const {
+    offlineEpisodes,
+    offlineChapters,
+    offlineNovelChapters,
+    storageSummary,
+    activeDownloads,
+    removeOfflineEpisode,
+    removeOfflineChapter,
+    removeOfflineNovelBook,
+    clearAllOfflineDownloads,
+  } = useOffline();
   const activeDownloadsCount = Object.keys(activeDownloads).length;
   const mangaMap = useMemo(() => new Map(allKnownManga.map((m) => [m.id, m])), [allKnownManga]);
 
@@ -117,15 +133,22 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
   );
   const [autoPlayNext, setAutoPlayNext] = useState(profile?.autoPlayNext ?? true);
   const [saving, setSaving] = useState(false);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
+  const [clearingHistory, setClearingHistory] = useState(false);
+  const [deletingHistoryKey, setDeletingHistoryKey] = useState<string | null>(null);
+  const [confirmClearDownloads, setConfirmClearDownloads] = useState(false);
+  const [clearingDownloads, setClearingDownloads] = useState(false);
+  const [deletingDownloadKey, setDeletingDownloadKey] = useState<string | null>(null);
   const [userReviews, setUserReviews] = useState<AnimeReview[]>([]);
   const [activeSection, setActiveSection] = useState<
-    'overview' | 'membership' | 'history' | 'reviews' | 'settings'
+    'overview' | 'membership' | 'history' | 'downloads' | 'reviews' | 'settings'
   >(() => {
     const params = new URLSearchParams(window.location.search);
     const sec = params.get('section');
     if (sec === 'membership') return 'membership';
     if (sec === 'settings' || sec === 'storage') return 'settings';
     if (sec === 'history') return 'history';
+    if (sec === 'downloads') return 'downloads';
     if (sec === 'reviews') return 'reviews';
     return 'overview';
   });
@@ -770,6 +793,8 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
         <ContinueWatchingRail
           items={continueWatching}
           onResume={(slug, episodeId) => onNavigate(`/watch/${slug}/${episodeId}`)}
+          onRemove={(animeId) => deleteAnimeWatchHistory(animeId)}
+          onClearAll={clearWatchHistory}
           onViewAll={() => setActiveSection('history')}
         />
 
@@ -970,6 +995,10 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               { id: 'overview', label: 'My List Overview' },
               { id: 'membership', label: 'Become a Premium Member' },
               { id: 'history', label: 'Watch History' },
+              {
+                id: 'downloads',
+                label: `Downloads (${offlineEpisodes.length + offlineChapters.length + offlineNovelChapters.length})`,
+              },
               { id: 'reviews', label: 'Personal Reviews' },
               { id: 'settings', label: 'Account Settings' },
             ] as const
@@ -1340,7 +1369,54 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
         {activeSection === 'history' && (
           <div className="space-y-8">
             <section className="space-y-4">
-              <h2 className="font-display text-xl font-semibold text-white">Watch History</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="font-display text-xl font-semibold text-white">Watch History</h2>
+                {watchHistory.length > 0 && (
+                  confirmClearHistory ? (
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-slate-300">Delete all watch history?</span>
+                      <button
+                        type="button"
+                        disabled={clearingHistory}
+                        onClick={async () => {
+                          setClearingHistory(true);
+                          try {
+                            await clearWatchHistory();
+                            setConfirmClearHistory(false);
+                          } finally {
+                            setClearingHistory(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-xs font-semibold text-white transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        {clearingHistory ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-3 h-3" />
+                        )}
+                        <span>Confirm</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={clearingHistory}
+                        onClick={() => setConfirmClearHistory(false)}
+                        className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-xs font-medium text-slate-200 transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearHistory(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-transparent border border-red-400/25 hover:border-red-400/50 hover:bg-red-500/10 text-xs font-medium text-red-300 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Clear All</span>
+                    </button>
+                  )
+                )}
+              </div>
             {watchHistory.length === 0 ? (
               <p className="text-sm text-slate-400 py-6">No episodes watched yet.</p>
             ) : (
@@ -1350,9 +1426,11 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                   .map((h) => {
                     const anime = animeMap.get(h.animeId);
                     if (!anime) return null;
+                    const rowKey = `${h.animeId}-${h.episodeId}`;
+                    const isDeleting = deletingHistoryKey === rowKey;
                     return (
                       <div
-                        key={`${h.animeId}-${h.episodeId}`}
+                        key={rowKey}
                         className="py-3.5 flex items-center justify-between gap-4"
                       >
                         <div className="min-w-0">
@@ -1368,20 +1446,42 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                             · {new Date(h.lastWatchedAt).toLocaleString()}
                           </p>
                         </div>
-                        {h.completed ? (
-                          <span className="inline-flex items-center gap-1 text-xs font-medium text-madder-400 shrink-0">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Completed</span>
-                          </span>
-                        ) : (
+                        <div className="flex items-center gap-3 shrink-0">
+                          {h.completed ? (
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-madder-400">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Completed</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onNavigate(`/watch/${anime.slug}/${h.episodeId}`)}
+                              className="p-0 bg-transparent border-0 text-xs font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
+                            >
+                              Resume
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => onNavigate(`/watch/${anime.slug}/${h.episodeId}`)}
-                            className="p-0 bg-transparent border-0 text-xs font-semibold text-madder-400 hover:text-madder-300 shrink-0 cursor-pointer"
+                            aria-label={`Remove ${anime.title} episode ${h.episodeNumber} from watch history`}
+                            disabled={isDeleting}
+                            onClick={async () => {
+                              setDeletingHistoryKey(rowKey);
+                              try {
+                                await deleteWatchHistoryItem(h.animeId, h.episodeId);
+                              } finally {
+                                setDeletingHistoryKey((prev) => (prev === rowKey ? null : prev));
+                              }
+                            }}
+                            className="p-1.5 rounded bg-transparent border-0 text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer disabled:opacity-50"
                           >
-                            Resume
+                            {isDeleting ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
                           </button>
-                        )}
+                        </div>
                       </div>
                     );
                   })}
@@ -1442,6 +1542,315 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
             )}
           </section>
         </div>
+        )}
+
+        {activeSection === 'downloads' && (
+          <div className="space-y-8">
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-xl font-semibold text-white">
+                    Downloaded Episodes &amp; Media
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {formatOfflineBytes(storageSummary.totalOfflineBytes)} saved on this device
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/downloads')}
+                    className="px-3 py-1.5 rounded bg-[#121B16] border border-emerald-400/25 hover:bg-[#18251E] text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+                  >
+                    Open Downloads Manager
+                  </button>
+                  {offlineEpisodes.length + offlineChapters.length + offlineNovelChapters.length > 0 && (
+                    confirmClearDownloads ? (
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-slate-300">Delete all downloads?</span>
+                        <button
+                          type="button"
+                          disabled={clearingDownloads}
+                          onClick={async () => {
+                            setClearingDownloads(true);
+                            try {
+                              await clearAllOfflineDownloads();
+                              setConfirmClearDownloads(false);
+                            } finally {
+                              setClearingDownloads(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-red-600 hover:bg-red-500 text-xs font-semibold text-white transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          {clearingDownloads ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3 h-3" />
+                          )}
+                          <span>Confirm</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={clearingDownloads}
+                          onClick={() => setConfirmClearDownloads(false)}
+                          className="px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 text-xs font-medium text-slate-200 transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearDownloads(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-transparent border border-red-400/25 hover:border-red-400/50 hover:bg-red-500/10 text-xs font-medium text-red-300 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Clear All</span>
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+
+              {offlineEpisodes.length === 0 ? (
+                <p className="text-sm text-slate-400 py-6">No episodes downloaded on this device.</p>
+              ) : (
+                <div className="divide-y divide-white/[0.06]">
+                  {offlineEpisodes.map((ep) => {
+                    const isDeleting = deletingDownloadKey === ep.id;
+                    return (
+                      <div
+                        key={ep.id}
+                        className="py-3.5 flex items-center justify-between gap-4"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-10 h-14 rounded overflow-hidden bg-[#121B16] shrink-0">
+                            {ep.posterImage ? (
+                              <img
+                                src={ep.posterImage}
+                                alt={ep.animeTitle}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-slate-600">
+                                <Film className="w-4 h-4" />
+                              </div>
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onNavigate(
+                                  `/watch/${ep.animeSlug}/${ep.episodeId}?offline=1&audio=${ep.audioTrack}`
+                                )
+                              }
+                              className="p-0 bg-transparent border-0 text-sm font-semibold text-white hover:text-madder-300 truncate block text-left cursor-pointer"
+                            >
+                              {ep.animeTitle} — S{ep.seasonNumber} Ep. {ep.episodeNumber}
+                              {ep.episodeTitle ? `: ${ep.episodeTitle}` : ''}
+                            </button>
+                            <p className="text-xs text-slate-400 font-mono tabular-nums mt-0.5">
+                              {ep.audioTrack.toUpperCase()} · {ep.quality} ·{' '}
+                              {formatOfflineBytes(ep.totalBytes)}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-3 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onNavigate(
+                                `/watch/${ep.animeSlug}/${ep.episodeId}?offline=1&audio=${ep.audioTrack}`
+                              )
+                            }
+                            className="inline-flex items-center gap-1 p-0 bg-transparent border-0 text-xs font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
+                          >
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                            <span>Watch</span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete downloaded ${ep.animeTitle} episode ${ep.episodeNumber}`}
+                            disabled={isDeleting}
+                            onClick={async () => {
+                              setDeletingDownloadKey(ep.id);
+                              try {
+                                await removeOfflineEpisode(ep.id);
+                              } finally {
+                                setDeletingDownloadKey((prev) => (prev === ep.id ? null : prev));
+                              }
+                            }}
+                            className="p-1.5 rounded bg-transparent border-0 text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            {isDeleting ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {offlineChapters.length > 0 && (
+              <section className="space-y-4">
+                <h2 className="font-display text-xl font-semibold text-white flex items-center gap-2">
+                  <BookOpen className="w-5 h-5 text-madder-400" />
+                  <span>Downloaded Manga Chapters</span>
+                </h2>
+                <div className="divide-y divide-white/[0.06]">
+                  {offlineChapters.map((ch) => {
+                    const isDeleting = deletingDownloadKey === ch.id;
+                    return (
+                      <div key={ch.id} className="py-3.5 flex items-center justify-between gap-4">
+                        <div className="min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => onNavigate(`/read/${ch.mangaSlug}/${ch.chapterId}?offline=1`)}
+                            className="p-0 bg-transparent border-0 text-sm font-semibold text-white hover:text-madder-300 truncate block text-left cursor-pointer"
+                          >
+                            {ch.mangaTitle} — Ch. {ch.chapterNumber}
+                            {ch.chapterTitle && ch.chapterTitle !== `Chapter ${ch.chapterNumber}`
+                              ? `: ${ch.chapterTitle}`
+                              : ''}
+                          </button>
+                          <p className="text-xs text-slate-400 font-mono tabular-nums mt-0.5">
+                            {ch.pageCount} pages · {formatOfflineBytes(ch.totalBytes)}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onNavigate(`/read/${ch.mangaSlug}/${ch.chapterId}?offline=1`)}
+                            className="p-0 bg-transparent border-0 text-xs font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
+                          >
+                            Read
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete downloaded ${ch.mangaTitle} chapter ${ch.chapterNumber}`}
+                            disabled={isDeleting}
+                            onClick={async () => {
+                              setDeletingDownloadKey(ch.id);
+                              try {
+                                await removeOfflineChapter(ch.id);
+                              } finally {
+                                setDeletingDownloadKey((prev) => (prev === ch.id ? null : prev));
+                              }
+                            }}
+                            className="p-1.5 rounded bg-transparent border-0 text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            {isDeleting ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {offlineNovelChapters.length > 0 && (
+              <section className="space-y-4">
+                <h2 className="font-display text-xl font-semibold text-white flex items-center gap-2">
+                  <BookText className="w-5 h-5 text-madder-400" />
+                  <span>Downloaded Light Novels</span>
+                </h2>
+                <div className="divide-y divide-white/[0.06]">
+                  {(() => {
+                    const grouped = new Map<
+                      string,
+                      {
+                        novelSlug: string;
+                        novelTitle: string;
+                        count: number;
+                        totalBytes: number;
+                        firstChapterId: string;
+                        sourceId: string;
+                      }
+                    >();
+                    for (const ch of offlineNovelChapters) {
+                      const prev = grouped.get(ch.novelSlug);
+                      if (!prev) {
+                        grouped.set(ch.novelSlug, {
+                          novelSlug: ch.novelSlug,
+                          novelTitle: ch.novelTitle,
+                          count: 1,
+                          totalBytes: ch.totalBytes,
+                          firstChapterId: ch.chapterId,
+                          sourceId: ch.sourceId,
+                        });
+                      } else {
+                        prev.count += 1;
+                        prev.totalBytes += ch.totalBytes;
+                      }
+                    }
+                    return Array.from(grouped.values()).map((book) => {
+                      const rowKey = `novel::${book.novelSlug}`;
+                      const isDeleting = deletingDownloadKey === rowKey;
+                      return (
+                        <div
+                          key={book.novelSlug}
+                          className="py-3.5 flex items-center justify-between gap-4"
+                        >
+                          <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onNavigate(
+                                  `/read-novel/${book.novelSlug}/${book.firstChapterId}?offline=1&source=${encodeURIComponent(book.sourceId)}`
+                                )
+                              }
+                              className="p-0 bg-transparent border-0 text-sm font-semibold text-white hover:text-madder-300 truncate block text-left cursor-pointer"
+                            >
+                              {book.novelTitle}
+                            </button>
+                            <p className="text-xs text-slate-400 font-mono tabular-nums mt-0.5">
+                              {book.count} chapter{book.count === 1 ? '' : 's'} ·{' '}
+                              {formatOfflineBytes(book.totalBytes)}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <button
+                              type="button"
+                              aria-label={`Delete downloaded novel ${book.novelTitle}`}
+                              disabled={isDeleting}
+                              onClick={async () => {
+                                setDeletingDownloadKey(rowKey);
+                                try {
+                                  await removeOfflineNovelBook(book.novelSlug);
+                                } finally {
+                                  setDeletingDownloadKey((prev) => (prev === rowKey ? null : prev));
+                                }
+                              }}
+                              className="p-1.5 rounded bg-transparent border-0 text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              {isDeleting ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              </section>
+            )}
+          </div>
         )}
 
         {activeSection === 'reviews' && (

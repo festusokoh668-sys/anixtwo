@@ -4,6 +4,7 @@ import {
   DEFAULT_BROWSE_FILTERS,
   buildHeroTrailerEmbedUrl,
   buildHeroTrendingSlides,
+  buildHomeAllVideosList,
   computeCommunityRatingStats,
   filterAndSortAnime,
   findAdjacentEpisodes,
@@ -17,7 +18,9 @@ import {
   getSearchSuggestions,
   isEpisodeCompleted,
   mergeCatalogWithOverrides,
+  pickPrimaryRelatedGenres,
   pickRandomSlideIndex,
+  rankRelatedAnime,
   sanitizeYoutubeVideoId,
   validateAuthCredentials,
   validateReviewInput,
@@ -433,4 +436,270 @@ test('curated trailer map supplies valid 11-char YouTube IDs for featured anime'
   }
 });
 
+test('pickPrimaryRelatedGenres prioritizes defining genres like Ecchi and Sci-Fi over broad tags', () => {
+  assert.deepEqual(
+    pickPrimaryRelatedGenres({ genres: ['Action', 'Adventure', 'Sci-Fi', 'Shonen'] }),
+    ['Sci-Fi', 'Action']
+  );
+  assert.deepEqual(
+    pickPrimaryRelatedGenres({ genres: ['Action', 'Sports', 'Drama', 'Shonen'] }),
+    ['Sports', 'Action']
+  );
+  assert.deepEqual(
+    pickPrimaryRelatedGenres({ genres: ['Comedy', 'Science Fiction'] }),
+    ['Sci-Fi', 'Comedy']
+  );
+  assert.deepEqual(
+    pickPrimaryRelatedGenres({ genres: ['Action', 'Ecchi', 'Romance'] }),
+    ['Ecchi', 'Romance']
+  );
+  assert.deepEqual(
+    pickPrimaryRelatedGenres({ genres: ['Comedy', 'Harem', 'Romance'] }),
+    ['Ecchi', 'Romance']
+  );
+  assert.deepEqual(
+    pickPrimaryRelatedGenres({ genres: ['Drama', 'Fanservice', 'Slice of Life'] }),
+    ['Ecchi', 'Slice of Life']
+  );
+});
+
+test('rankRelatedAnime strictly keeps Sci-Fi matches, normalizes aliases, deduplicates, and excludes non-Sci-Fi shows', () => {
+  const base = sampleCatalog[0];
+  const makeAnime = (overrides: Partial<Anime> & { id: string; title: string; genres: string[] }): Anime => ({
+    ...base,
+    slug: overrides.id,
+    anilistId: undefined,
+    similarIds: [],
+    communityRating: 8.5,
+    popularityScore: 80,
+    ...overrides,
+  });
+
+  const target = makeAnime({
+    id: 'steins-gate',
+    title: 'Steins;Gate',
+    genres: ['Sci-Fi', 'Thriller', 'Mystery', 'Drama'],
+    similarIds: ['unrelated-popular', 'death-note-like'],
+  });
+  const sciFiThriller = makeAnime({
+    id: 'psycho-pass',
+    title: 'Psycho-Pass',
+    genres: ['Sci-Fi', 'Psychological', 'Thriller', 'Action'],
+    communityRating: 8.4,
+    popularityScore: 70,
+  });
+  const sciFiAlias = makeAnime({
+    id: 'cyberpunk-alias',
+    title: 'Cyberpunk Edgerunners',
+    genres: ['Action', 'Science Fiction', 'Drama'],
+    communityRating: 8.6,
+    popularityScore: 75,
+  });
+  const sciFiAliasDup = makeAnime({
+    id: 'cyberpunk-dup',
+    title: 'Cyberpunk Edgerunners',
+    genres: ['Action', 'Sci-Fi'],
+  });
+  const deathNoteLike = makeAnime({
+    id: 'death-note-like',
+    title: 'Death Note',
+    genres: ['Mystery', 'Thriller', 'Supernatural'],
+    communityRating: 9.0,
+    popularityScore: 99,
+  });
+  const unrelatedPopular = makeAnime({
+    id: 'unrelated-popular',
+    title: 'Pure Slice Romance',
+    genres: ['Romance', 'Comedy'],
+    communityRating: 9.5,
+    popularityScore: 100,
+  });
+
+  const ranked = rankRelatedAnime(
+    target,
+    [target, unrelatedPopular, deathNoteLike, sciFiAlias, sciFiAliasDup, sciFiThriller],
+    10
+  );
+
+  // Zero-overlap popular show must never be included even if listed in similarIds
+  assert.equal(
+    ranked.some((a) => a.id === 'unrelated-popular'),
+    false
+  );
+  // Deduplicated by title
+  assert.equal(
+    ranked.filter((a) => a.title === 'Cyberpunk Edgerunners').length,
+    1
+  );
+  // Strict Sci-Fi filtering excludes non-Sci-Fi shows when Sci-Fi matches exist
+  assert.deepEqual(
+    ranked.map((a) => a.id),
+    ['psycho-pass', 'cyberpunk-alias']
+  );
+});
+
+test('rankRelatedAnime strictly keeps Ecchi matches and boosts matching AniList recommendations without wholesome dilution', () => {
+  const base = sampleCatalog[0];
+  const makeAnime = (overrides: Partial<Anime> & { id: string; title: string; genres: string[] }): Anime => ({
+    ...base,
+    slug: overrides.id,
+    anilistId: undefined,
+    similarIds: [],
+    communityRating: 7.5,
+    popularityScore: 70,
+    ...overrides,
+  });
+
+  const target = makeAnime({
+    id: 'high-school-dxd',
+    title: 'High School DxD',
+    genres: ['Action', 'Comedy', 'Ecchi', 'Romance'],
+    similarIds: ['wholesome-romance'],
+  });
+  const ecchiAction = makeAnime({
+    id: 'testament-sister',
+    title: 'The Testament of Sister New Devil',
+    anilistId: 101,
+    genres: ['Action', 'Ecchi', 'Fantasy', 'Romance'],
+    communityRating: 7.1,
+    popularityScore: 65,
+  });
+  const ecchiRec = makeAnime({
+    id: 'to-love-ru',
+    title: 'To Love-Ru',
+    anilistId: 202,
+    genres: ['Comedy', 'Ecchi', 'Romance'],
+    communityRating: 7.0,
+    popularityScore: 60,
+  });
+  const ecchiAlias = makeAnime({
+    id: 'harem-show',
+    title: 'Date A Live',
+    anilistId: 303,
+    genres: ['Comedy', 'Harem', 'Romance'],
+    communityRating: 7.6,
+    popularityScore: 75,
+  });
+  const wholesomeRomance = makeAnime({
+    id: 'wholesome-romance',
+    title: 'Kimi ni Todoke',
+    anilistId: 404,
+    genres: ['Romance', 'Comedy', 'Slice of Life'],
+    communityRating: 9.2,
+    popularityScore: 98,
+  });
+  const pureAction = makeAnime({
+    id: 'pure-action',
+    title: 'Battle Shonen X',
+    anilistId: 505,
+    genres: ['Action', 'Adventure'],
+    communityRating: 9.0,
+    popularityScore: 95,
+  });
+
+  const ranked = rankRelatedAnime(
+    target,
+    [target, wholesomeRomance, pureAction, ecchiAlias, ecchiAction, ecchiRec],
+    10,
+    { recommendedIds: new Set([202, 404]), strictDefining: true }
+  );
+
+  // Wholesome Romance and pure Action must be excluded even if highly rated or recommended
+  assert.equal(
+    ranked.some((a) => a.id === 'wholesome-romance' || a.id === 'pure-action'),
+    false
+  );
+  // All three Ecchi/Harem matches remain, and the AniList-recommended Ecchi show ranks #1
+  assert.deepEqual(
+    ranked.map((a) => a.id),
+    ['to-love-ru', 'testament-sister', 'harem-show']
+  );
+});
+
+test('filtering watch history by animeId removes Continue Watching entry even after completed episode advances to next episode', () => {
+  const history: WatchHistoryEntry[] = [
+    {
+      userId: 'u1',
+      animeId: 'astral-eclipse',
+      episodeId: 'ep-1',
+      episodeNumber: 1,
+      episodeTitle: 'Lunar Blade',
+      positionSeconds: 1440,
+      durationSeconds: 1440,
+      completed: true,
+      lastWatchedAt: 500,
+    },
+    {
+      userId: 'u1',
+      animeId: 'velvet-orbit',
+      episodeId: 'vo-1',
+      episodeNumber: 1,
+      episodeTitle: 'Launch',
+      positionSeconds: 300,
+      durationSeconds: 1440,
+      completed: false,
+      lastWatchedAt: 400,
+    },
+  ];
+
+  const initial = getContinueWatchingItems(history, sampleCatalog);
+  assert.equal(initial[0].anime.id, 'astral-eclipse');
+  assert.equal(initial[0].episode.id, 'ep-2');
+
+  const afterRemove = getContinueWatchingItems(
+    history.filter((h) => h.animeId !== initial[0].anime.id),
+    sampleCatalog
+  );
+  assert.deepEqual(
+    afterRemove.map((item) => item.anime.id),
+    ['velvet-orbit']
+  );
+});
+
+test('buildHomeAllVideosList returns all catalog videos sorted and deduplicates live discovery additions', () => {
+  const makeItem = (overrides: Partial<Anime>): Anime => ({
+    ...sampleCatalog[0],
+    ...overrides,
+  });
+  const baseA = makeItem({
+    id: 'base-a',
+    title: 'Solo Leveling',
+    anilistId: 151807,
+    popularityScore: 90,
+  });
+  const baseB = makeItem({
+    id: 'base-b',
+    title: 'Frieren',
+    anilistId: 154587,
+    popularityScore: 96,
+  });
+  const dupByTitle = makeItem({
+    id: 'anilist-999999',
+    title: 'Solo Leveling!',
+    anilistId: 999999,
+    popularityScore: 99,
+  });
+  const dupByAnilistId = makeItem({
+    id: 'external-frieren',
+    title: 'Sousou no Frieren',
+    anilistId: 154587,
+    popularityScore: 98,
+  });
+  const uniqueExtra = makeItem({
+    id: 'anilist-21',
+    title: 'One Piece',
+    anilistId: 21,
+    popularityScore: 97,
+  });
+
+  const result = buildHomeAllVideosList(
+    [baseA, baseB],
+    [dupByTitle, dupByAnilistId, uniqueExtra]
+  );
+
+  assert.deepEqual(
+    result.map((a) => a.id),
+    ['base-b', 'base-a', 'anilist-21']
+  );
+});
 

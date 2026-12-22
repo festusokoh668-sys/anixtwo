@@ -140,6 +140,18 @@ describe('batchDownloadLogic', () => {
       picks.map((p) => p.slug),
       ['fresh-three', 'fresh-four']
     );
+
+    const nextBatch = pickOtherDownloadableAnime(
+      catalog,
+      new Set(['saved-one']),
+      new Set(['queued-two']),
+      2,
+      1
+    );
+    assert.deepEqual(
+      nextBatch.map((p) => p.slug),
+      ['saved-one', 'queued-two']
+    );
   });
 
   it('varies episode MB estimates per anime/episode, scales by quality and duration, and prefers real probed sizes', () => {

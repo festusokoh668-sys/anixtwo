@@ -1079,7 +1079,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           open: true,
           reason:
             'Sora was sent to your device installer. If you do not see the icon on your Home screen yet, follow the quick steps below.',
-          actionLabel: 'Install Sora App',
+          actionLabel: 'Install',
         });
       } else {
         setPwaGate((prev) => ({ ...prev, open: false }));
@@ -1090,6 +1090,9 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
           window.setTimeout(() => nextAction(), 150);
         }
       }
+    } else {
+      pendingActionRef.current = null;
+      setPwaGate((prev) => ({ ...prev, open: false }));
     }
     return accepted;
   }, [install, isAndroid, notify]);
@@ -3448,20 +3451,60 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
 
   const removeOfflineEpisode = useCallback(
     async (id: string) => {
+      clearRetryTimerForId(id);
+      autoRetryCountByIdRef.current.delete(id);
+      userPausedIdsRef.current.delete(id);
+      userCancelledIdsRef.current.add(id);
+      episodeQueueRef.current = episodeQueueRef.current.filter((queuedId) => queuedId !== id);
+      episodeParamsByIdRef.current.delete(id);
+      episodeQueuedAtRef.current.delete(id);
+      lastSavedPctRef.current.delete(id);
+      speedByEpisodeRef.current.delete(id);
+      const ctrl = abortControllersRef.current.get(id);
+      if (ctrl) {
+        ctrl.abort();
+        abortControllersRef.current.delete(id);
+      }
+      updateActiveDownloadsSync((prev) => {
+        const existing = prev[id];
+        if (!existing) return prev;
+        if (existing.bgFetchId) {
+          void cancelBackgroundFetchById(existing.bgFetchId);
+        }
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      await removeDownloadQueueJob(id).catch(() => {});
       await deleteOfflineEpisode(id);
       await refreshOfflineIndex();
       notify('info', 'Removed offline episode from device storage.');
     },
-    [notify, refreshOfflineIndex]
+    [clearRetryTimerForId, notify, refreshOfflineIndex, updateActiveDownloadsSync]
   );
 
   const removeOfflineChapter = useCallback(
     async (id: string) => {
+      clearRetryTimerForId(id);
+      userCancelledIdsRef.current.add(id);
+      mangaParamsByIdRef.current.delete(id);
+      const ctrl = abortControllersRef.current.get(id);
+      if (ctrl) {
+        ctrl.abort();
+        abortControllersRef.current.delete(id);
+      }
+      updateActiveDownloadsSync((prev) => {
+        if (!prev[id]) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      await removeDownloadQueueJob(id).catch(() => {});
       await deleteOfflineMangaChapter(id);
       await refreshOfflineIndex();
       notify('info', 'Removed offline manga chapter from device storage.');
     },
-    [notify, refreshOfflineIndex]
+    [clearRetryTimerForId, notify, refreshOfflineIndex, updateActiveDownloadsSync]
   );
 
   const removeOfflineNovelChapter = useCallback(

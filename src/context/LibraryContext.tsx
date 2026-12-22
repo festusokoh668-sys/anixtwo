@@ -6,6 +6,9 @@ import {
 import { useAuth } from './AuthContext';
 import {
   bumpLiveAppSync,
+  clearAllWatchHistory,
+  deleteWatchHistoryByAnime,
+  deleteWatchHistoryEntry,
   fetchAnimeCatalogOverridesCached,
   fetchLiveSyncSettings,
   fetchSiteCatalogSettingsCached,
@@ -121,6 +124,9 @@ interface LibraryContextValue {
     options?: { forceRemote?: boolean }
   ) => Promise<void>;
   getEpisodeProgress: (animeId: string, episodeId: string) => WatchHistoryEntry | undefined;
+  deleteWatchHistoryItem: (animeId: string, episodeId: string) => Promise<void>;
+  deleteAnimeWatchHistory: (animeId: string) => Promise<void>;
+  clearWatchHistory: () => Promise<void>;
   saveVideoSourceOverride: (animeId: string, episodeId: string, source: EpisodeStreamSources) => Promise<void>;
   saveAdminAnime: (anime: Anime) => Promise<void>;
   deleteAdminAnime: (anime: Anime) => Promise<void>;
@@ -863,6 +869,72 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     [watchHistory]
   );
 
+  const deleteWatchHistoryItem = useCallback(
+    async (animeId: string, episodeId: string) => {
+      setWatchHistory((prev) => {
+        const next = prev.filter(
+          (h) => !(h.animeId === animeId && h.episodeId === episodeId)
+        );
+        if (!firebaseUser) {
+          try {
+            localStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify(next));
+          } catch {
+            // ignore
+          }
+        }
+        return next;
+      });
+      if (firebaseUser) {
+        delete lastRemoteWatchSyncRef.current[`${firebaseUser.uid}__${animeId}__${episodeId}`];
+        await deleteWatchHistoryEntry(firebaseUser.uid, animeId, episodeId);
+      }
+      notify('info', 'Removed from Watch History.');
+    },
+    [firebaseUser, notify]
+  );
+
+  const deleteAnimeWatchHistory = useCallback(
+    async (animeId: string) => {
+      setWatchHistory((prev) => {
+        const next = prev.filter((h) => h.animeId !== animeId);
+        if (!firebaseUser) {
+          try {
+            localStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify(next));
+          } catch {
+            // ignore
+          }
+        }
+        return next;
+      });
+      if (firebaseUser) {
+        const prefix = `${firebaseUser.uid}__${animeId}__`;
+        for (const key of Object.keys(lastRemoteWatchSyncRef.current)) {
+          if (key.startsWith(prefix)) {
+            delete lastRemoteWatchSyncRef.current[key];
+          }
+        }
+        await deleteWatchHistoryByAnime(firebaseUser.uid, animeId);
+      }
+      notify('info', 'Removed from Continue Watching.');
+    },
+    [firebaseUser, notify]
+  );
+
+  const clearWatchHistory = useCallback(async () => {
+    setWatchHistory([]);
+    if (!firebaseUser) {
+      try {
+        localStorage.removeItem(LOCAL_HISTORY_KEY);
+      } catch {
+        // ignore
+      }
+    } else {
+      lastRemoteWatchSyncRef.current = {};
+      await clearAllWatchHistory(firebaseUser.uid);
+    }
+    notify('success', 'Watch history cleared.');
+  }, [firebaseUser, notify]);
+
   const saveVideoSourceOverride = useCallback(
     async (animeId: string, episodeId: string, source: EpisodeStreamSources) => {
       if (!firebaseUser) {
@@ -1013,6 +1085,9 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       removeFromWatchlist,
       recordPlaybackProgress,
       getEpisodeProgress,
+      deleteWatchHistoryItem,
+      deleteAnimeWatchHistory,
+      clearWatchHistory,
       saveVideoSourceOverride,
       saveAdminAnime,
       deleteAdminAnime,
@@ -1056,6 +1131,9 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       removeFromWatchlist,
       recordPlaybackProgress,
       getEpisodeProgress,
+      deleteWatchHistoryItem,
+      deleteAnimeWatchHistory,
+      clearWatchHistory,
       saveVideoSourceOverride,
       saveAdminAnime,
       deleteAdminAnime,

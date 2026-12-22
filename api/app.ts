@@ -379,8 +379,14 @@ export async function GET(request: Request) {
   if (route === 'share-create' || pathname.endsWith('/share/create')) {
     const room = createShareRoom();
     return Response.json(
-      { ok: true, code: room.code, token: room.senderToken },
-      { status: 200, headers: SHARE_CORS_HEADERS }
+      { ok: true, code: room.code, token: room.senderToken, ephemeral: true },
+      {
+        status: 200,
+        headers: {
+          ...SHARE_CORS_HEADERS,
+          'X-Sora-Share-Persistence': 'ephemeral',
+        },
+      }
     );
   }
   if (route === 'share-poll' || pathname.endsWith('/share/poll')) {
@@ -436,8 +442,14 @@ export async function POST(request: Request) {
   if (route === 'share-create' || pathname.endsWith('/share/create')) {
     const room = createShareRoom();
     return Response.json(
-      { ok: true, code: room.code, token: room.senderToken },
-      { status: 200, headers: SHARE_CORS_HEADERS }
+      { ok: true, code: room.code, token: room.senderToken, ephemeral: true },
+      {
+        status: 200,
+        headers: {
+          ...SHARE_CORS_HEADERS,
+          'X-Sora-Share-Persistence': 'ephemeral',
+        },
+      }
     );
   }
   if (route === 'share-join' || pathname.endsWith('/share/join')) {
@@ -453,6 +465,7 @@ export async function POST(request: Request) {
     }
     const joined = joinShareRoom(String(body.code || ''), {
       allowReclaimIfReceiverSocketClosed: true,
+      previousToken: typeof body.previousToken === 'string' ? body.previousToken : null,
     });
     if (!joined.ok) {
       return Response.json(
@@ -492,6 +505,10 @@ export async function POST(request: Request) {
         { status: 403, headers: SHARE_CORS_HEADERS }
       );
     }
+    const activeNow = Date.now();
+    room.lastActiveAt = activeNow;
+    if (role === 'sender') room.senderLastActiveAt = activeNow;
+    else room.receiverLastActiveAt = activeNow;
     const targetRole: SharePeerRole = role === 'sender' ? 'receiver' : 'sender';
     const rawMessages = Array.isArray(body.messages) ? body.messages : [];
     for (let i = 0; i < rawMessages.length; i += 1) {

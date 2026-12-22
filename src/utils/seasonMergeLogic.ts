@@ -189,9 +189,16 @@ export function mergeAnimeWithLiveSeasons(
   });
 
   const totalEpisodes = mergedSeasons.reduce((sum, s) => sum + s.episodes.length, 0);
+  const needsWideBanner = !anime.coverImage || anime.coverImage === anime.posterImage;
+  const resolvedWideBanner = needsWideBanner
+    ? liveSeasons.find(
+        (s) => Boolean(s.bannerImage) && s.bannerImage !== s.coverImage && s.bannerImage !== anime.posterImage
+      )?.bannerImage
+    : undefined;
 
   return {
     ...anime,
+    ...(resolvedWideBanner ? { coverImage: resolvedWideBanner } : {}),
     totalSeasons: mergedSeasons.length,
     episodeCount: totalEpisodes,
     seasons: mergedSeasons,

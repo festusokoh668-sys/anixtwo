@@ -93,7 +93,12 @@ export function QrVideoShareModal({
   const scanTimerRef = useRef<number | null>(null);
   const handledAutoInitialRef = useRef<string | null>(null);
   const lastScannedRawRef = useRef<string>('');
+  const onReceiveCompleteRef = useRef(onReceiveComplete);
+  onReceiveCompleteRef.current = onReceiveComplete;
+  const fallbackRelayOriginRef = useRef(fallbackRelayOrigin);
+  fallbackRelayOriginRef.current = fallbackRelayOrigin;
 
+  const hasAvailableEpisodes = availableEpisodes.length > 0;
   const effectiveInitialCode = autoInitialDismissed ? null : initialCode;
 
   const sortedAvailableEpisodes = useMemo(() => {
@@ -179,12 +184,12 @@ export function QrVideoShareModal({
             if (prev.some((item) => item.id === savedEp.id)) return prev;
             return [savedEp, ...prev];
           });
-          await onReceiveComplete(savedEp);
+          await onReceiveCompleteRef.current(savedEp);
         },
-        { fallbackRelayOrigin }
+        { fallbackRelayOrigin: fallbackRelayOriginRef.current }
       );
     },
-    [fallbackRelayOrigin, onReceiveComplete, stopCamera, stopControllers]
+    [stopCamera, stopControllers]
   );
 
   const handleScanImageFile = useCallback(
@@ -237,6 +242,28 @@ export function QrVideoShareModal({
     [mode, senderScanAnswerOpen, startReceivingFromScan, stopCamera]
   );
 
+  // Prevent PWA auto-reload from tearing down an active QR sharing or receiving session
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const win = window as Window & { __soraHasActiveQrShare?: boolean };
+    win.__soraHasActiveQrShare = Boolean(open);
+    if (!open) {
+      window.dispatchEvent(new Event('sora-qr-share-idle'));
+    }
+    return () => {
+      win.__soraHasActiveQrShare = false;
+      window.dispatchEvent(new Event('sora-qr-share-idle'));
+    };
+  }, [open]);
+
+  // Ensure any active camera/controller is cleanly stopped on unmount
+  useEffect(() => {
+    return () => {
+      stopCamera();
+      stopControllers();
+    };
+  }, [stopCamera, stopControllers]);
+
   // Close cleanly on Escape
   useEffect(() => {
     if (!open) return;
@@ -251,7 +278,7 @@ export function QrVideoShareModal({
 
   // Scan-first Sender session: ALWAYS start pairing room & show QR FIRST before displaying videos
   useEffect(() => {
-    if (!open || mode !== 'send' || availableEpisodes.length === 0) return;
+    if (!open || mode !== 'send' || !hasAvailableEpisodes) return;
     stopCamera();
     stopControllers();
     setQrDataUrl('');
@@ -263,13 +290,13 @@ export function QrVideoShareModal({
       (next) => {
         setProgress(next);
       },
-      { fallbackRelayOrigin }
+      { fallbackRelayOrigin: fallbackRelayOriginRef.current }
     );
 
     return () => {
       stopControllers();
     };
-  }, [open, mode, availableEpisodes.length, sessionNonce, fallbackRelayOrigin, stopCamera, stopControllers]);
+  }, [open, mode, hasAvailableEpisodes, sessionNonce, stopCamera, stopControllers]);
 
   // Generate QR image whenever sender (or P2P offline receiver confirmation) has a payload/code
   useEffect(() => {
@@ -510,13 +537,20 @@ export function QrVideoShareModal({
     });
   };
 
+  const allowBackdropClose =
+    progress?.stage === 'error' ||
+    (mode === 'send' && !hasAvailableEpisodes) ||
+    (mode === 'receive' && !progress);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label={mode === 'send' ? 'Share videos via QR code' : 'Scan QR code to receive videos'}
-      onClick={handleClose}
+      onClick={() => {
+        if (allowBackdropClose) handleClose();
+      }}
     >
       <div
         className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] shadow-2xl"

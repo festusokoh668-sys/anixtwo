@@ -1,5 +1,6 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
+import { isSubtitleContent, normalizeSubtitleToWebVtt } from './subtitleLogic';
 
 const DEFAULT_BROWSER_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -58,6 +59,35 @@ export function isPrivateOrReservedIp(ip: string): boolean {
 const SAFE_DNS_CACHE_TTL_MS = 60_000;
 const MAX_DNS_CACHE_ENTRIES = 256;
 const safeDnsCache = new Map<string, { addresses: string[]; expiresAt: number }>();
+
+const MANIFEST_CACHE_TTL_MS = 30_000;
+const MAX_MANIFEST_CACHE_ENTRIES = 80;
+const manifestProxyCache = new Map<string, { expiresAt: number; body: string }>();
+
+function getCachedManifest(key: string): string | null {
+  const entry = manifestProxyCache.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    manifestProxyCache.delete(key);
+    return null;
+  }
+  manifestProxyCache.delete(key);
+  manifestProxyCache.set(key, entry);
+  return entry.body;
+}
+
+function setCachedManifest(key: string, body: string): void {
+  if (!body || body.length > 512 * 1024) return;
+  if (manifestProxyCache.has(key)) {
+    manifestProxyCache.delete(key);
+  }
+  while (manifestProxyCache.size >= MAX_MANIFEST_CACHE_ENTRIES) {
+    const oldest = manifestProxyCache.keys().next().value;
+    if (oldest !== undefined) manifestProxyCache.delete(oldest);
+    else break;
+  }
+  manifestProxyCache.set(key, { expiresAt: Date.now() + MANIFEST_CACHE_TTL_MS, body });
+}
 
 export async function assertSafeRemoteUrl(rawUrl: string): Promise<URL> {
   let parsed: URL;
@@ -183,7 +213,7 @@ export function inferContentType(targetUrl: string, upstreamContentType: string)
   if (cleanUrl.endsWith('.ts')) return 'video/mp2t';
   if (cleanUrl.endsWith('.m4s') || cleanUrl.endsWith('.mp4')) return 'video/mp4';
   if (cleanUrl.endsWith('.vtt')) return 'text/vtt; charset=utf-8';
-  if (cleanUrl.endsWith('.srt')) return 'application/x-subrip; charset=utf-8';
+  if (cleanUrl.endsWith('.srt')) return 'text/vtt; charset=utf-8';
   if (cleanUrl.endsWith('.key')) return 'application/octet-stream';
   if (cleanUrl.endsWith('.aac')) return 'audio/aac';
   if (cleanUrl.endsWith('.webm')) return 'video/webm';
@@ -445,6 +475,27 @@ export async function fetchAndProxyStream(params: {
     };
   }
 
+  const manifestCacheKey =
+    params.kind !== 'image' && !params.rangeHeader
+      ? `${currentUrl.toString()}::ref=${referer}::audio=${params.preferredAudio || ''}`
+      : '';
+  if (manifestCacheKey) {
+    const cachedManifest = getCachedManifest(manifestCacheKey);
+    if (cachedManifest) {
+      return {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
+          'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
+          'Cache-Control': 'private, max-age=30',
+        },
+        manifestBody: cachedManifest,
+      };
+    }
+  }
+
   const requestHeaders: Record<string, string> = {
     'User-Agent': userAgent,
     Accept: params.kind === 'image' ? 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' : '*/*',
@@ -567,10 +618,11 @@ export async function fetchAndProxyStream(params: {
   }
 
   const cleanPath = finalUrl.split('?')[0].toLowerCase();
+  const lowerUpstreamType = upstreamContentType.toLowerCase();
   const urlIndicatesManifest =
     cleanPath.endsWith('.m3u8') ||
     cleanPath.endsWith('.m3u') ||
-    upstreamContentType.toLowerCase().includes('mpegurl');
+    lowerUpstreamType.includes('mpegurl');
 
   if (urlIndicatesManifest) {
     const manifestText = await response.text();
@@ -580,6 +632,9 @@ export async function fetchAndProxyStream(params: {
       referer || undefined,
       params.preferredAudio
     );
+    if (manifestCacheKey) {
+      setCachedManifest(manifestCacheKey, rewritten);
+    }
     return {
       status: 200,
       headers: {
@@ -593,9 +648,32 @@ export async function fetchAndProxyStream(params: {
     };
   }
 
+  const urlIndicatesSubtitle =
+    cleanPath.endsWith('.vtt') ||
+    cleanPath.endsWith('.srt') ||
+    lowerUpstreamType.includes('text/vtt') ||
+    lowerUpstreamType.includes('subrip') ||
+    lowerUpstreamType.includes('application/x-subrip');
+
+  if (urlIndicatesSubtitle && response.status !== 206 && !params.rangeHeader) {
+    const rawSubText = await response.text();
+    const normalizedVtt = normalizeSubtitleToWebVtt(rawSubText);
+    return {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/vtt; charset=utf-8',
+        'X-Content-Type-Options': 'nosniff',
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
+        'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
+        'Cache-Control': 'public, max-age=300',
+      },
+      manifestBody: normalizedVtt,
+    };
+  }
+
   // Inspect extensionless or non-media responses (including Transfer-Encoding: chunked where content-length is 0)
-  // via raw leading bytes so disguised #EXTM3U manifests are rewritten without buffering large binary files.
-  const lowerUpstreamType = upstreamContentType.toLowerCase();
+  // via raw leading bytes so disguised #EXTM3U manifests and subtitles are rewritten without buffering large binary files.
   const contentLengthHeader = Number(response.headers.get('content-length') || 0);
   const isPartialRangeResponse = response.status === 206 || Boolean(params.rangeHeader);
   const explicitlyVideoOrAudio =
@@ -629,6 +707,27 @@ export async function fetchAndProxyStream(params: {
           },
           manifestBody: rewritten,
         };
+      }
+      if (
+        !lowerUpstreamType ||
+        lowerUpstreamType.startsWith('text/') ||
+        lowerUpstreamType === 'application/octet-stream'
+      ) {
+        const textCandidate = new TextDecoder('utf-8').decode(rawBytes);
+        if (isSubtitleContent(textCandidate)) {
+          return {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/vtt; charset=utf-8',
+              'X-Content-Type-Options': 'nosniff',
+              'Access-Control-Allow-Origin': '*',
+              'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
+              'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
+              'Cache-Control': 'public, max-age=300',
+            },
+            manifestBody: normalizeSubtitleToWebVtt(textCandidate),
+          };
+        }
       }
       return {
         status: response.status,
@@ -712,6 +811,27 @@ export async function fetchAndProxyStream(params: {
     }
 
     if (streamDone) {
+      if (
+        !lowerUpstreamType ||
+        lowerUpstreamType.startsWith('text/') ||
+        lowerUpstreamType === 'application/octet-stream'
+      ) {
+        const textCandidate = new TextDecoder('utf-8').decode(headBytes);
+        if (isSubtitleContent(textCandidate)) {
+          return {
+            status: 200,
+            headers: {
+              'Content-Type': 'text/vtt; charset=utf-8',
+              'X-Content-Type-Options': 'nosniff',
+              'Access-Control-Allow-Origin': '*',
+              'Access-Control-Allow-Headers': 'Range, Content-Type, Accept',
+              'Access-Control-Expose-Headers': 'Content-Length, Content-Range',
+              'Cache-Control': 'public, max-age=300',
+            },
+            manifestBody: normalizeSubtitleToWebVtt(textCandidate),
+          };
+        }
+      }
       return {
         status: response.status,
         headers: {

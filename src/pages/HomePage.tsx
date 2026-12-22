@@ -1,14 +1,23 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import { useLibrary } from '../context/LibraryContext';
 import type { Anime } from '../types/anime';
 import {
+  buildHomeAllVideosList,
   getCatalogByDiscoverTab,
   getContinueWatchingItems,
   getPersonalizedRecommendations,
 } from '../utils/catalogLogic';
+import {
+  mapAniListMediaToAnime,
+  mergeAnimeSearchResults,
+  type AniListMediaResult,
+} from '../utils/anilistMapper';
+import { fetchAniListJson } from '../utils/anilistClientCache';
 import { HeroBanner } from '../components/HeroBanner';
 import { ContinueWatchingRail } from '../components/ContinueWatchingRail';
 import { HorizontalRail } from '../components/HorizontalRail';
+import { AnimePosterCard } from '../components/AnimePosterCard';
 
 interface HomePageProps {
   onNavigate: (path: string) => void;
@@ -21,8 +30,58 @@ export function HomePage({ onNavigate }: HomePageProps) {
     heroFeaturedAnime,
     watchHistory,
     watchlist,
+    deleteAnimeWatchHistory,
     fetchOrGetAnimeBySlug,
+    cacheExternalAnime,
   } = useLibrary();
+
+  const [liveDiscoverPage, setLiveDiscoverPage] = useState(1);
+  const [liveDiscoverVideos, setLiveDiscoverVideos] = useState<Anime[]>([]);
+  const [hasMoreLiveVideos, setHasMoreLiveVideos] = useState(false);
+  const [loadingLiveVideos, setLoadingLiveVideos] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    setLoadingLiveVideos(true);
+
+    const sp = new URLSearchParams({
+      type: 'ANIME',
+      discover: '1',
+      page: String(liveDiscoverPage),
+      perPage: '24',
+      sort: 'POPULARITY_DESC',
+    });
+
+    void fetchAniListJson<{
+      results?: AniListMediaResult[];
+      pageInfo?: { hasNextPage?: boolean };
+    }>(`/api/anilist/search?${sp.toString()}`, { signal: controller.signal })
+      .then((result) => {
+        if (!active || controller.signal.aborted || !result.ok || !result.data) return;
+        const mapped = (result.data.results || []).map(mapAniListMediaToAnime);
+        if (mapped.length > 0) {
+          cacheExternalAnime(mapped);
+          setLiveDiscoverVideos((prev) =>
+            liveDiscoverPage > 1 ? mergeAnimeSearchResults(prev, mapped) : mapped
+          );
+        }
+        setHasMoreLiveVideos(Boolean(result.data.pageInfo?.hasNextPage));
+      })
+      .catch(() => {
+        // Non-fatal fallback to curated catalog
+      })
+      .finally(() => {
+        if (active && !controller.signal.aborted) {
+          setLoadingLiveVideos(false);
+        }
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [liveDiscoverPage, cacheExternalAnime]);
 
   const attemptedAnimeHydrationRef = React.useRef<Set<string>>(new Set());
 
@@ -87,6 +146,10 @@ export function HomePage({ onNavigate }: HomePageProps) {
   const classicAnime = useMemo(() => getCatalogByDiscoverTab(catalog, 'classics'), [catalog]);
   const hiddenGems = useMemo(() => getCatalogByDiscoverTab(catalog, 'hidden_gems'), [catalog]);
   const dubbedAnime = useMemo(() => getCatalogByDiscoverTab(catalog, 'dubbed'), [catalog]);
+  const allVideos = useMemo(
+    () => buildHomeAllVideosList(catalog, liveDiscoverVideos),
+    [catalog, liveDiscoverVideos]
+  );
 
   return (
     <main className="min-h-screen bg-[#050706] overflow-x-clip">
@@ -96,7 +159,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
         onDetails={handleOpenDetails}
       />
 
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 space-y-4 sm:space-y-7 pt-3 sm:pt-5 pb-6">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 space-y-4 sm:space-y-7 pt-3 sm:pt-5 pb-20 lg:pb-10">
 
         {/* 1. Trending Anime */}
         <HorizontalRail
@@ -132,6 +195,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
         <ContinueWatchingRail
           items={continueWatching}
           onResume={(slug, episodeId) => onNavigate(`/watch/${slug}/${episodeId}`)}
+          onRemove={(animeId) => deleteAnimeWatchHistory(animeId)}
           onViewAll={() => onNavigate('/profile')}
         />
 
@@ -304,6 +368,61 @@ export function HomePage({ onNavigate }: HomePageProps) {
           onViewAll={() => onNavigate('/discover?tab=dubbed')}
           homepageMode
         />
+
+        {/* 22. All Videos */}
+        {allVideos.length > 0 && (
+          <section
+            aria-label="All Videos"
+            className="pt-3 sm:pt-4 border-t border-emerald-400/15 space-y-3 sm:space-y-4"
+          >
+            <div className="flex items-end justify-between gap-4">
+              <div className="min-w-0">
+                <h2 className="font-display text-lg sm:text-2xl font-semibold tracking-tight text-white truncate">
+                  All Videos{' '}
+                  <span className="text-xs sm:text-sm font-mono font-normal text-slate-400 ml-1">
+                    ({allVideos.length})
+                  </span>
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('/discover')}
+                className="text-xs sm:text-sm font-medium text-madder-400 hover:text-madder-300 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                View All
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2 sm:gap-3.5">
+              {allVideos.map((anime) => (
+                <AnimePosterCard
+                  key={anime.id}
+                  anime={anime}
+                  onOpenDetails={handleOpenDetails}
+                  onQuickPlay={handleQuickPlay}
+                  homepageMode
+                />
+              ))}
+            </div>
+
+            {hasMoreLiveVideos && (
+              <div className="flex justify-center pt-2">
+                <button
+                  type="button"
+                  disabled={loadingLiveVideos}
+                  onClick={() => setLiveDiscoverPage((p) => p + 1)}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#121B16] hover:bg-emerald-500/15 border border-emerald-400/25 hover:border-emerald-400/50 text-xs sm:text-sm font-semibold text-white disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  {loadingLiveVideos && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-madder-400" />
+                  )}
+                  <span>{loadingLiveVideos ? 'Loading more...' : 'Load More Videos'}</span>
+                </button>
+              </div>
+            )}
+          </section>
+        )}
       </div>
     </main>
   );

@@ -180,7 +180,7 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
         alt=""
         aria-hidden="true"
         referrerPolicy="no-referrer"
-        className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none"
+        className="absolute inset-0 w-full h-full object-cover opacity-30 pointer-events-none"
       />
       <div className="absolute inset-0 bg-gradient-to-t from-[#050706] via-[#050706]/75 to-[#050706]/60" />
 

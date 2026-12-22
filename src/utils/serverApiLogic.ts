@@ -536,3 +536,145 @@ export async function fetchAniListMediaById(params: {
   anilistInFlight.set(cacheKey, pending);
   return pending;
 }
+
+export async function fetchAniListRecommendations(params: {
+  id?: string | number;
+  type?: string;
+}): Promise<{ status: number; body: Record<string, unknown> }> {
+  const id = Number(params.id || 0);
+  const type = String(params.type || 'ANIME').toUpperCase() === 'MANGA' ? 'MANGA' : 'ANIME';
+  if (!Number.isInteger(id) || id <= 0) {
+    return { status: 400, body: { error: 'Valid media id is required.', results: [], recommendedIds: [] } };
+  }
+
+  const cacheKey = `recs:${type}:${id}`;
+  const cached = anilistCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { status: 200, body: cached.payload as Record<string, unknown> };
+  }
+
+  const query = `
+    query ($id: Int, $type: MediaType) {
+      Media(id: $id, type: $type) {
+        recommendations(sort: RATING_DESC, perPage: 24) {
+          nodes {
+            rating
+            mediaRecommendation {
+              id
+              type
+              format
+              countryOfOrigin
+              isAdult
+              title { english romaji native }
+              coverImage { extraLarge large }
+              bannerImage
+              trailer { id site }
+              description(asHtml: false)
+              genres
+              seasonYear
+              startDate { year }
+              episodes
+              nextAiringEpisode { episode }
+              chapters
+              duration
+              averageScore
+              popularity
+              status
+              studios(isMain: true) { nodes { name } }
+              staff(sort: RELEVANCE, perPage: 4) { edges { role node { name { full } } } }
+              relations {
+                edges {
+                  relationType
+                  node {
+                    id
+                    type
+                    countryOfOrigin
+                    title { english romaji }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  `;
+
+  const existingInFlight = anilistInFlight.get(cacheKey);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
+
+  const pending = (async (): Promise<{ status: number; body: Record<string, unknown> }> => {
+    try {
+      const response = await fetch(getAniListEndpoint(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ query, variables: { id, type } }),
+        signal: AbortSignal.timeout(9000),
+      });
+      if (!response.ok) {
+        return {
+          status: response.status === 429 ? 429 : 502,
+          body: {
+            error:
+              response.status === 429
+                ? 'Recommendations are temporarily busy. Please try again shortly.'
+                : 'Recommendations lookup failed.',
+            results: [],
+            recommendedIds: [],
+          },
+        };
+      }
+      const data = (await response.json()) as {
+        data?: {
+          Media?: {
+            recommendations?: {
+              nodes?: Array<{
+                rating?: number | null;
+                mediaRecommendation?: Record<string, unknown> | null;
+              }>;
+            };
+          };
+        };
+      };
+
+      const rawNodes = data?.data?.Media?.recommendations?.nodes || [];
+      const results: Record<string, unknown>[] = [];
+      const recommendedIds: number[] = [];
+
+      for (let i = 0; i < rawNodes.length; i += 1) {
+        const node = rawNodes[i];
+        const media = node?.mediaRecommendation;
+        if (!media) continue;
+        if (typeof node.rating === 'number' && node.rating < 0) continue;
+        if (media.isAdult === true) continue;
+        if (media.countryOfOrigin && media.countryOfOrigin !== 'JP') continue;
+        const genres = Array.isArray(media.genres) ? media.genres : [];
+        const hasHentai = genres.some(
+          (g) => typeof g === 'string' && g.trim().toLowerCase() === 'hentai'
+        );
+        if (hasHentai) continue;
+        const recId = Number(media.id || 0);
+        if (!Number.isInteger(recId) || recId <= 0) continue;
+        results.push(media);
+        recommendedIds.push(recId);
+      }
+
+      const payload = { results, recommendedIds };
+      setBoundedAniListCache(cacheKey, payload);
+      return { status: 200, body: payload };
+    } catch {
+      return {
+        status: 502,
+        body: { error: 'Unable to reach catalog service.', results: [], recommendedIds: [] },
+      };
+    } finally {
+      anilistInFlight.delete(cacheKey);
+    }
+  })();
+
+  anilistInFlight.set(cacheKey, pending);
+  return pending;
+}
+

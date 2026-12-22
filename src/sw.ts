@@ -62,6 +62,8 @@ import {
   runAdaptiveSegmentPool,
 } from './utils/adaptiveNetworkDownloader';
 import { fetchWithTimeout, settleAll } from './lib/portableFetch';
+import { normalizeSubtitleToWebVtt } from './utils/subtitleLogic';
+import { shouldSkipWaitingOnSwInstall } from './utils/appSessionLifecycle';
 
 interface PrecacheManifestItem {
   url: string;
@@ -144,7 +146,25 @@ interface SwGlobalScopeLike {
 
 declare const self: SwGlobalScopeLike;
 
-void self.skipWaiting();
+self.addEventListener('install', (rawEvent) => {
+  const event = rawEvent as ExtendableEventLike;
+  event.waitUntil(
+    (async () => {
+      try {
+        const controlledClients = await self.clients.matchAll({
+          type: 'window',
+          includeUncontrolled: false,
+        });
+        if (shouldSkipWaitingOnSwInstall(controlledClients.length)) {
+          await self.skipWaiting();
+        }
+      } catch {
+        // Non-fatal; allow natural waiting->activate lifecycle
+      }
+    })()
+  );
+});
+
 clientsClaim();
 cleanupOutdatedCaches();
 
@@ -609,9 +629,9 @@ async function downloadEpisodeDirectInSw(
   if (plan.subtitles.length > 0) {
     const subResults = await settleAll(
       plan.subtitles.map(async (sub) => {
-        const r = await fetchWithTimeout(sub.url, { timeoutMs: 2500 });
+        const r = await fetchWithTimeout(sub.url, { timeoutMs: 10_000 });
         if (!r.ok) return null;
-        const vttText = await r.text();
+        const vttText = normalizeSubtitleToWebVtt(await r.text());
         if (!vttText.trim()) return null;
         return { lang: sub.lang, vttText };
       })
@@ -1353,7 +1373,7 @@ async function persistPartialOrFullBackgroundFetch(
         if (!response || !response.ok) continue;
 
         if (slot.slotType === 'subtitle') {
-          const vttText = await response.text();
+          const vttText = normalizeSubtitleToWebVtt(await response.text());
           if (vttText.trim() && slot.lang) {
             subtitles.push({ lang: slot.lang, vttText });
           }
@@ -1545,6 +1565,10 @@ self.addEventListener('message', (rawEvent) => {
     jobs?: PersistedDownloadJob[];
   } | null;
   const sourceId = event.source?.id;
+  if (data?.type === 'SKIP_WAITING') {
+    event.waitUntil(self.skipWaiting());
+    return;
+  }
   if (data?.type === 'SW_CLIENT_VISIBLE' && sourceId) {
     unmarkClientAsClosing(sourceId);
     return;
