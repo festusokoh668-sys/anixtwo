@@ -44,7 +44,7 @@ export function MangaPosterCard({
         compact ? 'w-[104px] sm:w-[152px] lg:w-[172px]' : 'w-full'
       }`}
     >
-      <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#121B16] border border-emerald-400/15 shadow-lg transition-transform duration-200 lg:group-hover:-translate-y-1 lg:group-hover:border-madder-500/40">
+      <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#0B1C16] border border-white/[0.08] shadow-md transition-all duration-200 lg:group-hover:-translate-y-0.5 lg:group-hover:border-white/[0.22] lg:group-hover:shadow-xl">
         {!imgError && imgSrc ? (
           <img
             src={imgSrc}
@@ -57,12 +57,12 @@ export function MangaPosterCard({
                 setImgError(true);
               }
             }}
-            className="w-full h-full object-cover transition-transform duration-300 lg:group-hover:scale-[1.06]"
+            className="w-full h-full object-cover transition-transform duration-300 lg:group-hover:scale-[1.04]"
           />
         ) : (
-          <div className="w-full h-full bg-gradient-to-br from-[#121B16] via-[#121B16] to-[#0A0F0D] flex flex-col items-center justify-center p-4 text-center">
-            <span className="font-display text-sm font-semibold text-slate-200">{manga.title}</span>
-            <span className="text-xs text-slate-400 mt-1">{manga.author}</span>
+          <div className="w-full h-full bg-gradient-to-br from-[#122D23] to-[#0A1A14] flex flex-col items-center justify-center p-4 text-center">
+            <span className="font-display text-sm font-semibold text-[#F2FAF6]">{manga.title}</span>
+            <span className="text-xs text-[#98B5A8] mt-1">{manga.author}</span>
           </div>
         )}
 
@@ -129,7 +129,7 @@ export function MangaPosterCard({
         </div>
 
         {/* Desktop Hover Overlay */}
-        <div className="hidden lg:flex flex-col justify-end absolute inset-0 bg-gradient-to-t from-[#050706] via-[#050706]/90 to-[#050706]/40 p-3.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200 z-20 pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto">
+        <div className="hidden lg:flex flex-col justify-end absolute inset-0 bg-gradient-to-t from-[#07130F] via-[#07130F]/90 to-[#050E0B]/35 p-3.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200 z-20 pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto">
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-300">
               <span className="text-amber-300 font-semibold inline-flex items-center gap-1">
@@ -199,13 +199,13 @@ export function MangaPosterCard({
         <button
           type="button"
           onClick={() => onOpenDetails(manga)}
-          className="text-left w-full font-display text-xs sm:text-[15px] font-semibold text-white hover:text-madder-300 transition-colors line-clamp-1"
+          className="text-left w-full font-display text-xs sm:text-[14px] font-semibold text-[#F2FAF6] hover:text-madder-300 transition-colors line-clamp-1"
         >
           {manga.title}
         </button>
-        <div className="flex items-center justify-between text-[10px] sm:text-xs text-slate-400 font-mono tabular-nums">
+        <div className="flex items-center justify-between text-[10px] sm:text-xs text-[#98B5A8] font-mono tabular-nums">
           <span className="truncate">{manga.author}</span>
-          <span className="shrink-0 text-slate-500">{formatReadCount(manga.readCount)} reads</span>
+          <span className="shrink-0 text-[#6B7280]">{formatReadCount(manga.readCount)} reads</span>
         </div>
       </div>
     </article>

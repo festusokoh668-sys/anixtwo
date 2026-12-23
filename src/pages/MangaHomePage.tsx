@@ -1,8 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Flame,
-  Info,
   Layers,
   Loader2,
   Search,
@@ -11,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useManga } from '../context/MangaContext';
 import { MangaPosterCard } from '../components/MangaPosterCard';
-import { MediaCategorySwitcher } from '../components/MediaCategorySwitcher';
+import { MediaHeroSlideshow, type MediaSlideItem } from '../components/MediaHeroSlideshow';
 import { MANGA_GENRES } from '../data/mangaCatalog';
 import type { Manga, MangaBrowseFilters, MangaDemographic, MangaPublicationStatus } from '../types/manga';
 import {
@@ -33,22 +32,34 @@ interface MangaHomePageProps {
 export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
   const { mangaCatalog, allKnownManga, featuredManga, readingProgress, cacheExternalManga } =
     useManga();
-  const [heroIndex, setHeroIndex] = useState(0);
-  const heroTouchStartX = useRef<number | null>(null);
   const [filters, setFilters] = useState<MangaBrowseFilters>(DEFAULT_MANGA_FILTERS);
   const [liveMangaResults, setLiveMangaResults] = useState<Manga[]>([]);
   const [loadingLiveManga, setLoadingLiveManga] = useState(false);
 
-  const activeHero = featuredManga[heroIndex] || mangaCatalog[0];
-  const [heroImgSrc, setHeroImgSrc] = useState(
-    activeHero ? activeHero.bannerImage || activeHero.coverImage : ''
+  const heroSourceManga = useMemo(
+    () => (featuredManga.length > 0 ? featuredManga : mangaCatalog.slice(0, 6)),
+    [featuredManga, mangaCatalog]
   );
 
-  useEffect(() => {
-    if (activeHero) {
-      setHeroImgSrc(activeHero.bannerImage || activeHero.coverImage);
-    }
-  }, [activeHero]);
+  const heroSlides = useMemo<MediaSlideItem[]>(
+    () =>
+      heroSourceManga.map((m) => ({
+        id: m.id,
+        slug: m.slug,
+        title: m.title,
+        coverImage: m.bannerImage || m.coverImage,
+        posterImage: m.coverImage,
+        fallbackCoverImage: m.fallbackBannerImage || m.fallbackCoverImage,
+        fallbackPosterImage: m.fallbackCoverImage,
+        summaryText:
+          m.totalChapters > 0
+            ? `${m.totalChapters} Chapters`
+            : m.publicationStatus,
+        genres: m.genres,
+        linkedAnimeSlug: m.linkedAnimeSlug,
+      })),
+    [heroSourceManga]
+  );
 
   const continueReadingItems = useMemo(() => {
     return [...readingProgress]
@@ -166,135 +177,34 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
   };
 
   return (
-    <div className="min-h-screen bg-[#050706] text-slate-100 pb-20">
-      {/* Hero Featured Manga Banner */}
-      {!hasActiveFilters && activeHero && (
-        <section
-          className="relative w-full aspect-[16/9] sm:aspect-[21/9] lg:aspect-[24/9] max-h-[640px] overflow-hidden bg-[#0A0F0D]"
-          onTouchStart={(e) => {
-            heroTouchStartX.current = e.touches[0]?.clientX ?? null;
-          }}
-          onTouchEnd={(e) => {
-            if (heroTouchStartX.current === null || featuredManga.length <= 1) return;
-            const delta =
-              (e.changedTouches[0]?.clientX ?? heroTouchStartX.current) - heroTouchStartX.current;
-            heroTouchStartX.current = null;
-            if (Math.abs(delta) > 40) {
-              setHeroIndex((prev) =>
-                delta < 0
-                  ? (prev + 1) % featuredManga.length
-                  : (prev - 1 + featuredManga.length) % featuredManga.length
-              );
+    <div className="min-h-screen bg-transparent text-slate-100 pb-20">
+      {/* Trending Manga Slideshow */}
+      {!hasActiveFilters && heroSlides.length > 0 && (
+        <MediaHeroSlideshow
+          items={heroSlides}
+          mediaKind="manga"
+          storageKey="twintails_manga_hero_last_start_idx"
+          ariaLabel="Trending manga slideshow"
+          slideListLabel="Trending manga slides"
+          onOpen={(slide) => onNavigate(`/manga/${slide.slug}`)}
+          onPrimaryAction={(slide) => {
+            const match = heroSourceManga.find((m) => m.id === slide.id || m.slug === slide.slug);
+            if (match) {
+              quickReadManga(match);
+            } else {
+              onNavigate(`/manga/${slide.slug}`);
             }
           }}
-        >
-          <div className="absolute inset-0">
-            <img
-              src={heroImgSrc || activeHero.bannerImage || activeHero.coverImage}
-              alt={activeHero.title}
-              referrerPolicy="no-referrer"
-              onError={() => {
-                const fallback =
-                  activeHero.fallbackBannerImage || activeHero.fallbackCoverImage || activeHero.coverImage;
-                if (fallback && heroImgSrc !== fallback) {
-                  setHeroImgSrc(fallback);
-                }
-              }}
-              className="w-full h-full object-cover object-center filter brightness-[0.88] transition-transform duration-700 hover:scale-105"
-            />
-            {/* Film gradient overlays */}
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-[#050706] via-black/30 to-transparent" />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/75 via-black/25 to-transparent w-full lg:w-3/4" />
-          </div>
-
-          <div className="relative h-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col justify-end pb-8 sm:pb-12 z-10">
-            <div className="max-w-2xl space-y-3.5">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-                <span className="p-0 bg-transparent border-0 font-bold text-xs tracking-wider uppercase text-madder-400 flex items-center gap-1.5">
-                  <Flame className="w-3.5 h-3.5" />
-                  Featured Manga
-                </span>
-                <span className="p-0 bg-transparent border-0 text-xs font-mono font-semibold text-slate-200">
-                  {activeHero.demographic}
-                </span>
-                <span className="inline-flex items-center gap-1 p-0 bg-transparent border-0 text-xs font-mono font-semibold text-amber-300">
-                  <Star className="w-3.5 h-3.5 fill-current" />
-                  {activeHero.communityRating.toFixed(1)}
-                </span>
-                <span className="text-xs text-slate-300 font-mono">
-                  {activeHero.totalChapters} Chapters · {activeHero.publicationStatus}
-                </span>
-              </div>
-
-              <h1 className="text-2xl sm:text-4xl lg:text-5xl font-display font-extrabold tracking-tight text-white drop-shadow-md">
-                {activeHero.title}
-              </h1>
-
-              {activeHero.alternativeTitle && (
-                <p className="text-xs sm:text-sm text-madder-300 font-serif italic line-clamp-1">
-                  {activeHero.alternativeTitle} · Story & Art by {activeHero.author}
-                </p>
-              )}
-
-              <p className="text-xs sm:text-sm text-slate-200/90 leading-relaxed line-clamp-2 sm:line-clamp-3 max-w-xl">
-                {activeHero.synopsis}
-              </p>
-
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-                <button
-                  type="button"
-                  onClick={() => quickReadManga(activeHero)}
-                  className="inline-flex items-center gap-2 p-0 bg-transparent border-0 text-sm font-semibold text-madder-400 hover:text-madder-300 transition-colors cursor-pointer"
-                >
-                  <BookOpen className="w-4 h-4" />
-                  <span>Start Reading</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => openMangaDetails(activeHero)}
-                  className="inline-flex items-center gap-2 p-0 bg-transparent border-0 text-sm font-semibold text-white hover:text-madder-300 transition-colors cursor-pointer"
-                >
-                  <Info className="w-4 h-4" />
-                  <span>Manga Details</span>
-                </button>
-
-                {activeHero.linkedAnimeSlug && (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate(`/anime/${activeHero.linkedAnimeSlug}`)}
-                    className="inline-flex items-center gap-2 p-0 bg-transparent border-0 text-sm font-semibold text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
-                  >
-                    <span>Watch Anime Adaptation</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Slide Dots */}
-            <div className="absolute right-4 sm:right-8 bottom-8 flex items-center gap-1.5 px-2 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-              {featuredManga.map((_, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => setHeroIndex(i)}
-                  aria-label={`Go to slide ${i + 1}`}
-                  className={`h-1.5 rounded-full transition-all ${
-                    i === heroIndex ? 'w-6 bg-madder-500' : 'w-1.5 bg-white/30 hover:bg-white/60'
-                  }`}
-                />
-              ))}
-            </div>
-          </div>
-        </section>
+          onWatchAnime={(animeSlug) => onNavigate(`/anime/${animeSlug}`)}
+        />
       )}
 
       {/* Main Container */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 space-y-8">
-        {/* Unified Content Switcher: Anime · Manga · Novels */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <MediaCategorySwitcher active="manga" onNavigate={onNavigate} />
-        </div>
+      <div
+        className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8 ${
+          !hasActiveFilters && heroSlides.length > 0 ? 'pt-5' : 'pt-16 sm:pt-20'
+        }`}
+      >
 
         {/* Section Heading & Filter Bar */}
         <div className="space-y-4">
@@ -302,7 +212,7 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
             <div>
               <h2 className="text-2xl sm:text-3xl font-display font-bold text-white flex items-center gap-2.5">
                 <BookOpen className="w-7 h-7 text-madder-400" />
-                <span>Japanese Manga Library</span>
+                <span>Manga</span>
               </h2>
             </div>
 
@@ -313,7 +223,7 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
                 type="text"
                 value={filters.query}
                 onChange={(e) => setFilters((prev) => ({ ...prev, query: e.target.value }))}
-                placeholder="Search manga or mangaka..."
+                placeholder="Search manga..."
                 className="w-full pl-6 pr-6 py-1.5 rounded-none bg-transparent border-0 text-sm text-white placeholder-slate-400 focus:outline-none"
               />
               {filters.query && (
@@ -344,7 +254,7 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
                       : 'border-transparent text-slate-300 hover:text-white'
                   }`}
                 >
-                  {demo === 'all' ? 'All Demographics' : demo}
+                  {demo === 'all' ? 'All' : demo}
                 </button>
               ))}
             </div>
@@ -361,10 +271,10 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
               aria-label="Publication status"
               className="px-0 py-1 rounded-none bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer"
             >
-              <option value="all" className="bg-[#0A0F0D]">All Status</option>
-              <option value="Ongoing" className="bg-[#0A0F0D]">Ongoing</option>
-              <option value="Completed" className="bg-[#0A0F0D]">Completed</option>
-              <option value="Hiatus" className="bg-[#0A0F0D]">On Hiatus</option>
+              <option value="all" className="bg-[#0B1C16]">All Status</option>
+              <option value="Ongoing" className="bg-[#0B1C16]">Ongoing</option>
+              <option value="Completed" className="bg-[#0B1C16]">Completed</option>
+              <option value="Hiatus" className="bg-[#0B1C16]">Hiatus</option>
             </select>
 
             {/* Sort Selector */}
@@ -379,11 +289,11 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
               aria-label="Sort manga"
               className="px-0 py-1 rounded-none bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer"
             >
-              <option value="popular" className="bg-[#0A0F0D]">Most Popular</option>
-              <option value="rating" className="bg-[#0A0F0D]">Top Rated</option>
-              <option value="most_read" className="bg-[#0A0F0D]">Most Read</option>
-              <option value="latest" className="bg-[#0A0F0D]">Latest Releases</option>
-              <option value="alphabetical" className="bg-[#0A0F0D]">A to Z</option>
+              <option value="popular" className="bg-[#0B1C16]">Popular</option>
+              <option value="rating" className="bg-[#0B1C16]">Top Rated</option>
+              <option value="most_read" className="bg-[#0B1C16]">Most Read</option>
+              <option value="latest" className="bg-[#0B1C16]">Latest</option>
+              <option value="alphabetical" className="bg-[#0B1C16]">A–Z</option>
             </select>
 
             {/* Genre Links */}
@@ -411,7 +321,7 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
                 className="inline-flex items-center gap-1 p-0 bg-transparent border-0 text-amber-400 hover:text-amber-300 text-xs font-semibold transition-colors ml-auto cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
-                <span>Reset Filters</span>
+                <span>Reset</span>
               </button>
             )}
           </div>
@@ -421,11 +331,11 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
         {hasActiveFilters ? (
           <section className="space-y-4">
             <div className="flex items-center justify-between text-xs text-slate-400 font-mono">
-              <span>Found {filteredMangaList.length} matching Japanese manga</span>
+              <span>{filteredMangaList.length} results</span>
               {loadingLiveManga && (
                 <span className="inline-flex items-center gap-1.5 text-madder-300">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Searching our manga library...</span>
+                  <span>Searching...</span>
                 </span>
               )}
             </div>
@@ -433,20 +343,20 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
             {filteredMangaList.length === 0 && !loadingLiveManga ? (
               <div className="py-16 text-center space-y-3">
                 <BookOpen className="w-12 h-12 text-slate-500 mx-auto" />
-                <h3 className="text-lg font-semibold text-slate-300">No manga match your filters</h3>
+                <h3 className="text-lg font-semibold text-slate-300">No results</h3>
                 <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                  Try adjusting the query, selecting a different genre, or resetting filters.
+                  Try another query or reset filters.
                 </p>
                 <button
                   type="button"
                   onClick={clearFilters}
                   className="p-0 bg-transparent border-0 text-xs font-semibold text-madder-400 hover:text-madder-300 transition-colors cursor-pointer"
                 >
-                  Clear all filters
+                  Reset Filters
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
                 {filteredMangaList.map((manga) => (
                   <MangaPosterCard
                     key={manga.id}
@@ -469,7 +379,6 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
                     <BookOpen className="w-5 h-5 text-madder-400" />
                     <span>Continue Reading</span>
                   </h3>
-                  <span className="text-xs text-slate-400 font-mono">Pick up where you left off</span>
                 </div>
                 <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-3 pt-1 scrollbar-none">
                   {continueReadingItems.map(({ prog, manga }) => {
@@ -484,7 +393,7 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
                         onClick={() => onNavigate(`/read/${manga.slug}/${prog.chapterId}`)}
                         className="group w-40 sm:w-56 shrink-0 text-left bg-transparent border-0 p-0 cursor-pointer"
                       >
-                        <div className="relative aspect-[16/10] rounded-lg bg-[#121B16] overflow-hidden">
+                        <div className="relative aspect-[16/10] rounded-lg bg-[#0F261E] overflow-hidden">
                           <img
                             src={manga.bannerImage || manga.coverImage}
                             alt={manga.title}
@@ -524,9 +433,8 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
               <div className="flex items-center justify-between">
                 <h3 className="text-xl font-display font-bold text-white flex items-center gap-2">
                   <Flame className="w-5 h-5 text-amber-400" />
-                  <span>Trending Manga</span>
+                  <span>Trending</span>
                 </h3>
-                <span className="text-xs text-slate-400 font-mono">Popular this week</span>
               </div>
               <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-3 pt-1 scrollbar-none">
                 {trendingList.map((m) => (
@@ -546,9 +454,8 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
               <div className="flex items-center justify-between">
                 <h3 className="text-xl font-display font-bold text-white flex items-center gap-2">
                   <Layers className="w-5 h-5 text-madder-400" />
-                  <span>Most Read Series</span>
+                  <span>Most Read</span>
                 </h3>
-                <span className="text-xs text-slate-400 font-mono">Millions of page turns</span>
               </div>
               <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-3 pt-1 scrollbar-none">
                 {mostReadList.map((m) => (
@@ -567,9 +474,8 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
             <section className="space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-xl font-display font-bold text-white flex items-center gap-2">
-                  <span>Latest Chapters & Simulpub</span>
+                  <span>Latest Chapters</span>
                 </h3>
-                <span className="text-xs text-slate-400 font-mono">Newly serialized updates</span>
               </div>
               <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-3 pt-1 scrollbar-none">
                 {latestList.map((m) => (
@@ -589,9 +495,8 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
               <div className="flex items-center justify-between">
                 <h3 className="text-xl font-display font-bold text-white flex items-center gap-2">
                   <BookOpen className="w-5 h-5 text-madder-400" />
-                  <span>Ongoing Epics</span>
+                  <span>Ongoing</span>
                 </h3>
-                <span className="text-xs text-slate-400 font-mono">Active serialization</span>
               </div>
               <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-3 pt-1 scrollbar-none">
                 {ongoingList.map((m) => (
@@ -611,9 +516,8 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
               <div className="flex items-center justify-between">
                 <h3 className="text-xl font-display font-bold text-white flex items-center gap-2">
                   <Star className="w-5 h-5 text-amber-400" />
-                  <span>Completed Masterpieces</span>
+                  <span>Completed</span>
                 </h3>
-                <span className="text-xs text-slate-400 font-mono">Binge-read from start to finish</span>
               </div>
               <div className="flex gap-3 sm:gap-4 overflow-x-auto pb-3 pt-1 scrollbar-none">
                 {completedList.map((m) => (

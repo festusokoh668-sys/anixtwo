@@ -703,3 +703,53 @@ test('buildHomeAllVideosList returns all catalog videos sorted and deduplicates 
   );
 });
 
+test('filterAndSortAnime and getSearchSuggestions handle mobile smart quotes, NBSP, punctuation-stripped, and token queries', () => {
+  const mobileCatalog: Anime[] = [
+    {
+      ...sampleCatalog[0],
+      id: 'hells-paradise',
+      slug: 'hells-paradise',
+      title: "Hell's Paradise",
+      alternativeTitle: 'Jigokuraku',
+      genres: ['Action', 'Adventure'],
+      studio: 'MAPPA',
+    },
+    {
+      ...sampleCatalog[0],
+      id: 're-zero',
+      slug: 're-zero',
+      title: 'Re:ZERO -Starting Life in Another World-',
+      alternativeTitle: 'Re:Zero kara Hajimeru Isekai Seikatsu',
+      genres: ['Drama', 'Fantasy'],
+      studio: 'White Fox',
+    },
+  ];
+
+  // Smart apostrophe & NBSP
+  assert.deepEqual(
+    filterAndSortAnime(mobileCatalog, {
+      ...DEFAULT_BROWSE_FILTERS,
+      query: 'Hell\u2019s\u00A0Paradise',
+    }).map((a) => a.id),
+    ['hells-paradise']
+  );
+
+  // Missing punctuation
+  assert.deepEqual(
+    getSearchSuggestions(mobileCatalog, 'hells paradise').map((a) => a.id),
+    ['hells-paradise']
+  );
+
+  // Compact / missing colon + multi-token
+  assert.deepEqual(
+    filterAndSortAnime(mobileCatalog, {
+      ...DEFAULT_BROWSE_FILTERS,
+      query: 're zero',
+    }).map((a) => a.id),
+    ['re-zero']
+  );
+  assert.deepEqual(
+    getSearchSuggestions(mobileCatalog, 'rezero').map((a) => a.id),
+    ['re-zero']
+  );
+});

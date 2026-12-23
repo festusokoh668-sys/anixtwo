@@ -55,9 +55,39 @@ import {
 } from '../utils/dailyAllowanceLogic';
 import { ContinueWatchingRail } from '../components/ContinueWatchingRail';
 import { HorizontalRail } from '../components/HorizontalRail';
+import { MyListPage } from './MyListPage';
+
+export type ProfileSection =
+  | 'overview'
+  | 'watchlist'
+  | 'membership'
+  | 'history'
+  | 'downloads'
+  | 'reviews'
+  | 'settings';
 
 interface ProfilePageProps {
   onNavigate: (path: string) => void;
+  initialSection?: ProfileSection;
+  initialSearch?: string;
+}
+
+function resolveProfileSection(
+  initialSection?: ProfileSection,
+  searchStr?: string
+): ProfileSection {
+  if (initialSection) return initialSection;
+  const params = new URLSearchParams(
+    searchStr !== undefined ? searchStr : typeof window !== 'undefined' ? window.location.search : ''
+  );
+  const sec = params.get('section');
+  if (sec === 'watchlist' || sec === 'mylist') return 'watchlist';
+  if (sec === 'membership') return 'membership';
+  if (sec === 'settings' || sec === 'storage') return 'settings';
+  if (sec === 'history') return 'history';
+  if (sec === 'downloads') return 'downloads';
+  if (sec === 'reviews') return 'reviews';
+  return 'overview';
 }
 
 async function compressImageToDataUrl(file: File): Promise<string> {
@@ -76,7 +106,7 @@ async function compressImageToDataUrl(file: File): Promise<string> {
   return canvas.toDataURL('image/jpeg', 0.8);
 }
 
-export function ProfilePage({ onNavigate }: ProfilePageProps) {
+export function ProfilePage({ onNavigate, initialSection, initialSearch }: ProfilePageProps) {
   const {
     firebaseUser,
     profile,
@@ -140,18 +170,18 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
   const [clearingDownloads, setClearingDownloads] = useState(false);
   const [deletingDownloadKey, setDeletingDownloadKey] = useState<string | null>(null);
   const [userReviews, setUserReviews] = useState<AnimeReview[]>([]);
-  const [activeSection, setActiveSection] = useState<
-    'overview' | 'membership' | 'history' | 'downloads' | 'reviews' | 'settings'
-  >(() => {
-    const params = new URLSearchParams(window.location.search);
-    const sec = params.get('section');
-    if (sec === 'membership') return 'membership';
-    if (sec === 'settings' || sec === 'storage') return 'settings';
-    if (sec === 'history') return 'history';
-    if (sec === 'downloads') return 'downloads';
-    if (sec === 'reviews') return 'reviews';
-    return 'overview';
-  });
+  const [activeSection, setActiveSection] = useState<ProfileSection>(() =>
+    resolveProfileSection(initialSection, initialSearch)
+  );
+
+  useEffect(() => {
+    const hasExplicitSection = Boolean(
+      initialSection || new URLSearchParams(initialSearch || '').get('section')
+    );
+    if (hasExplicitSection) {
+      setActiveSection(resolveProfileSection(initialSection, initialSearch));
+    }
+  }, [initialSection, initialSearch]);
 
   // Student Verification form state
   const [studentFullName, setStudentFullName] = useState('');
@@ -383,12 +413,12 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
       });
       notify(
         'success',
-        'Jaystarbliss Studios Student Verification request submitted for admin review.'
+        'Student request submitted.'
       );
     } catch (err) {
       notify(
         'error',
-        err instanceof Error ? err.message : 'Could not submit verification request.'
+        err instanceof Error ? err.message : 'Request failed.'
       );
     } finally {
       setSubmittingStudentReq(false);
@@ -446,7 +476,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
       setPremiumNote('');
       notify(
         'success',
-        json.message || 'Premium membership application recorded.'
+        json.message || 'Application submitted.'
       );
 
       if (json.checkoutUrl) {
@@ -455,7 +485,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
     } catch (err) {
       notify(
         'error',
-        err instanceof Error ? err.message : 'Could not submit Premium application.'
+        err instanceof Error ? err.message : 'Application failed.'
       );
     } finally {
       setSubmittingPremium(false);
@@ -464,12 +494,12 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
 
   if (!loading && !firebaseUser) {
     return (
-      <main className="min-h-screen bg-[#050706] pt-28 pb-24 px-4">
+      <main className="min-h-screen bg-transparent pt-28 pb-24 px-4">
         <div className="max-w-xl mx-auto py-8 text-center space-y-6">
           <div className="space-y-3">
-            <h1 className="font-display text-2xl font-bold text-white">Member Profile</h1>
+            <h1 className="font-display text-2xl font-bold text-white">Profile</h1>
             <p className="text-sm text-slate-400">
-              Sign in to sync Continue Watching across devices, unlock personalized anime recommendations, manage your Watchlist, and customize your account.
+              Sign in to sync watchlist and progress.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-5 pt-1">
               <button
@@ -482,7 +512,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               <button
                 type="button"
                 onClick={() => onNavigate('/register')}
-                className="px-5 py-2.5 rounded-lg border border-emerald-400/25 bg-[#0A0F0D] hover:bg-[#121B16] text-sm font-medium text-white cursor-pointer transition-colors"
+                className="px-5 py-2.5 rounded-lg border border-white/[0.1] bg-[#0B1C16] hover:bg-[#0F261E] text-sm font-medium text-white cursor-pointer transition-colors"
               >
                 Create Account
               </button>
@@ -496,11 +526,11 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
             onOpenDownloads={() => onNavigate('/downloads')}
           />
 
-          <section className="rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] p-5 text-left flex items-center justify-between gap-4">
+          <section className="rounded-2xl border border-white/[0.08] bg-[#0B1C16] p-5 text-left flex items-center justify-between gap-4">
             <div className="min-w-0 space-y-1">
-              <h2 className="font-display text-base font-semibold text-white">Share Sora Two</h2>
+              <h2 className="font-display text-base font-semibold text-white">Share</h2>
               <p className="text-xs text-slate-400">
-                Invite friends to stream anime, read manga, and explore novels on Sora Two.
+                Invite friends to Sora Two.
               </p>
             </div>
             <button
@@ -509,7 +539,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               className="inline-flex items-center gap-2 rounded-xl bg-madder-600 hover:bg-madder-500 px-4 py-2.5 text-xs font-semibold text-white shrink-0 border-0 cursor-pointer transition-colors"
             >
               <Share2 className="w-4 h-4" />
-              <span>Share App</span>
+              <span>Share</span>
             </button>
           </section>
         </div>
@@ -517,7 +547,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
         <ShareAppModal
           open={shareModalOpen}
           onClose={() => setShareModalOpen(false)}
-          onCopied={() => notify('success', 'Sora Two link copied to clipboard.')}
+          onCopied={() => notify('success', 'Link copied.')}
         />
       </main>
     );
@@ -573,10 +603,10 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
   };
 
   return (
-    <main className="min-h-screen bg-[#050706] pt-20 sm:pt-24 pb-20 lg:pb-16">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 space-y-8">
+    <main className="min-h-screen bg-transparent pt-16 sm:pt-20 pb-20 lg:pb-12">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 space-y-5 sm:space-y-6">
         {/* Profile Header */}
-        <section className="py-4 border-b border-emerald-400/15 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+        <section className="py-3 border-b border-white/[0.08] flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div className="flex items-center gap-5">
             <div className="relative">
               {photoURL ? (
@@ -611,12 +641,12 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-                  {profile?.displayName || 'Sora Two Member'}
+                  {profile?.displayName || 'Member'}
                 </h1>
                 {isVerifiedStudent && (
                   <span
-                    title="Verified Jaystarbliss Studios Student · Unlimited Access"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-300"
+                    title="Verified Student"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.14] bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-300"
                   >
                     <BrandLogo size={18} />
                     <span>Student</span>
@@ -624,22 +654,22 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                 )}
                 {canAccessAdminConsole && (
                   <span className="text-[11px] font-semibold text-madder-400">
-                    Administrator · Unlimited Episodes
+                    Admin
                   </span>
                 )}
                 {!canAccessAdminConsole && !isVerifiedStudent && studentVerificationStatus === 'pending' && (
                   <span className="text-[11px] font-semibold text-amber-400">
-                    Student Access Pending
+                    Pending
                   </span>
                 )}
                 {!canAccessAdminConsole && !isVerifiedStudent && studentVerificationStatus !== 'pending' && (
                   <span className="text-[11px] font-medium text-slate-400">
-                    Sora Two Member
+                    Member
                   </span>
                 )}
               </div>
               <p className="text-xs sm:text-sm text-slate-400">
-                {firebaseUser?.email} · Member since{' '}
+                {firebaseUser?.email} · Joined{' '}
                 <span className="font-mono">
                   {new Date(profile?.createdAt || Date.now()).toLocaleDateString()}
                 </span>
@@ -652,10 +682,10 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
             <button
               type="button"
               onClick={() => setShareModalOpen(true)}
-              className="inline-flex items-center gap-2 rounded-lg border border-emerald-400/25 bg-[#0A0F0D] hover:bg-[#121B16] px-3.5 py-2 text-xs sm:text-sm font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-lg border border-white/[0.1] bg-[#0B1C16] hover:bg-[#0F261E] px-3.5 py-2 text-xs sm:text-sm font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
             >
               <Share2 className="w-4 h-4 text-madder-400" />
-              <span>Share App</span>
+              <span>Share</span>
             </button>
             <button
               type="button"
@@ -664,7 +694,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
             >
               <BrandLogo size={20} />
               <span>
-                {isVerifiedStudent ? 'Student Premium Active' : 'Become a Premium Member'}
+                {isVerifiedStudent ? 'Student Active' : 'Premium'}
               </span>
             </button>
             {firebaseUser && isPrimaryAdminEmail(firebaseUser.email) && !firebaseUser.emailVerified && canAccessAdminConsole && (
@@ -673,14 +703,14 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                 onClick={async () => {
                   try {
                     await sendVerificationEmail();
-                    notify('success', 'Verification email sent. Verify your email or sign in with Google to activate admin access.');
+                    notify('success', 'Verification email sent.');
                   } catch (err) {
-                    notify('error', err instanceof Error ? err.message : 'Could not send verification email.');
+                    notify('error', err instanceof Error ? err.message : 'Failed to send email.');
                   }
                 }}
                 className="p-0 bg-transparent border-0 text-xs font-semibold text-amber-300 hover:text-amber-200 transition-colors cursor-pointer"
               >
-                Verify Email for Admin Access
+                Verify Email
               </button>
             )}
             {canAccessAdminConsole && (
@@ -690,7 +720,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                 className="inline-flex items-center gap-2 p-0 bg-transparent border-0 text-sm font-semibold text-madder-400 hover:text-madder-300 transition-colors cursor-pointer"
               >
                 <Shield className="w-4 h-4" />
-                <span>Admin Dashboard</span>
+                <span>Admin</span>
               </button>
             )}
             <button
@@ -708,14 +738,14 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
         </section>
 
         {/* Device Storage & Share Cards */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <section className="rounded-2xl border border-emerald-500/25 bg-[#0A0F0D]/85 p-5 flex items-center justify-between gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+          <section className="rounded-2xl border border-emerald-500/25 bg-[#0B1C16]/85 p-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3.5 min-w-0">
               <span className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
                 <HardDrive className="w-5 h-5 text-emerald-400" />
               </span>
               <div className="min-w-0 space-y-0.5">
-                <h2 className="font-display text-base font-bold text-white">Device Storage Remaining</h2>
+                <h2 className="font-display text-base font-bold text-white">Storage</h2>
                 <p className="text-xs text-slate-300">
                   {(() => {
                     const ds = calculateDeviceStorageBreakdown(
@@ -727,16 +757,15 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                       return (
                         <>
                           <span className="text-emerald-300 font-semibold">
-                            {formatOfflineBytes(ds.availableBytes)} available
+                            {formatOfflineBytes(ds.availableBytes)} free
                           </span>{' '}
-                          ({formatOfflineBytes(ds.effectiveUsageBytes ?? storageSummary.totalOfflineBytes)} used ·{' '}
-                          {formatOfflineBytes(storageSummary.totalOfflineBytes)} in Sora Two)
+                          ({formatOfflineBytes(ds.effectiveUsageBytes ?? storageSummary.totalOfflineBytes)} used)
                         </>
                       );
                     }
                     return (
                       <>
-                        Sora Two offline storage used:{' '}
+                        Used:{' '}
                         <span className="text-emerald-300 font-semibold">
                           {formatOfflineBytes(storageSummary.totalOfflineBytes)}
                         </span>
@@ -757,25 +786,25 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                       ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                   }, 60);
                 }}
-                className="px-3 py-2 rounded-xl border border-emerald-400/25 bg-[#050706] hover:bg-[#121B16] text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
+                className="px-3 py-2 rounded-xl border border-white/[0.1] bg-[#071510] hover:bg-[#0F261E] text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
               >
-                Storage Usage
+                Storage
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('/downloads')}
-                className="px-3.5 py-2 rounded-xl border border-emerald-400/25 bg-[#121B16] hover:bg-[#18251E] text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+                className="px-3.5 py-2 rounded-xl border border-white/[0.1] bg-[#0F261E] hover:bg-[#18251E] text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
               >
                 Downloads
               </button>
             </div>
           </section>
 
-          <section className="rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <section className="rounded-2xl border border-white/[0.08] bg-[#0B1C16] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3.5 min-w-0">
               <BrandLogo size={38} />
               <div className="min-w-0">
-                <h2 className="font-display text-base font-bold text-white">Share Sora Two</h2>
+                <h2 className="font-display text-base font-bold text-white">Share</h2>
               </div>
             </div>
             <button
@@ -784,7 +813,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-madder-600 hover:bg-madder-500 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shrink-0 border-0 cursor-pointer transition-colors"
             >
               <Share2 className="w-4 h-4" />
-              <span>Share App</span>
+              <span>Share</span>
             </button>
           </section>
         </div>
@@ -820,7 +849,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                   key={`${item.manga.id}-${item.chapterId}`}
                   className="group w-[205px] sm:w-[280px] shrink-0"
                 >
-                  <div className="relative aspect-video rounded-xl bg-[#121B16] overflow-hidden border border-emerald-400/15 group-hover:border-madder-500/55 transition-colors">
+                  <div className="relative aspect-video rounded-xl bg-[#0F261E] overflow-hidden border border-white/[0.08] group-hover:border-madder-500/55 transition-colors">
                     <img
                       src={item.manga.bannerImage || item.manga.coverImage}
                       alt={`${item.manga.title} Chapter ${item.chapterNumber}`}
@@ -899,7 +928,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                   key={`${novel.id}-${progress.chapterId}`}
                   className="group w-[220px] sm:w-[290px] shrink-0"
                 >
-                  <div className="relative aspect-video rounded-xl bg-[#121B16] overflow-hidden border border-emerald-400/15 group-hover:border-madder-500/55 transition-colors">
+                  <div className="relative aspect-video rounded-xl bg-[#0F261E] overflow-hidden border border-white/[0.08] group-hover:border-madder-500/55 transition-colors">
                     <img
                       src={novel.bannerUrl || novel.coverUrl}
                       alt={`${novel.title} Chapter ${progress.chapterNumber}`}
@@ -955,52 +984,53 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
         )}
 
         {/* Viewing Statistics Row */}
-        <section className="grid grid-cols-2 lg:grid-cols-5 gap-6" aria-label="Viewing statistics">
-          <div className="py-2">
-            <p className="text-xs text-slate-400">Episodes Completed</p>
-            <p className="font-display text-3xl font-bold text-white mt-1 tabular-nums">
+        <section className="grid grid-cols-2 lg:grid-cols-5 gap-4 sm:gap-5" aria-label="Viewing statistics">
+          <div className="py-1">
+            <p className="text-xs text-slate-400">Episodes</p>
+            <p className="font-display text-2xl sm:text-3xl font-bold text-white mt-0.5 tabular-nums">
               {completedEpisodesCount}
             </p>
           </div>
-          <div className="py-2">
-            <p className="text-xs text-slate-400">Minutes Streamed</p>
-            <p className="font-display text-3xl font-bold text-white mt-1 tabular-nums">
+          <div className="py-1">
+            <p className="text-xs text-slate-400">Minutes</p>
+            <p className="font-display text-2xl sm:text-3xl font-bold text-white mt-0.5 tabular-nums">
               {totalMinutesWatched}
             </p>
           </div>
-          <div className="py-2">
-            <p className="text-xs text-slate-400">Completed Series</p>
-            <p className="font-display text-3xl font-bold text-white mt-1 tabular-nums">
+          <div className="py-1">
+            <p className="text-xs text-slate-400">Completed</p>
+            <p className="font-display text-2xl sm:text-3xl font-bold text-white mt-0.5 tabular-nums">
               {completedAnime.length}
             </p>
           </div>
-          <div className="py-2">
-            <p className="text-xs text-slate-400">Manga In Library</p>
-            <p className="font-display text-3xl font-bold text-madder-300 mt-1 tabular-nums">
+          <div className="py-1">
+            <p className="text-xs text-slate-400">Manga</p>
+            <p className="font-display text-2xl sm:text-3xl font-bold text-madder-300 mt-0.5 tabular-nums">
               {mangaLibrary.length}
             </p>
           </div>
-          <div className="py-2">
-            <p className="text-xs text-slate-400">Written Reviews</p>
-            <p className="font-display text-3xl font-bold text-white mt-1 tabular-nums">
+          <div className="py-1">
+            <p className="text-xs text-slate-400">Reviews</p>
+            <p className="font-display text-2xl sm:text-3xl font-bold text-white mt-0.5 tabular-nums">
               {userReviews.length}
             </p>
           </div>
         </section>
 
         {/* Section Tabs */}
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2" role="tablist">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2" role="tablist">
           {(
             [
-              { id: 'overview', label: 'My List Overview' },
-              { id: 'membership', label: 'Become a Premium Member' },
-              { id: 'history', label: 'Watch History' },
+              { id: 'overview', label: 'Overview' },
+              { id: 'watchlist', label: `Watchlist (${watchlist.length + mangaLibrary.length})` },
+              { id: 'membership', label: 'Premium' },
+              { id: 'history', label: 'History' },
               {
                 id: 'downloads',
                 label: `Downloads (${offlineEpisodes.length + offlineChapters.length + offlineNovelChapters.length})`,
               },
-              { id: 'reviews', label: 'Personal Reviews' },
-              { id: 'settings', label: 'Account Settings' },
+              { id: 'reviews', label: 'Reviews' },
+              { id: 'settings', label: 'Settings' },
             ] as const
           ).map((t) => (
             <button
@@ -1020,25 +1050,29 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
           ))}
         </div>
 
+        {activeSection === 'watchlist' && (
+          <MyListPage embedded onNavigate={onNavigate} />
+        )}
+
         {activeSection === 'overview' && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 sm:gap-6">
             {[
-              { title: 'Favourite Anime', entries: favorites },
-              { title: 'Currently Watching', entries: watchingAnime },
-              { title: 'Completed Anime', entries: completedAnime },
+              { title: 'Favorites', entries: favorites },
+              { title: 'Watching', entries: watchingAnime },
+              { title: 'Completed', entries: completedAnime },
             ].map((group) => (
               <section
                 key={group.title}
                 className="space-y-4"
               >
-                <div className="flex items-center justify-between border-b border-emerald-400/15 pb-3">
+                <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
                   <h2 className="font-display text-lg font-semibold text-white">{group.title}</h2>
                   <span className="text-xs font-mono text-slate-400 tabular-nums">
                     {group.entries.length}
                   </span>
                 </div>
                 {group.entries.length === 0 ? (
-                  <p className="text-xs text-slate-500 py-4">No titles in this group yet.</p>
+                  <p className="text-xs text-slate-500 py-4">Empty</p>
                 ) : (
                   <div className="divide-y divide-white/[0.06]">
                     {group.entries.map((entry) => {
@@ -1076,7 +1110,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
         {activeSection === 'membership' && (
           <div className="max-w-2xl space-y-6">
             {/* Primary Card: Become a Premium Member */}
-            <section className="rounded-2xl border border-emerald-400/15 bg-[#0A0F0D] p-6 sm:p-7 space-y-6">
+            <section className="rounded-2xl border border-white/[0.08] bg-[#0B1C16] p-6 sm:p-7 space-y-6">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="flex items-start gap-3.5">
                   <BrandLogo size={38} />
@@ -1085,10 +1119,10 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                       Sora Two Premium
                     </span>
                     <h2 className="mt-0.5 font-display text-xl sm:text-2xl font-bold text-white">
-                      Become a Premium Member
+                      Premium
                     </h2>
                     <p className="mt-1 text-xs leading-relaxed text-slate-400">
-                      Unlock unlimited daily anime streaming with localized pricing for your region.
+                      Unlimited streaming with regional pricing.
                     </p>
                   </div>
                 </div>
@@ -1100,7 +1134,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                     value={selectedCountry}
                     onChange={(e) => setSelectedCountry(e.target.value)}
                     aria-label="Select billing country for local currency pricing"
-                    className="rounded-xl border border-emerald-400/20 bg-[#121B16] px-3 py-1.5 text-xs font-semibold text-white focus:border-madder-500 focus:outline-none"
+                    className="rounded-xl border border-white/[0.08] bg-[#0F261E] px-3 py-1.5 text-xs font-semibold text-white focus:border-madder-500 focus:outline-none"
                   >
                     {SUPPORTED_PRICING_COUNTRIES.map((c) => (
                       <option key={c.countryCode} value={c.countryCode}>
@@ -1112,11 +1146,11 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               </div>
 
               {/* Dynamic Regional Price Box */}
-              <div className="rounded-xl border border-emerald-500/35 bg-[#121B16]/90 p-5">
+              <div className="rounded-xl border border-emerald-500/35 bg-[#0F261E]/90 p-5">
                 <div className="flex items-baseline justify-between gap-4">
                   <div>
                     <p className="text-xs font-bold uppercase tracking-wider text-emerald-300">
-                      {pricingTier.countryName} Monthly Plan
+                      {pricingTier.countryName} Plan
                     </p>
                     <p className="mt-1 font-display text-3xl sm:text-4xl font-extrabold text-white">
                       {pricingTier.amountFormatted}
@@ -1129,9 +1163,9 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                 </div>
 
                 <ul className="mt-4 space-y-1.5 text-xs text-slate-300">
-                  <li>· Unlimited anime streaming with priority member support</li>
-                  <li>· Full 1080p, 720p, 480p, 360p, 240p &amp; Auto adaptive video quality</li>
-                  <li>· Synchronized Watch Parties, Manga Reader &amp; Novels Library</li>
+                  <li>· Unlimited streaming</li>
+                  <li>· 1080p HD &amp; adaptive quality</li>
+                  <li>· Watch Parties, Manga &amp; Novels</li>
                 </ul>
               </div>
 
@@ -1141,15 +1175,15 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                     htmlFor="premium-note"
                     className="block text-xs font-semibold text-slate-300 mb-1.5"
                   >
-                    Membership Note (Optional)
+                    Note (optional)
                   </label>
                   <input
                     id="premium-note"
                     type="text"
                     value={premiumNote}
                     onChange={(e) => setPremiumNote(e.target.value)}
-                    placeholder="Billing preference or account note..."
-                    className="w-full rounded-xl border border-emerald-400/20 bg-[#0A0F0D] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-madder-500 focus:outline-none"
+                    placeholder="Account note..."
+                    className="w-full rounded-xl border border-white/[0.08] bg-[#0B1C16] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-madder-500 focus:outline-none"
                   />
                 </div>
 
@@ -1165,34 +1199,34 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                   )}
                   <span>
                     {stripeConfigured
-                      ? `Pay ${pricingTier.amountFormatted} with Stripe`
-                      : `Become a Premium Member (${pricingTier.amountFormatted}/mo)`}
+                      ? `Pay ${pricingTier.amountFormatted}`
+                      : `Join Premium (${pricingTier.amountFormatted}/mo)`}
                   </span>
                 </button>
               </form>
 
               {myPremiumApps.length > 0 && (
-                <div className="border-t border-emerald-400/15 pt-4 space-y-2">
+                <div className="border-t border-white/[0.08] pt-4 space-y-2">
                   <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Your Recent Premium Applications
+                    Applications
                   </p>
                   {myPremiumApps.slice(0, 3).map((app) => (
                     <div
                       key={app.id}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-emerald-400/15 bg-[#0A0F0D] px-3.5 py-2.5 text-xs"
+                      className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#0B1C16] px-3.5 py-2.5 text-xs"
                     >
                       <div>
                         <p className="font-semibold text-white">
-                          {app.amountFormatted}/month ({app.currency} · {app.countryCode})
+                          {app.amountFormatted}/mo ({app.currency} · {app.countryCode})
                         </p>
                         <p className="text-[11px] text-slate-400">
-                          {new Date(app.createdAt).toLocaleDateString()} · Provider: Stripe
+                          {new Date(app.createdAt).toLocaleDateString()} · Stripe
                         </p>
                       </div>
                       <span className="font-mono text-[11px] font-semibold text-amber-400">
                         {app.paymentStatus === 'checkout_pending'
-                          ? 'Checkout Initialized'
-                          : 'Application Recorded'}
+                          ? 'Pending'
+                          : 'Submitted'}
                       </span>
                     </div>
                   ))}
@@ -1200,17 +1234,17 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               )}
 
               {/* Subtle Student Free Access Subtitle at the end of the Premium card */}
-              <div className="border-t border-emerald-400/15 pt-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="border-t border-white/[0.08] pt-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs text-slate-300">
                   <BrandLogo size={20} />
                   <span>
-                    Are you a student of <strong className="text-white">Jaystarbliss Studios</strong>? Get Premium for free.
+                    <strong className="text-white">Jaystarbliss Studios</strong> student? Free Premium.
                   </span>
                 </div>
                 {isVerifiedStudent ? (
                   <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-400">
                     <CheckCircle2 className="w-4 h-4" />
-                    Student Badge Active
+                    Active
                   </span>
                 ) : (
                   <button
@@ -1218,7 +1252,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                     onClick={() => setShowStudentRequestForm((prev) => !prev)}
                     className="p-0 bg-transparent border-0 text-xs font-bold text-emerald-400 hover:text-emerald-300 underline underline-offset-4 cursor-pointer"
                   >
-                    {showStudentRequestForm ? 'Hide request form' : 'Only request access'}
+                    {showStudentRequestForm ? 'Hide' : 'Request access'}
                   </button>
                 )}
               </div>
@@ -1229,61 +1263,61 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               isVerifiedStudent ||
               studentVerificationStatus === 'pending' ||
               studentVerificationStatus === 'rejected') && (
-              <section className="rounded-2xl border border-emerald-400/15 bg-[#0A0F0D] p-6 space-y-5">
+              <section className="rounded-2xl border border-white/[0.08] bg-[#0B1C16] p-6 space-y-5">
                 <div className="flex items-center gap-3">
                   <BrandLogo size={30} />
                   <div>
                     <h3 className="font-display text-lg font-bold text-white">
-                      Jaystarbliss Studios Student Access
+                      Student Access
                     </h3>
                     <p className="text-xs text-slate-400">
-                      Verified students receive the Sora Two Student badge attached to their account and free unlimited access.
+                      Free Premium for verified Jaystarbliss Studios students.
                     </p>
                   </div>
                 </div>
 
                 {/* Status Banner */}
-                <div className="rounded-xl border border-emerald-400/15 bg-[#121B16] p-4">
+                <div className="rounded-xl border border-white/[0.08] bg-[#0F261E] p-4">
                   <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Student Access Status
+                    Status
                   </p>
                   {isVerifiedStudent ? (
                     <div className="mt-2 space-y-1">
                       <p className="inline-flex items-center gap-2 text-sm font-bold text-emerald-400">
                         <BrandLogo size={18} />
-                        Verified Student Badge Active (Unlimited Daily Episodes)
+                        Verified Student
                       </p>
                       <p className="text-xs text-slate-400">
-                        Your Sora Two Student badge is attached to your account. Enjoy free unlimited streaming.
+                        Unlimited streaming active.
                       </p>
                     </div>
                   ) : studentVerificationStatus === 'pending' ? (
                     <div className="mt-2 space-y-1">
                       <p className="inline-flex items-center gap-2 text-sm font-bold text-amber-400">
                         <Clock className="w-4 h-4" />
-                        Access Request Pending Admin Review
+                        Pending Review
                       </p>
                       <p className="text-xs text-slate-400">
-                        Your account remains active with full standard Sora Two access while an administrator reviews your request.
+                        Under admin review.
                       </p>
                     </div>
                   ) : studentVerificationStatus === 'rejected' ? (
                     <div className="mt-2 space-y-1">
                       <p className="text-sm font-bold text-amber-400">
-                        Previous Access Request Not Approved
+                        Not Approved
                       </p>
                       {studentVerificationRequest?.reviewNote && (
                         <p className="text-xs text-slate-300">
-                          Admin Note: {studentVerificationRequest.reviewNote}
+                          Note: {studentVerificationRequest.reviewNote}
                         </p>
                       )}
                       <p className="text-xs text-slate-400">
-                        You may update your student details below and resubmit for review.
+                        Update details and resubmit.
                       </p>
                     </div>
                   ) : (
                     <p className="mt-1.5 text-xs text-slate-300">
-                      Submit your student details below to request free Premium access and your Sora Two Student badge.
+                      Enter your student details.
                     </p>
                   )}
                 </div>
@@ -1295,7 +1329,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                         htmlFor="student-full-name"
                         className="block text-xs font-semibold text-slate-300 mb-1.5"
                       >
-                        Full Name (as registered with Jaystarbliss Studios)
+                        Full Name
                       </label>
                       <input
                         id="student-full-name"
@@ -1303,8 +1337,8 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                         required
                         value={studentFullName}
                         onChange={(e) => setStudentFullName(e.target.value)}
-                        placeholder="e.g. Chinedu Okafor"
-                        className="w-full rounded-xl border border-emerald-400/20 bg-[#0A0F0D] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-madder-500 focus:outline-none"
+                        placeholder="Full name"
+                        className="w-full rounded-xl border border-white/[0.08] bg-[#0B1C16] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-madder-500 focus:outline-none"
                       />
                     </div>
 
@@ -1313,7 +1347,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                         htmlFor="student-cohort-id"
                         className="block text-xs font-semibold text-slate-300 mb-1.5"
                       >
-                        Student ID, Cohort, or Registered Student Email
+                        Student ID or Email
                       </label>
                       <input
                         id="student-cohort-id"
@@ -1321,8 +1355,8 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                         required
                         value={studentIdOrCohort}
                         onChange={(e) => setStudentIdOrCohort(e.target.value)}
-                        placeholder="e.g. JSB-2026-SWE-042 or student email"
-                        className="w-full rounded-xl border border-emerald-400/20 bg-[#0A0F0D] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-madder-500 focus:outline-none"
+                        placeholder="ID, cohort, or email"
+                        className="w-full rounded-xl border border-white/[0.08] bg-[#0B1C16] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-madder-500 focus:outline-none"
                       />
                     </div>
 
@@ -1331,22 +1365,22 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                         htmlFor="student-note"
                         className="block text-xs font-semibold text-slate-300 mb-1.5"
                       >
-                        Verification Note (Optional)
+                        Note (optional)
                       </label>
                       <textarea
                         id="student-note"
                         rows={2}
                         value={studentNote}
                         onChange={(e) => setStudentNote(e.target.value)}
-                        placeholder="Program track, instructor name, or cohort details..."
-                        className="w-full rounded-xl border border-emerald-400/20 bg-[#0A0F0D] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-madder-500 focus:outline-none"
+                        placeholder="Program or cohort..."
+                        className="w-full rounded-xl border border-white/[0.08] bg-[#0B1C16] px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-madder-500 focus:outline-none"
                       />
                     </div>
 
                     <button
                       type="submit"
                       disabled={submittingStudentReq}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-white/10 hover:bg-white/15 border border-emerald-400/20 px-5 py-3 text-sm font-bold text-white transition-colors disabled:opacity-50 cursor-pointer"
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/[0.08] px-5 py-3 text-sm font-bold text-white transition-colors disabled:opacity-50 cursor-pointer"
                     >
                       {submittingStudentReq ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -1355,8 +1389,8 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                       )}
                       <span>
                         {studentVerificationStatus === 'pending'
-                          ? 'Update Student Access Request'
-                          : 'Request Free Student Access'}
+                          ? 'Update Request'
+                          : 'Request Access'}
                       </span>
                     </button>
                   </form>
@@ -1374,7 +1408,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                 {watchHistory.length > 0 && (
                   confirmClearHistory ? (
                     <div className="flex items-center gap-2">
-                      <span className="text-xs text-slate-300">Delete all watch history?</span>
+                      <span className="text-xs text-slate-300">Clear all?</span>
                       <button
                         type="button"
                         disabled={clearingHistory}
@@ -1418,7 +1452,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                 )}
               </div>
             {watchHistory.length === 0 ? (
-              <p className="text-sm text-slate-400 py-6">No episodes watched yet.</p>
+              <p className="text-sm text-slate-400 py-6">No history yet.</p>
             ) : (
               <div className="divide-y divide-white/[0.06]">
                 {[...watchHistory]
@@ -1493,10 +1527,10 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
           <section className="space-y-4">
             <h2 className="font-display text-xl font-semibold text-white flex items-center gap-2">
               <BookOpen className="w-5 h-5 text-madder-400" />
-              <span>Manga Reading History</span>
+              <span>Manga History</span>
             </h2>
             {readingHistory.length === 0 ? (
-              <p className="text-sm text-slate-400 py-6">No manga chapters read yet.</p>
+              <p className="text-sm text-slate-400 py-6">No chapters read yet.</p>
             ) : (
               <div className="divide-y divide-white/[0.06]">
                 {[...readingHistory]
@@ -1550,24 +1584,24 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="font-display text-xl font-semibold text-white">
-                    Downloaded Episodes &amp; Media
+                    Downloads
                   </h2>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    {formatOfflineBytes(storageSummary.totalOfflineBytes)} saved on this device
+                    {formatOfflineBytes(storageSummary.totalOfflineBytes)} saved
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
                     onClick={() => onNavigate('/downloads')}
-                    className="px-3 py-1.5 rounded bg-[#121B16] border border-emerald-400/25 hover:bg-[#18251E] text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+                    className="px-3 py-1.5 rounded bg-[#0F261E] border border-white/[0.1] hover:bg-[#18251E] text-xs font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
                   >
-                    Open Downloads Manager
+                    Manage Downloads
                   </button>
                   {offlineEpisodes.length + offlineChapters.length + offlineNovelChapters.length > 0 && (
                     confirmClearDownloads ? (
                       <div className="flex items-center gap-2">
-                        <span className="text-xs text-slate-300">Delete all downloads?</span>
+                        <span className="text-xs text-slate-300">Clear all?</span>
                         <button
                           type="button"
                           disabled={clearingDownloads}
@@ -1613,7 +1647,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               </div>
 
               {offlineEpisodes.length === 0 ? (
-                <p className="text-sm text-slate-400 py-6">No episodes downloaded on this device.</p>
+                <p className="text-sm text-slate-400 py-6">No saved episodes.</p>
               ) : (
                 <div className="divide-y divide-white/[0.06]">
                   {offlineEpisodes.map((ep) => {
@@ -1624,7 +1658,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                         className="py-3.5 flex items-center justify-between gap-4"
                       >
                         <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-10 h-14 rounded overflow-hidden bg-[#121B16] shrink-0">
+                          <div className="w-10 h-14 rounded overflow-hidden bg-[#0F261E] shrink-0">
                             {ep.posterImage ? (
                               <img
                                 src={ep.posterImage}
@@ -1855,10 +1889,10 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
 
         {activeSection === 'reviews' && (
           <section className="space-y-4">
-            <h2 className="font-display text-xl font-semibold text-white">Your Personal Reviews</h2>
+            <h2 className="font-display text-xl font-semibold text-white">Reviews</h2>
             {userReviews.length === 0 ? (
               <p className="text-sm text-slate-400 py-6">
-                You have not written any anime reviews yet.
+                No reviews yet.
               </p>
             ) : (
               <div className="divide-y divide-white/[0.06]">
@@ -1895,7 +1929,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
         {activeSection === 'settings' && (
           <section className="max-w-2xl space-y-6">
             <h2 className="font-display text-xl font-semibold text-white">
-              Edit Profile &amp; Account Settings
+              Settings
             </h2>
 
             {/* Storage Usage View */}
@@ -1909,34 +1943,34 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
             <form onSubmit={handleSaveSettings} className="space-y-5">
               <div>
                 <label htmlFor="prof-name" className="block text-xs text-slate-400 mb-1.5">
-                  Display Name
+                  Name
                 </label>
                 <input
                   id="prof-name"
                   type="text"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                  className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                 />
               </div>
 
               <div>
                 <label htmlFor="prof-bio" className="block text-xs text-slate-400 mb-1.5">
-                  Bio (optional)
+                  Bio
                 </label>
                 <textarea
                   id="prof-bio"
                   rows={3}
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
-                  placeholder="Favorite genres, studios, or current seasonal watch..."
-                  className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                  placeholder="Bio..."
+                  className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                 />
               </div>
 
               <div className="space-y-2">
                 <span className="block text-xs text-slate-400">
-                  Choose an Anime Avatar or Upload Custom Photo
+                  Avatar
                 </span>
                 <div className="flex flex-wrap items-center gap-4">
                   {PRESET_AVATARS.map((url, idx) => (
@@ -1962,7 +1996,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                     onClick={() => fileInputRef.current?.click()}
                     className="p-0 bg-transparent border-0 text-xs font-medium text-madder-400 hover:text-madder-300 cursor-pointer"
                   >
-                    Upload Photo
+                    Upload
                   </button>
                 </div>
               </div>
@@ -1970,19 +2004,19 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                 <div>
                   <label htmlFor="prof-quality" className="block text-xs text-slate-400 mb-1.5">
-                    Default Streaming Quality
+                    Default Quality
                   </label>
                   <select
                     id="prof-quality"
                     value={preferredQuality === 'auto' ? '720p' : preferredQuality}
                     onChange={(e) => setPreferredQuality(e.target.value as VideoQuality)}
-                    className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500 cursor-pointer"
+                    className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500 cursor-pointer"
                   >
-                    <option value="1080p" className="bg-[#0A0F0D]">1080p Full HD</option>
-                    <option value="720p" className="bg-[#0A0F0D]">720p HD</option>
-                    <option value="480p" className="bg-[#0A0F0D]">480p Standard</option>
-                    <option value="360p" className="bg-[#0A0F0D]">360p Low Data</option>
-                    <option value="240p" className="bg-[#0A0F0D]">240p Ultra Data Saver</option>
+                    <option value="1080p" className="bg-[#0B1C16]">1080p</option>
+                    <option value="720p" className="bg-[#0B1C16]">720p</option>
+                    <option value="480p" className="bg-[#0B1C16]">480p</option>
+                    <option value="360p" className="bg-[#0B1C16]">360p</option>
+                    <option value="240p" className="bg-[#0B1C16]">240p</option>
                   </select>
                 </div>
 
@@ -1994,23 +2028,23 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                       onChange={(e) => setAutoPlayNext(e.target.checked)}
                       className="w-4 h-4 accent-madder-600 rounded"
                     />
-                    <span>Automatically play next episode</span>
+                    <span>Auto-play next</span>
                   </label>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-emerald-400/15">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-white/[0.08]">
                 <button
                   type="button"
                   onClick={async () => {
                     if (firebaseUser?.email) {
                       await resetPassword(firebaseUser.email);
-                      notify('success', 'Password reset email sent to your inbox.');
+                      notify('success', 'Password reset email sent.');
                     }
                   }}
                   className="p-0 bg-transparent border-0 text-xs font-medium text-madder-400 hover:text-madder-300 cursor-pointer"
                 >
-                  Send Password Reset Email
+                  Reset Password
                 </button>
 
                 <button
@@ -2019,7 +2053,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
                   className="inline-flex items-center gap-2 p-0 bg-transparent border-0 text-sm font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
                 >
                   {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                  <span>Save Changes</span>
+                  <span>Save</span>
                 </button>
               </div>
             </form>
@@ -2028,19 +2062,18 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
 
         {/* Personalized Recommendations Section */}
         <HorizontalRail
-          title="Personalized Picks For You"
-          subtitle={personalizedRecs.reason}
+          title="For You"
           items={personalizedRecs.items}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
-          onViewAll={() => onNavigate('/discover')}
+          onViewAll={() => onNavigate('/series')}
         />
       </div>
 
       <ShareAppModal
         open={shareModalOpen}
         onClose={() => setShareModalOpen(false)}
-        onCopied={() => notify('success', 'Sora Two link copied to clipboard.')}
+        onCopied={() => notify('success', 'Link copied.')}
       />
     </main>
   );

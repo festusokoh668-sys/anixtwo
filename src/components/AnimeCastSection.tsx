@@ -44,7 +44,7 @@ function PortraitImage({
     return (
       <div
         aria-hidden="true"
-        className="w-11 h-14 sm:w-14 sm:h-[74px] rounded-lg bg-[#121B16] border border-emerald-400/20 flex items-center justify-center shrink-0 text-xs font-display font-bold text-emerald-300 select-none"
+        className="w-11 h-14 sm:w-14 sm:h-[74px] rounded-lg bg-[#0F261E] border border-white/[0.08] flex items-center justify-center shrink-0 text-xs font-display font-bold text-emerald-300 select-none"
       >
         {fallbackInitials}
       </div>
@@ -58,7 +58,7 @@ function PortraitImage({
       loading={eager ? 'eager' : 'lazy'}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
-      className="w-11 h-14 sm:w-14 sm:h-[74px] rounded-lg object-cover object-top bg-[#121B16] border border-emerald-400/15 shrink-0"
+      className="w-11 h-14 sm:w-14 sm:h-[74px] rounded-lg object-cover object-top bg-[#0F261E] border border-white/[0.08] shrink-0"
     />
   );
 }
@@ -223,33 +223,29 @@ export function AnimeCastSection({ animeTitle, anilistId }: AnimeCastSectionProp
     <section
       aria-labelledby="voice-actors-heading"
       data-testid="anime-cast-section"
-      className="pt-8 pb-4 border-t border-emerald-400/15 space-y-5"
+      className="pt-8 pb-4 border-t border-white/[0.08] space-y-5"
     >
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <div className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-emerald-400 mb-1">
-            <Mic className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Voice Actors &amp; Characters</span>
-          </div>
           <h2
             id="voice-actors-heading"
-            className="font-display text-2xl sm:text-3xl font-bold text-white"
+            className="font-display text-2xl sm:text-3xl font-bold text-white flex items-center gap-2.5"
           >
-            Voice Cast
+            <Mic className="w-5 h-5 text-emerald-400 shrink-0" aria-hidden="true" />
+            <span>Voice Cast</span>
           </h2>
-          <p className="text-sm text-slate-400 mt-1">
-            Verified voice actors and the exact characters they voiced in {animeTitle}
-            {!loading && allCastCards.length > 0
-              ? ` · ${visibleCast.length} of ${allCastCards.length} actors shown`
-              : ''}
-          </p>
+          {!loading && allCastCards.length > 0 && (
+            <p className="text-xs font-mono text-slate-400 mt-1">
+              {visibleCast.length} / {allCastCards.length} actors
+            </p>
+          )}
         </div>
 
         {!loading && (hasJapanese || hasEnglish) && (
           <div
             role="group"
             aria-label="Voice cast language"
-            className="grid grid-cols-2 sm:inline-flex items-center rounded-lg border border-emerald-400/20 bg-[#0A0F0D] p-1 w-full sm:w-auto"
+            className="grid grid-cols-2 sm:inline-flex items-center rounded-lg border border-white/[0.08] bg-[#0B1C16] p-1 w-full sm:w-auto"
           >
             <button
               type="button"
@@ -261,7 +257,7 @@ export function AnimeCastSection({ animeTitle, anilistId }: AnimeCastSectionProp
                   : 'text-slate-300 hover:text-white bg-transparent'
               }`}
             >
-              Japanese Cast
+              Japanese
             </button>
             <button
               type="button"
@@ -273,7 +269,7 @@ export function AnimeCastSection({ animeTitle, anilistId }: AnimeCastSectionProp
                   : 'text-slate-300 hover:text-white bg-transparent'
               }`}
             >
-              English Cast
+              English
             </button>
           </div>
         )}
@@ -284,24 +280,22 @@ export function AnimeCastSection({ animeTitle, anilistId }: AnimeCastSectionProp
           {Array.from({ length: 6 }).map((_, idx) => (
             <div
               key={idx}
-              className="h-[88px] rounded-xl border border-emerald-400/15 bg-[#0A0F0D]/80 animate-pulse"
+              className="h-[88px] rounded-xl border border-white/[0.08] bg-[#0B1C16]/80 animate-pulse"
             />
           ))}
         </div>
       ) : error || allCastCards.length === 0 ? (
-        <div className="rounded-xl border border-emerald-400/15 bg-[#0A0F0D]/80 px-4 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="rounded-xl border border-white/[0.08] bg-[#0B1C16]/80 px-4 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <p className="text-xs sm:text-sm text-slate-400">
-            {error
-              ? 'Unable to load voice cast credits from AniList right now.'
-              : `No voice cast credits found for ${animeTitle} yet.`}
+            {error ? 'Cast unavailable.' : 'No cast found.'}
           </p>
           <button
             type="button"
             onClick={() => setRetryCount((n) => n + 1)}
-            className="inline-flex items-center gap-1.5 self-start sm:self-auto px-3 py-1.5 rounded-lg border border-emerald-400/25 bg-[#121B16] hover:bg-[#18251E] text-xs font-semibold text-emerald-200 cursor-pointer"
+            className="inline-flex items-center gap-1.5 self-start sm:self-auto px-3 py-1.5 rounded-lg border border-white/[0.1] bg-[#0F261E] hover:bg-[#18251E] text-xs font-semibold text-emerald-200 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Retry Cast</span>
+            <span>Retry</span>
           </button>
         </div>
       ) : (
@@ -311,7 +305,7 @@ export function AnimeCastSection({ animeTitle, anilistId }: AnimeCastSectionProp
               <article
                 key={item.key}
                 data-testid="cast-credit-card"
-                className="flex items-center justify-between gap-2 sm:gap-3 rounded-xl border border-emerald-400/15 bg-[#0A0F0D]/95 hover:border-emerald-400/35 px-2.5 sm:px-3.5 py-2.5 transition-colors"
+                className="flex items-center justify-between gap-2 sm:gap-3 rounded-xl border border-white/[0.08] bg-[#0B1C16]/95 hover:border-white/[0.14] px-2.5 sm:px-3.5 py-2.5 transition-colors"
               >
                 {/* Left: Real Voice Actor */}
                 <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
@@ -366,13 +360,11 @@ export function AnimeCastSection({ animeTitle, anilistId }: AnimeCastSectionProp
                 type="button"
                 data-testid="cast-view-all-btn"
                 onClick={() => setShowAll((prev) => !prev)}
-                className="inline-flex items-center gap-2 min-h-[42px] px-5 py-2 rounded-lg border border-emerald-400/30 bg-[#0A0F0D] hover:bg-[#121B16] text-xs sm:text-sm font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 min-h-[42px] px-5 py-2 rounded-lg border border-white/[0.12] bg-[#0B1C16] hover:bg-[#0F261E] text-xs sm:text-sm font-semibold text-emerald-200 hover:text-white transition-colors cursor-pointer"
               >
                 <Users className="w-4 h-4 text-emerald-400" aria-hidden="true" />
                 <span>
-                  {showAll
-                    ? 'Show Fewer Voice Actors'
-                    : `View Remaining ${remainingCount} Voice Actors (${allCastCards.length} Total)`}
+                  {showAll ? 'Show Less' : `View All (${allCastCards.length})`}
                 </span>
               </button>
             </div>

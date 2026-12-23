@@ -54,7 +54,7 @@ export function StorageUsageCard({
     <section
       id="storage-usage-settings"
       aria-labelledby="storage-usage-heading"
-      className="border-y border-emerald-400/15 py-5 space-y-5 text-left"
+      className="border-y border-white/[0.08] py-5 space-y-5 text-left"
     >
       {/* Header & Total Space Consumed */}
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
@@ -66,7 +66,7 @@ export function StorageUsageCard({
                 id="storage-usage-heading"
                 className="font-display text-base sm:text-lg font-bold text-white"
               >
-                Storage Usage
+                Storage
               </h3>
               <span className="text-[11px] font-mono text-slate-400">
                 {breakdown.totalItemsCount} saved
@@ -166,20 +166,18 @@ export function StorageUsageCard({
       </div>
 
       {/* Quick-Action Footer */}
-      <div className="pt-3 border-t border-emerald-400/15 flex flex-wrap items-center justify-between gap-4">
+      <div className="pt-3 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-4">
         <button
           type="button"
           onClick={onOpenDownloads}
           className="p-0 bg-transparent border-0 text-xs font-semibold text-emerald-300 hover:text-white transition-colors cursor-pointer"
         >
-          Manage Downloads
+          Downloads
         </button>
 
         {confirmClear ? (
           <div className="flex flex-wrap items-center gap-3">
-            <span className="text-xs text-amber-300 font-medium">
-              Delete all offline files?
-            </span>
+            <span className="text-xs text-amber-300 font-medium">Clear all?</span>
             <button
               type="button"
               disabled={clearing}
@@ -188,7 +186,7 @@ export function StorageUsageCard({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 disabled:opacity-50 border-0 text-xs font-semibold text-white transition-colors cursor-pointer"
             >
               {clearing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-              <span>{clearing ? 'Clearing...' : 'Confirm Clear All'}</span>
+              <span>{clearing ? 'Clearing...' : 'Confirm'}</span>
             </button>
             <button
               type="button"
@@ -208,7 +206,7 @@ export function StorageUsageCard({
             className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 disabled:opacity-45 disabled:cursor-not-allowed text-xs font-semibold text-amber-300 hover:text-amber-200 transition-colors cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            <span>Clear All Cached Media</span>
+            <span>Clear Cache</span>
           </button>
         )}
       </div>

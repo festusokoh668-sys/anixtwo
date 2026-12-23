@@ -601,7 +601,7 @@ export function MangaProvider({ children }: { children: React.ReactNode }) {
           ];
         });
       }
-      notify('success', 'Manga reading status updated.');
+      notify('success', 'Saved.');
     },
     [firebaseUser?.uid, mangaLibrary, notify]
   );
@@ -641,7 +641,7 @@ export function MangaProvider({ children }: { children: React.ReactNode }) {
       } else {
         setMangaLibrary((prev) => prev.filter((e) => e.mangaId !== mangaId));
       }
-      notify('info', 'Removed manga from your library.');
+      notify('info', 'Removed.');
     },
     [firebaseUser?.uid, notify]
   );
@@ -746,7 +746,7 @@ export function MangaProvider({ children }: { children: React.ReactNode }) {
         totalPages: ch.pageCount || 1,
         chapterCompleted: true,
       });
-      notify('success', `Marked ${ch.title} as completed.`);
+      notify('success', 'Chapter completed.');
     },
     [allKnownManga, notify, recordReadingProgress]
   );
@@ -754,11 +754,11 @@ export function MangaProvider({ children }: { children: React.ReactNode }) {
   const saveAdminManga = useCallback(
     async (manga: Manga) => {
       if (!firebaseUser?.uid) {
-        notify('error', 'Admin sign-in is required to save manga catalog entries.');
+        notify('error', 'Admin required.');
         return;
       }
       await saveMangaCatalogItem(manga, firebaseUser.uid);
-      notify('success', `Saved manga "${manga.title}" to catalog.`);
+      notify('success', `Saved "${manga.title}".`);
     },
     [firebaseUser?.uid, notify]
   );
@@ -766,11 +766,11 @@ export function MangaProvider({ children }: { children: React.ReactNode }) {
   const deleteAdminManga = useCallback(
     async (manga: Manga) => {
       if (!firebaseUser?.uid) {
-        notify('error', 'Admin sign-in is required to remove manga catalog entries.');
+        notify('error', 'Admin required.');
         return;
       }
       await saveMangaCatalogItem({ ...manga, deleted: true }, firebaseUser.uid);
-      notify('info', `Removed "${manga.title}" from catalog.`);
+      notify('info', `Removed "${manga.title}".`);
     },
     [firebaseUser?.uid, notify]
   );
@@ -778,11 +778,11 @@ export function MangaProvider({ children }: { children: React.ReactNode }) {
   const saveAdminChapter = useCallback(
     async (chapter: MangaChapter) => {
       if (!firebaseUser?.uid) {
-        notify('error', 'Admin sign-in is required to save manga chapters.');
+        notify('error', 'Admin required.');
         return;
       }
       await saveMangaChapterWithPages(chapter, firebaseUser.uid);
-      notify('success', `Saved chapter "${chapter.title}".`);
+      notify('success', 'Chapter saved.');
     },
     [firebaseUser?.uid, notify]
   );
@@ -790,11 +790,11 @@ export function MangaProvider({ children }: { children: React.ReactNode }) {
   const deleteAdminChapter = useCallback(
     async (chapterId: string, pageIds: string[] = []) => {
       if (!firebaseUser?.uid) {
-        notify('error', 'Admin sign-in is required to delete manga chapters.');
+        notify('error', 'Admin required.');
         return;
       }
       await deleteMangaChapterById(chapterId, pageIds, firebaseUser.uid);
-      notify('info', `Chapter removed.`);
+      notify('info', 'Removed.');
     },
     [firebaseUser?.uid, notify]
   );
@@ -802,7 +802,7 @@ export function MangaProvider({ children }: { children: React.ReactNode }) {
   const submitMangaReview = useCallback(
     async (params: { mangaId: string; rating: number; title: string; body: string }) => {
       if (!firebaseUser?.uid) {
-        notify('error', 'Sign in to submit a manga review.');
+        notify('error', 'Sign in to review.');
         return;
       }
       await upsertMangaReview({
@@ -814,7 +814,7 @@ export function MangaProvider({ children }: { children: React.ReactNode }) {
         title: params.title,
         body: params.body,
       });
-      notify('success', 'Your manga review has been published.');
+      notify('success', 'Review posted.');
     },
     [firebaseUser, notify, userProfile]
   );
@@ -822,7 +822,7 @@ export function MangaProvider({ children }: { children: React.ReactNode }) {
   const deleteMangaReviewAction = useCallback(
     async (mangaId: string, userId: string) => {
       await deleteMangaReview(mangaId, userId);
-      notify('info', 'Manga review removed.');
+      notify('info', 'Removed.');
     },
     [notify]
   );
@@ -830,7 +830,7 @@ export function MangaProvider({ children }: { children: React.ReactNode }) {
   const deleteMangaReviewByIdAction = useCallback(
     async (reviewId: string) => {
       await deleteMangaReviewById(reviewId);
-      notify('info', 'Manga review deleted.');
+      notify('info', 'Deleted.');
     },
     [notify]
   );

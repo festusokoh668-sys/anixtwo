@@ -99,13 +99,13 @@ export function resolveGlobalShortcut(input: {
       case 'h':
         return { action: { type: 'navigate', path: '/' } };
       case 'a':
-        return { action: { type: 'navigate', path: '/anime' } };
+        return { action: { type: 'navigate', path: '/series' } };
       case 'm':
         return { action: { type: 'navigate', path: '/manga' } };
       case 'd':
-        return { action: { type: 'navigate', path: '/discover' } };
+        return { action: { type: 'navigate', path: '/series' } };
       case 'l':
-        return { action: { type: 'navigate', path: '/my-list' } };
+        return { action: { type: 'navigate', path: '/profile?section=watchlist' } };
       default:
         return { action: null };
     }

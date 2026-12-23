@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, HelpCircle, LogIn, Menu, Search, Shield, User, X } from 'lucide-react';
+import { Bell, HelpCircle, LogIn, Search, Shield, User, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useLibrary } from '../context/LibraryContext';
 import { useOffline } from '../context/OfflineContext';
@@ -15,12 +15,10 @@ interface NavbarProps {
 
 const NAV_LINKS = [
   { label: 'Home', path: '/' },
-  { label: 'Explore', path: '/anime' },
-  { label: 'Movies', path: '/movies' },
   { label: 'Series', path: '/series' },
-  { label: 'Manga & Novels', path: '/manga' },
+  { label: 'Novels', path: '/novels' },
+  { label: 'Manga', path: '/manga' },
   { label: 'Downloads', path: '/downloads' },
-  { label: 'Watchlist', path: '/my-list' },
   { label: 'Profile', path: '/profile' },
 ];
 
@@ -38,7 +36,6 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch, onOpenHelp }: Na
   const [scrolled, setScrolled] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const notifRef = useRef<HTMLDivElement>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
@@ -52,28 +49,49 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch, onOpenHelp }: Na
   }, []);
 
   useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+    const handleClickOutside = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (notifRef.current && !notifRef.current.contains(target)) {
         setNotifOpen(false);
       }
-      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+      if (userMenuRef.current && !userMenuRef.current.contains(target)) {
         setUserMenuOpen(false);
       }
     };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setNotifOpen(false);
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleClickOutside, true);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handleClickOutside, true);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
   const isNavLinkActive = (path: string) => {
     if (path === '/') return currentPath === '/';
-    if (path === '/anime') return currentPath === '/anime' || currentPath === '/discover' || currentPath === '/browse';
-    if (path === '/manga') {
+    if (path === '/series') {
       return (
-        currentPath.startsWith('/manga') ||
-        currentPath.startsWith('/read') ||
-        currentPath.startsWith('/novel') ||
-        currentPath.startsWith('/read-novel')
+        currentPath === '/series' ||
+        currentPath === '/anime' ||
+        currentPath === '/discover' ||
+        currentPath === '/browse' ||
+        currentPath === '/genres'
       );
+    }
+    if (path === '/profile') {
+      return currentPath.startsWith('/profile') || currentPath.startsWith('/my-list');
+    }
+    if (path === '/novels') {
+      return currentPath.startsWith('/novel') || currentPath.startsWith('/read-novel');
+    }
+    if (path === '/manga') {
+      return currentPath.startsWith('/manga') || currentPath.startsWith('/read/');
     }
     return currentPath.startsWith(path);
   };
@@ -82,11 +100,11 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch, onOpenHelp }: Na
     <header
       className={`fixed top-0 inset-x-0 z-50 transition-colors duration-200 ${
         scrolled || currentPath !== '/'
-          ? 'bg-[#050706]/94 backdrop-blur-md border-b border-emerald-400/15'
-          : 'bg-gradient-to-b from-[#050706]/92 via-[#050706]/55 to-transparent'
+          ? 'bg-[#071510]/85 backdrop-blur-xl border-b border-emerald-400/[0.14]'
+          : 'bg-gradient-to-b from-[#07130F]/88 via-[#07130F]/45 to-transparent'
       }`}
     >
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-8 h-14 lg:h-16 flex items-center justify-between gap-2 sm:gap-5">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-8 h-12 sm:h-14 lg:h-16 flex items-center justify-between gap-2 sm:gap-5">
         {/* Zone 1: Brand Wordmark */}
         <a
           href="/"
@@ -153,15 +171,15 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch, onOpenHelp }: Na
           <div className="hidden md:block shrink-0">
             <PWAInstallButton compact />
           </div>
-          {/* MovieBox Search Trigger */}
+          {/* Search Trigger */}
           <button
             type="button"
             aria-label="Search anime catalog"
             onClick={onOpenSearch}
-            className="hidden sm:inline-flex items-center gap-2 p-0 bg-transparent border-0 text-xs sm:text-sm text-slate-300 hover:text-white transition-colors cursor-pointer"
+            className="hidden sm:inline-flex items-center gap-2 h-8 px-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-xs text-[#98B5A8] hover:text-white transition-colors cursor-pointer"
           >
-            <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <span className="truncate">Search anime...</span>
+            <Search className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Search</span>
           </button>
 
           <button
@@ -201,8 +219,8 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch, onOpenHelp }: Na
             </button>
 
             {notifOpen && (
-              <div className="absolute right-0 mt-2 w-64 sm:w-72 max-w-[calc(100vw-1.5rem)] rounded-lg border border-emerald-400/20 bg-[#050706]/95 backdrop-blur-md shadow-2xl overflow-hidden z-50">
-                <div className="px-3 py-2 border-b border-emerald-400/15 flex items-center justify-between gap-2">
+              <div className="absolute right-0 mt-2 w-64 sm:w-72 max-w-[calc(100vw-1.5rem)] rounded-xl border border-emerald-400/[0.16] bg-[#0B1D17]/95 backdrop-blur-xl shadow-2xl overflow-hidden z-50">
+                <div className="px-3.5 py-2.5 border-b border-emerald-400/[0.12] flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-white">Notifications</span>
                   <div className="flex items-center gap-2.5">
                     {unreadCount > 0 && (
@@ -223,15 +241,20 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch, onOpenHelp }: Na
                         Clear
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => setNotifOpen(false)}
+                      aria-label="Close notifications"
+                      className="p-1 bg-transparent border-0 text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
                 <div className="divide-y divide-white/[0.06] max-h-72 overflow-y-auto">
                   {notifications.length === 0 ? (
                     <div className="px-3 py-5 text-center">
-                      <p className="text-xs font-medium text-slate-300">No new notifications</p>
-                      <p className="text-[11px] text-slate-500 mt-1 leading-snug">
-                        Updates appear here only when something new is added to an episode.
-                      </p>
+                      <p className="text-xs font-medium text-slate-400">No notifications</p>
                     </div>
                   ) : (
                     notifications.map((n) => (
@@ -299,19 +322,29 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch, onOpenHelp }: Na
               </button>
 
               {userMenuOpen && (
-                <div className="absolute right-0 mt-2 w-56 rounded-xl border border-emerald-400/20 bg-[#050706]/95 backdrop-blur-md shadow-2xl overflow-hidden z-50 py-1 divide-y divide-white/[0.06]">
-                  <div className="px-4 py-2">
-                    <div className="flex items-center gap-1.5">
-                      <p className="text-sm font-semibold text-white truncate">
-                        {profile?.displayName || 'Sora Two Member'}
-                      </p>
-                      {isVerifiedStudent && (
-                        <span title="Verified Student" className="inline-flex items-center shrink-0">
-                          <BrandLogo size={18} />
-                        </span>
-                      )}
+                <div className="absolute right-0 mt-2 w-56 rounded-xl border border-emerald-400/[0.16] bg-[#0B1D17]/95 backdrop-blur-xl shadow-2xl overflow-hidden z-50 py-1 divide-y divide-white/[0.06]">
+                  <div className="px-4 py-2 flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-sm font-semibold text-white truncate">
+                          {profile?.displayName || 'Member'}
+                        </p>
+                        {isVerifiedStudent && (
+                          <span title="Verified Student" className="inline-flex items-center shrink-0">
+                            <BrandLogo size={18} />
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-400 truncate">{firebaseUser.email}</p>
                     </div>
-                    <p className="text-xs text-slate-400 truncate">{firebaseUser.email}</p>
+                    <button
+                      type="button"
+                      onClick={() => setUserMenuOpen(false)}
+                      aria-label="Close account menu"
+                      className="p-1 bg-transparent border-0 text-slate-400 hover:text-white cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                   <div className="py-1 space-y-0.5">
                     <button
@@ -323,17 +356,17 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch, onOpenHelp }: Na
                       className="w-full text-left px-4 py-2 bg-transparent border-0 text-sm text-slate-200 hover:text-madder-300 flex items-center gap-2.5 cursor-pointer"
                     >
                       <User className="w-4 h-4 text-slate-400" />
-                      <span>Profile & Stats</span>
+                      <span>Profile</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => {
                         setUserMenuOpen(false);
-                        onNavigate('/my-list');
+                        onNavigate('/profile?section=watchlist');
                       }}
                       className="w-full text-left px-4 py-2 bg-transparent border-0 text-sm text-slate-200 hover:text-madder-300 cursor-pointer"
                     >
-                      My Watchlist
+                      Watchlist
                     </button>
                     {canAccessAdminConsole && (
                       <button
@@ -345,7 +378,7 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch, onOpenHelp }: Na
                         className="w-full text-left px-4 py-2 bg-transparent border-0 text-sm text-madder-300 hover:text-madder-200 flex items-center gap-2 cursor-pointer"
                       >
                         <Shield className="w-4 h-4" />
-                        <span>Admin Dashboard</span>
+                        <span>Admin</span>
                       </button>
                     )}
                   </div>
@@ -374,54 +407,19 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch, onOpenHelp }: Na
             </button>
           )}
 
-          {/* Mobile Drawer Toggle */}
-          <button
-            type="button"
-            aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
-            onClick={() => setMobileMenuOpen((v) => !v)}
-            className="lg:hidden p-1.5 bg-transparent border-0 inline-flex items-center justify-center text-slate-300 hover:text-white cursor-pointer"
-          >
-            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
+          {/* Admin Quick Access on Mobile/Tablet */}
+          {canAccessAdminConsole && (
+            <button
+              type="button"
+              aria-label="Open admin console"
+              onClick={() => onNavigate('/admin')}
+              className="lg:hidden min-w-[36px] min-h-[36px] p-1.5 bg-transparent border-0 inline-flex items-center justify-center text-madder-300 hover:text-white cursor-pointer"
+            >
+              <Shield className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
-
-      {/* Mobile Navigation Drawer */}
-      {mobileMenuOpen && (
-        <nav
-          aria-label="Mobile quick links"
-          className="lg:hidden bg-[#0A0F0D] border-b border-emerald-400/20 px-4 py-3 grid grid-cols-2 gap-1.5"
-        >
-          {[
-            ...NAV_LINKS,
-            { label: 'Novels', path: '/novels' },
-            { label: 'Genres', path: '/genres' },
-            ...(canAccessAdminConsole ? [{ label: 'Admin Console', path: '/admin' }] : []),
-          ].map((link) => {
-            const active = isNavLinkActive(link.path);
-            return (
-              <a
-                key={link.path}
-                href={link.path}
-                onClick={(e) => {
-                  e.preventDefault();
-                  setMobileMenuOpen(false);
-                  onNavigate(link.path);
-                }}
-                className={`py-2 text-sm font-medium ${
-                  active ? 'text-madder-400 font-semibold' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                {link.label}
-                {link.path === '/downloads' && offlineCount > 0 ? ` (${offlineCount})` : ''}
-              </a>
-            );
-          })}
-          <div className="col-span-2 pt-2 border-t border-emerald-400/15">
-            <PWAInstallButton className="w-full justify-center" />
-          </div>
-        </nav>
-      )}
     </header>
   );
 }

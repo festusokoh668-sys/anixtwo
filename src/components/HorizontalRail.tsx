@@ -26,20 +26,20 @@ export function HorizontalRail({
   if (items.length === 0) return null;
 
   return (
-    <section className="space-y-2 sm:space-y-2.5">
+    <section className="space-y-2">
       <div className="flex items-end justify-between gap-4">
         <div className="min-w-0">
-          <h2 className="font-display text-lg sm:text-2xl font-semibold tracking-tight text-white truncate">
+          <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-[#F2FAF6] truncate">
             {title}
           </h2>
-          {subtitle && <p className="text-xs sm:text-sm text-slate-400 mt-0.5">{subtitle}</p>}
+          {subtitle && <p className="text-xs sm:text-sm text-[#98B5A8] mt-0.5">{subtitle}</p>}
         </div>
 
         {onViewAll && (
           <button
             type="button"
             onClick={onViewAll}
-            className="text-xs sm:text-sm font-medium text-madder-400 hover:text-madder-300 whitespace-nowrap shrink-0 cursor-pointer"
+            className="text-xs sm:text-sm font-medium text-[#98B5A8] hover:text-madder-400 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
           >
             View All
           </button>

@@ -52,44 +52,36 @@ const GATE_COPY: Record<
   }
 > = {
   video_5min: {
-    eyebrow: '5-Minute Preview Complete',
+    eyebrow: 'Preview Ended',
     headlinePrefix: 'Sign in to keep',
-    headlineAccent: 'watching!',
-    subtitle:
-      'Please sign in or create a free account to continue watching your anime or movie beyond the 5-minute preview.',
-    detailTitle: 'Continue with Google or Email',
-    detailBody:
-      'Saved offline episodes already downloaded on your device can still be watched offline anytime without signing in.',
+    headlineAccent: 'watching',
+    subtitle: 'Sign in to watch full episodes.',
+    detailTitle: 'Google or Email',
+    detailBody: 'Offline downloads stay playable anytime.',
   },
   manga_ch1: {
-    eyebrow: 'Chapter 1 Preview Complete',
+    eyebrow: 'Chapter 1 Ended',
     headlinePrefix: 'Sign in to keep',
-    headlineAccent: 'reading!',
-    subtitle:
-      'Please sign in or sign up for free to unlock Chapter 2 and all remaining manga chapters.',
-    detailTitle: 'Continue with Google or Email',
-    detailBody:
-      'Chapters you already saved offline remain readable without an internet connection.',
+    headlineAccent: 'reading',
+    subtitle: 'Sign in to read Chapter 2 and beyond.',
+    detailTitle: 'Google or Email',
+    detailBody: 'Saved chapters stay readable offline.',
   },
   novel_ch1: {
-    eyebrow: 'Chapter 1 Preview Complete',
+    eyebrow: 'Chapter 1 Ended',
     headlinePrefix: 'Sign in to keep',
-    headlineAccent: 'reading!',
-    subtitle:
-      'You have reached the end of Chapter 1. Sign in or create a free account to continue reading this light novel.',
-    detailTitle: 'Continue with Google or Email',
-    detailBody:
-      'Sync reading progress across devices and download 100-chapter novel packs for offline reading.',
+    headlineAccent: 'reading',
+    subtitle: 'Sign in to unlock all chapters.',
+    detailTitle: 'Google or Email',
+    detailBody: 'Sync progress and download chapters.',
   },
   offline_download: {
-    eyebrow: 'Account Required for Downloads',
+    eyebrow: 'Sign In Required',
     headlinePrefix: 'Sign in to save',
-    headlineAccent: 'offline!',
-    subtitle:
-      'Please sign in or create a free Sora Two account to download anime episodes, manga chapters, and novels for offline use.',
-    detailTitle: 'Continue with Google or Email',
-    detailBody:
-      'Once signed in, you can save episodes, manga, and 100-chapter novel batches directly onto this device.',
+    headlineAccent: 'offline',
+    subtitle: 'Sign in to download anime, manga, and novels.',
+    detailTitle: 'Google or Email',
+    detailBody: 'Save episodes and chapters to your device.',
   },
 };
 
@@ -120,7 +112,7 @@ export function SignInGateModal({ onNavigate }: SignInGateModalProps) {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-[540px] overflow-hidden rounded-[28px] border border-emerald-400/20 bg-[#0A0F0D] shadow-[0_28px_80px_rgba(0,0,0,0.88)]"
+        className="relative w-full max-w-[540px] overflow-hidden rounded-[28px] border border-white/[0.08] bg-[#0B1C16] shadow-[0_28px_80px_rgba(0,0,0,0.88)]"
       >
         {/* Background Character Artwork & Signature Emerald Sweeping Ribbon Arc */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
@@ -132,8 +124,8 @@ export function SignInGateModal({ onNavigate }: SignInGateModalProps) {
               alt=""
               className="h-full w-full object-cover object-center opacity-95 select-none"
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#0A0F0D] via-[#0A0F0D]/45 to-transparent" />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#0A0F0D] via-[#0A0F0D]/25 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#0B1C16] via-[#0B1C16]/45 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#0B1C16] via-[#0B1C16]/25 to-transparent" />
           </div>
 
           <svg
@@ -151,7 +143,7 @@ export function SignInGateModal({ onNavigate }: SignInGateModalProps) {
                 y2="20"
                 gradientUnits="userSpaceOnUse"
               >
-                <stop offset="0%" stopColor="#0A0F0D" stopOpacity="0" />
+                <stop offset="0%" stopColor="#0B1C16" stopOpacity="0" />
                 <stop offset="45%" stopColor="#047857" stopOpacity="0.6" />
                 <stop offset="100%" stopColor="#34D399" stopOpacity="0.9" />
               </linearGradient>
@@ -168,7 +160,7 @@ export function SignInGateModal({ onNavigate }: SignInGateModalProps) {
           type="button"
           onClick={closeSignInGate}
           aria-label="Close sign-in prompt"
-          className="absolute top-5 right-5 z-20 inline-flex h-10 w-10 items-center justify-center rounded-full bg-emerald-950/70 border border-emerald-400/20 text-emerald-100 backdrop-blur-sm transition-colors hover:bg-emerald-800/60 hover:text-white cursor-pointer"
+          className="absolute top-5 right-5 z-20 inline-flex h-10 w-10 items-center justify-center rounded-full bg-emerald-950/70 border border-white/[0.08] text-emerald-100 backdrop-blur-sm transition-colors hover:bg-emerald-800/60 hover:text-white cursor-pointer"
         >
           <X className="h-5 w-5" />
         </button>
@@ -200,7 +192,7 @@ export function SignInGateModal({ onNavigate }: SignInGateModalProps) {
             </p>
           </div>
 
-          <div className="mt-6 rounded-2xl border border-emerald-500/40 bg-[#121B16]/90 px-4 py-4 sm:px-5 backdrop-blur-md">
+          <div className="mt-6 rounded-2xl border border-emerald-500/40 bg-[#0F261E]/90 px-4 py-4 sm:px-5 backdrop-blur-md">
             <div className="flex items-center gap-3.5 sm:gap-4">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
                 <Lock className="h-5 w-5 stroke-[2.2]" />
@@ -226,7 +218,7 @@ export function SignInGateModal({ onNavigate }: SignInGateModalProps) {
             <button
               type="button"
               onClick={() => handleGoToAuth('/register')}
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded-full border border-emerald-500/50 bg-[#121B16]/90 hover:bg-emerald-600/25 px-5 py-3.5 text-sm sm:text-base font-bold text-white transition-colors cursor-pointer"
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-full border border-emerald-500/50 bg-[#0F261E]/90 hover:bg-emerald-600/25 px-5 py-3.5 text-sm sm:text-base font-bold text-white transition-colors cursor-pointer"
             >
               <UserPlus className="h-4 w-4 text-emerald-400" />
               <span>Sign Up Free</span>

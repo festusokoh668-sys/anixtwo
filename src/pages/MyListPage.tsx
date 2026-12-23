@@ -11,32 +11,33 @@ import { computeUnreadChapterCount } from '../utils/mangaLogic';
 
 interface MyListPageProps {
   onNavigate: (path: string) => void;
+  embedded?: boolean;
 }
 
 type ListTab = 'all' | 'favorites' | WatchlistStatus | `col:${string}`;
 type MangaTab = 'all' | 'favorites' | MangaLibraryStatus;
 
 const STATUS_TABS: Array<{ key: ListTab; label: string }> = [
-  { key: 'all', label: 'All Titles' },
-  { key: 'watching', label: 'Currently Watching' },
+  { key: 'all', label: 'All' },
+  { key: 'watching', label: 'Watching' },
   { key: 'plan_to_watch', label: 'Plan to Watch' },
   { key: 'completed', label: 'Completed' },
   { key: 'on_hold', label: 'On Hold' },
   { key: 'dropped', label: 'Dropped' },
-  { key: 'favorites', label: 'Favourites' },
+  { key: 'favorites', label: 'Favorites' },
 ];
 
 const MANGA_STATUS_TABS: Array<{ key: MangaTab; label: string }> = [
-  { key: 'all', label: 'All Manga' },
+  { key: 'all', label: 'All' },
   { key: 'reading', label: 'Reading' },
   { key: 'plan_to_read', label: 'Plan to Read' },
   { key: 'completed', label: 'Completed' },
   { key: 'on_hold', label: 'On Hold' },
   { key: 'dropped', label: 'Dropped' },
-  { key: 'favorites', label: 'Favourites' },
+  { key: 'favorites', label: 'Favorites' },
 ];
 
-export function MyListPage({ onNavigate }: MyListPageProps) {
+export function MyListPage({ onNavigate, embedded = false }: MyListPageProps) {
   const { firebaseUser, loading } = useAuth();
   const {
     allKnownAnime,
@@ -160,50 +161,64 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
   }, [novelCatalog, novelLibrary]);
 
   if (!loading && !firebaseUser) {
-    return (
-      <main className="min-h-screen bg-[#050706] pt-28 pb-20 px-4">
-        <div className="max-w-lg mx-auto py-8 text-center space-y-4">
+    const authPrompt = (
+      <div className={embedded ? 'py-10 text-center space-y-4' : 'max-w-lg mx-auto py-8 text-center space-y-4'}>
+        {embedded ? (
+          <h2 className="font-display text-xl font-semibold text-white">Watchlist</h2>
+        ) : (
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-            Your Library
+            Watchlist
           </h1>
-          <p className="text-sm text-slate-400">
-            Sign in to view your saved anime, manga, and novels.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-5 pt-2">
-            <button
-              type="button"
-              onClick={() => onNavigate('/login')}
-              className="p-0 bg-transparent border-0 text-sm font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('/register')}
-              className="p-0 bg-transparent border-0 text-sm font-medium text-white hover:text-madder-300 cursor-pointer"
-            >
-              Create Account
-            </button>
-          </div>
+        )}
+        <p className="text-sm text-slate-400">
+          Sign in to view saved titles.
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-5 pt-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('/login')}
+            className="p-0 bg-transparent border-0 text-sm font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('/register')}
+            className="p-0 bg-transparent border-0 text-sm font-medium text-white hover:text-madder-300 cursor-pointer"
+          >
+            Create Account
+          </button>
         </div>
+      </div>
+    );
+
+    if (embedded) return authPrompt;
+
+    return (
+      <main className="min-h-screen bg-transparent pt-28 pb-20 px-4">
+        {authPrompt}
       </main>
     );
   }
 
-  return (
-    <main className="min-h-screen bg-[#050706] pt-20 sm:pt-24 pb-20 lg:pb-16">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 space-y-8">
-        {/* Top Header & Media Section Toggle */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div>
+  const content = (
+    <div className={embedded ? 'space-y-4' : 'max-w-[1440px] mx-auto px-3 sm:px-6 space-y-5'}>
+      {/* Top Header & Media Section Toggle */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          {embedded ? (
+            <h2 className="font-display text-xl font-semibold text-white">
+              Watchlist
+            </h2>
+          ) : (
             <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
-              My Saved Library
+              Watchlist
             </h1>
-            <p className="text-sm text-slate-400 mt-1">
-              {entriesWithAnime.length} anime saved · {entriesWithManga.length} manga titles ·{' '}
-              {entriesWithNovels.length} novels in library
-            </p>
-          </div>
+          )}
+          <p className="text-xs font-mono text-slate-400 mt-1">
+            {entriesWithAnime.length} anime · {entriesWithManga.length} manga · {entriesWithNovels.length} novels
+          </p>
+        </div>
 
           {/* Media Switcher: Anime vs Manga vs Novels */}
           <div className="flex flex-wrap items-center gap-5 self-start sm:self-auto">
@@ -217,7 +232,7 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
               }`}
             >
               <Tv className="w-3.5 h-3.5" />
-              <span>Anime Watchlist ({entriesWithAnime.length})</span>
+              <span>Anime ({entriesWithAnime.length})</span>
             </button>
             <button
               type="button"
@@ -229,7 +244,7 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
               }`}
             >
               <BookOpen className="w-3.5 h-3.5" />
-              <span>Manga Library ({entriesWithManga.length})</span>
+              <span>Manga ({entriesWithManga.length})</span>
             </button>
             <button
               type="button"
@@ -273,7 +288,7 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
                   return (
                     <article
                       key={novel.id}
-                      className="flex gap-4 py-3 border-b border-emerald-400/15"
+                      className="flex gap-4 py-3 border-b border-white/[0.08]"
                     >
                       <img
                         src={novel.coverUrl}
@@ -397,17 +412,14 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
               <div className="py-12 text-center space-y-4">
                 <BookOpen className="w-12 h-12 text-slate-500 mx-auto" />
                 <h2 className="font-display text-xl font-semibold text-white">
-                  No manga in this list yet
+                  No saved manga
                 </h2>
-                <p className="text-sm text-slate-400 max-w-md mx-auto">
-                  Browse the Sora Two Japanese manga catalog and add series to track unread chapters and save favorites.
-                </p>
                 <button
                   type="button"
                   onClick={() => onNavigate('/manga')}
                   className="p-0 bg-transparent border-0 text-sm font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
                 >
-                  Browse Manga Catalog
+                  Browse Manga
                 </button>
               </div>
             ) : (
@@ -422,7 +434,7 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
                   return (
                     <article
                       key={manga.id}
-                      className="flex gap-4 py-3 border-b border-emerald-400/15"
+                      className="flex gap-4 py-3 border-b border-white/[0.08]"
                     >
                       <img
                         src={manga.coverImage}
@@ -525,9 +537,9 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
           /* ========================================================= */
           /* ANIME WATCHLIST SECTION                                   */
           /* ========================================================= */
-          <div className="space-y-6">
+          <div className="space-y-4">
             {/* Status + Custom Collection Tabs */}
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2" role="tablist">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2" role="tablist">
               {STATUS_TABS.map((tab) => {
                 const count =
                   tab.key === 'all'
@@ -583,21 +595,18 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
             {filteredAnime.length === 0 ? (
               <div className="py-12 text-center space-y-4">
                 <h2 className="font-display text-xl font-semibold text-white">
-                  No titles in this collection yet
+                  No saved titles
                 </h2>
-                <p className="text-sm text-slate-400 max-w-md mx-auto">
-                  Explore the Sora Two anime catalog and save series or films to track your episodes and custom collections.
-                </p>
                 <button
                   type="button"
-                  onClick={() => onNavigate('/discover')}
+                  onClick={() => onNavigate('/series')}
                   className="p-0 bg-transparent border-0 text-sm font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
                 >
-                  Discover Anime
+                  Browse Series
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
                 {filteredAnime.map(({ entry, anime }) => {
                   const firstEp = anime.seasons[0]?.episodes[0];
                   const isEditingCol = editingCollectionId === anime.id;
@@ -609,7 +618,7 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
                   return (
                     <article
                       key={anime.id}
-                      className="flex gap-4 py-3 border-b border-emerald-400/15"
+                      className="flex gap-4 py-3 border-b border-white/[0.08]"
                     >
                       <img
                         src={anime.posterImage}
@@ -658,7 +667,7 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
                               }
                               placeholder="Collection name"
                               aria-label={`Custom collection name for ${anime.title}`}
-                              className="flex-1 min-w-0 px-0 py-1 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-white focus:outline-none focus:border-madder-500"
+                              className="flex-1 min-w-0 px-0 py-1 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-white focus:outline-none focus:border-madder-500"
                             />
                             <button
                               type="submit"
@@ -689,11 +698,11 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
                             aria-label={`Watch status for ${anime.title}`}
                             className="px-0 py-1 rounded-none bg-transparent border-0 text-xs text-slate-200 focus:outline-none cursor-pointer"
                           >
-                            <option value="watching" className="bg-[#0A0F0D]">Currently Watching</option>
-                            <option value="plan_to_watch" className="bg-[#0A0F0D]">Plan to Watch</option>
-                            <option value="completed" className="bg-[#0A0F0D]">Completed</option>
-                            <option value="on_hold" className="bg-[#0A0F0D]">On Hold</option>
-                            <option value="dropped" className="bg-[#0A0F0D]">Dropped</option>
+                            <option value="watching" className="bg-[#0B1C16]">Watching</option>
+                            <option value="plan_to_watch" className="bg-[#0B1C16]">Plan to Watch</option>
+                            <option value="completed" className="bg-[#0B1C16]">Completed</option>
+                            <option value="on_hold" className="bg-[#0B1C16]">On Hold</option>
+                            <option value="dropped" className="bg-[#0B1C16]">Dropped</option>
                           </select>
 
                           <button
@@ -737,7 +746,14 @@ export function MyListPage({ onNavigate }: MyListPageProps) {
             )}
           </div>
         )}
-      </div>
+    </div>
+  );
+
+  if (embedded) return content;
+
+  return (
+    <main className="min-h-screen bg-transparent pt-20 sm:pt-24 pb-20 lg:pb-16">
+      {content}
     </main>
   );
 }

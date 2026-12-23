@@ -66,9 +66,9 @@ const THEME_STYLES: Record<
   }
 > = {
   dark: {
-    pageBg: 'bg-[#050706]',
-    surfaceBg: 'bg-[#0A0F0D]/95',
-    border: 'border-emerald-400/15',
+    pageBg: 'bg-[#071510]',
+    surfaceBg: 'bg-[#0B1C16]/95',
+    border: 'border-white/[0.08]',
     textPrimary: 'text-white',
     textSecondary: 'text-slate-300',
     textMuted: 'text-slate-400',
@@ -143,6 +143,8 @@ export function NovelReader({
   const completedKeyRef = useRef<string>('');
   const fetchSeqRef = useRef<number>(0);
   const ch1PromptedIdRef = useRef<string>('');
+  const settingsPanelRef = useRef<HTMLDivElement>(null);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
 
   const novelRef = useRef(novel);
   novelRef.current = novel;
@@ -208,9 +210,7 @@ export function NovelReader({
       setChapterBody(null);
       setGuestLocked(false);
       setLoadingContent(false);
-      setContentError(
-        loadingChapters ? null : 'Chapter currently unavailable from external sources'
-      );
+      setContentError(loadingChapters ? null : 'Chapter unavailable');
       return;
     }
 
@@ -276,9 +276,7 @@ export function NovelReader({
 
       if (!allowed) {
         if (!isOnline) {
-          setContentError(
-            'You are currently offline and this chapter has not been saved for offline reading.'
-          );
+          setContentError('Offline · not saved');
           return;
         }
         setGuestLocked(true);
@@ -287,7 +285,7 @@ export function NovelReader({
       }
 
       if (!ch.url) {
-        setContentError('Chapter currently unavailable from external sources');
+        setContentError('Chapter unavailable');
         return;
       }
 
@@ -316,11 +314,7 @@ export function NovelReader({
       .catch(() => {
         if (cancelled || fetchSeqRef.current !== seq) return;
         setChapterBody(null);
-        setContentError(
-          isOnline
-            ? 'Chapter currently unavailable from external sources'
-            : 'Offline and chapter not saved to device.'
-        );
+        setContentError(isOnline ? 'Chapter unavailable' : 'Offline · not saved');
       })
       .finally(() => {
         if (!cancelled && fetchSeqRef.current === seq) {
@@ -434,6 +428,20 @@ export function NovelReader({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [prevChapter, nextChapter, handleGuardedSelectChapter]);
+
+  // Dismiss reader settings popover when tapping or clicking anywhere outside it
+  useEffect(() => {
+    if (!showSettings) return;
+    const handleOutsidePointer = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (settingsPanelRef.current?.contains(target)) return;
+      if (settingsButtonRef.current?.contains(target)) return;
+      setShowSettings(false);
+    };
+    document.addEventListener('pointerdown', handleOutsidePointer, true);
+    return () => document.removeEventListener('pointerdown', handleOutsidePointer, true);
+  }, [showSettings]);
 
   const filteredChapters = useMemo(() => {
     const q = chapterFilter.trim().toLowerCase();
@@ -560,7 +568,7 @@ export function NovelReader({
                   className={`pl-7 pr-6 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer focus:outline-none focus:border-madder-500 ${theme.border} ${theme.surfaceBg} ${theme.textPrimary}`}
                 >
                   {availableSources.map((src) => (
-                    <option key={src.id} value={src.id} className="bg-[#0A0F0D] text-white">
+                    <option key={src.id} value={src.id} className="bg-[#0B1C16] text-white">
                       {src.name}
                     </option>
                   ))}
@@ -609,6 +617,7 @@ export function NovelReader({
             </button>
 
             <button
+              ref={settingsButtonRef}
               type="button"
               onClick={() => {
                 setShowSettings((v) => !v);
@@ -630,11 +639,14 @@ export function NovelReader({
 
       {/* Reading Controls Panel */}
       {showSettings && (
-        <div className="fixed top-16 right-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-emerald-400/20 bg-[#121B16] text-white shadow-2xl p-5 space-y-5">
+        <div
+          ref={settingsPanelRef}
+          className="fixed top-16 right-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-white/[0.08] bg-[#0F261E] text-white shadow-2xl p-5 space-y-5"
+        >
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-display font-bold flex items-center gap-2">
               <Type className="w-4 h-4 text-madder-400" />
-              Reading Controls
+              Reader
             </h3>
             <div className="flex items-center gap-1">
               <button
@@ -662,7 +674,7 @@ export function NovelReader({
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  { id: 'dark', label: 'Dark', icon: Moon, preview: 'bg-[#050706] text-slate-200' },
+                  { id: 'dark', label: 'Dark', icon: Moon, preview: 'bg-[#071510] text-slate-200' },
                   { id: 'sepia', label: 'Sepia', icon: BookOpen, preview: 'bg-[#F4ECD8] text-[#2C241B]' },
                   { id: 'light', label: 'Light', icon: Sun, preview: 'bg-white text-slate-900' },
                 ] as const
@@ -679,7 +691,7 @@ export function NovelReader({
                     } ${
                       active
                         ? 'border-madder-500 ring-2 ring-madder-500/40'
-                        : 'border-emerald-400/20 opacity-85 hover:opacity-100'
+                        : 'border-white/[0.08] opacity-85 hover:opacity-100'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5" />
@@ -710,7 +722,7 @@ export function NovelReader({
                     className={`py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${f.cls} ${
                       active
                         ? 'bg-madder-600 text-white border-madder-500'
-                        : 'bg-[#121B16]/75 text-slate-300 border-emerald-400/20 hover:bg-white/10'
+                        : 'bg-[#0F261E]/75 text-slate-300 border-white/[0.08] hover:bg-white/10'
                     }`}
                   >
                     {f.label}
@@ -732,7 +744,7 @@ export function NovelReader({
               <button
                 type="button"
                 onClick={() => updateReaderSettings({ fontSizePx: readerSettings.fontSizePx - 1 })}
-                className="p-2 rounded-lg bg-[#121B16]/75 hover:bg-white/10 border border-emerald-400/20 cursor-pointer"
+                className="p-2 rounded-lg bg-[#0F261E]/75 hover:bg-white/10 border border-white/[0.08] cursor-pointer"
                 aria-label="Decrease font size"
               >
                 <Minus className="w-3.5 h-3.5" />
@@ -749,7 +761,7 @@ export function NovelReader({
               <button
                 type="button"
                 onClick={() => updateReaderSettings({ fontSizePx: readerSettings.fontSizePx + 1 })}
-                className="p-2 rounded-lg bg-[#121B16]/75 hover:bg-white/10 border border-emerald-400/20 cursor-pointer"
+                className="p-2 rounded-lg bg-[#0F261E]/75 hover:bg-white/10 border border-white/[0.08] cursor-pointer"
                 aria-label="Increase font size"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -799,9 +811,15 @@ export function NovelReader({
 
       {/* Chapters Drawer */}
       {showChaptersDrawer && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm">
-          <div className="w-full max-w-sm bg-[#0A0F0D] border-l border-emerald-400/20 h-full flex flex-col text-white shadow-2xl">
-            <div className="p-4 border-b border-emerald-400/20 flex items-center justify-between">
+        <div
+          onClick={() => setShowChaptersDrawer(false)}
+          className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-[#0B1C16] border-l border-white/[0.08] h-full flex flex-col text-white shadow-2xl"
+          >
+            <div className="p-4 border-b border-white/[0.08] flex items-center justify-between">
               <div>
                 <h3 className="font-display font-bold text-sm">Chapters ({chapters.length})</h3>
                 <p className="text-xs text-slate-400 truncate max-w-[240px]">
@@ -818,13 +836,13 @@ export function NovelReader({
               </button>
             </div>
 
-            <div className="p-3 border-b border-emerald-400/20">
+            <div className="p-3 border-b border-white/[0.08]">
               <input
                 type="text"
                 value={chapterFilter}
                 onChange={(e) => setChapterFilter(e.target.value)}
                 placeholder="Filter chapters..."
-                className="w-full px-3 py-2 rounded-xl bg-[#121B16]/75 border border-emerald-400/20 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-madder-500"
+                className="w-full px-3 py-2 rounded-xl bg-[#0F261E]/75 border border-white/[0.08] text-xs text-white placeholder-slate-500 focus:outline-none focus:border-madder-500"
               />
             </div>
 
@@ -861,9 +879,7 @@ export function NovelReader({
                 );
               })}
               {filteredChapters.length === 0 && (
-                <p className="text-xs text-slate-500 text-center py-8">
-                  No chapters match your filter.
-                </p>
+                <p className="text-xs text-slate-500 text-center py-8">No matches.</p>
               )}
             </div>
           </div>
@@ -879,7 +895,7 @@ export function NovelReader({
           {/* Loading Skeleton while scraping live chapter */}
           {(loadingChapters || loadingContent) && (
             <div className="space-y-6 animate-pulse">
-              <div className="text-center space-y-3 pb-8 border-b border-emerald-400/20">
+              <div className="text-center space-y-3 pb-8 border-b border-white/[0.08]">
                 <div className="h-3 w-32 bg-madder-500/30 rounded mx-auto" />
                 <div className="h-8 w-3/4 bg-white/10 rounded-lg mx-auto" />
                 <div className="h-3 w-48 bg-white/10 rounded mx-auto" />
@@ -902,10 +918,10 @@ export function NovelReader({
               <Lock className="w-10 h-10 text-madder-400 mx-auto" />
               <div className="space-y-2">
                 <h1 className={`font-display text-xl font-bold ${theme.textPrimary}`}>
-                  Sign in to continue reading Chapter {currentChapter?.number}
+                  Sign in for Chapter {currentChapter?.number}
                 </h1>
                 <p className={`text-sm max-w-md mx-auto ${theme.textMuted}`}>
-                  Free guest previews include Chapter 1. Sign in or create a free account with Google or Email to unlock all chapters.
+                  Chapter 1 is free. Sign in to unlock all chapters.
                 </p>
               </div>
               <button
@@ -913,7 +929,7 @@ export function NovelReader({
                 onClick={() => openSignInGate('novel_ch1')}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-madder-600 hover:bg-madder-500 text-white text-sm font-semibold transition-colors cursor-pointer"
               >
-                <span>Sign In or Sign Up</span>
+                <span>Sign In</span>
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
@@ -927,11 +943,10 @@ export function NovelReader({
               <AlertCircle className="w-10 h-10 text-madder-400 mx-auto" />
               <div className="space-y-2">
                 <h1 className={`font-display text-xl font-bold ${theme.textPrimary}`}>
-                  Chapter currently unavailable from external sources
+                  Chapter unavailable
                 </h1>
                 <p className={`text-sm max-w-md mx-auto ${theme.textMuted}`}>
-                  {contentError ||
-                    `We could not retrieve this chapter from ${activeSourceLabel}. Try switching to another external novel source below or retrying in a moment.`}
+                  {contentError || 'Switch source or retry.'}
                 </p>
               </div>
 
@@ -951,7 +966,7 @@ export function NovelReader({
                       className={`px-3 py-2 rounded-xl border text-xs font-semibold focus:outline-none focus:border-madder-500 ${theme.border} ${theme.surfaceBg} ${theme.textPrimary}`}
                     >
                       {availableSources.map((src) => (
-                        <option key={src.id} value={src.id} className="bg-[#0A0F0D] text-white">
+                        <option key={src.id} value={src.id} className="bg-[#0B1C16] text-white">
                           {src.name}
                         </option>
                       ))}
@@ -1018,12 +1033,12 @@ export function NovelReader({
                 currentChapter.number <= 1 &&
                 nextChapter &&
                 !getSavedNovelChapter(novel.slug, nextChapter.id, nextChapter.number) && (
-                  <div className="mt-12 rounded-2xl border border-madder-500/35 bg-[#121B16] p-5 text-center space-y-3 text-white">
+                  <div className="mt-12 rounded-2xl border border-madder-500/35 bg-[#0F261E] p-5 text-center space-y-3 text-white">
                     <p className="text-xs font-mono uppercase tracking-wider text-madder-300">
-                      End of Chapter 1 Guest Preview
+                      Chapter 1 Complete
                     </p>
                     <p className="text-sm text-slate-200">
-                      Sign in or create a free account to continue reading Chapter {nextChapter.number} and beyond.
+                      Sign in to read Chapter {nextChapter.number} and beyond.
                     </p>
                     <button
                       type="button"
@@ -1031,7 +1046,7 @@ export function NovelReader({
                       className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-madder-600 hover:bg-madder-500 text-xs sm:text-sm font-semibold text-white cursor-pointer"
                     >
                       <Lock className="w-3.5 h-3.5" />
-                      <span>Sign In to Continue</span>
+                      <span>Sign In</span>
                     </button>
                   </div>
                 )}
@@ -1062,7 +1077,7 @@ export function NovelReader({
               onClick={onBackToDetail}
               className={`px-4 py-3 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${theme.border} ${theme.textMuted} hover:text-madder-400`}
             >
-              Table of Contents
+              Chapters
             </button>
 
             {nextChapter ? (
@@ -1082,7 +1097,7 @@ export function NovelReader({
                 onClick={onBackToDetail}
                 className="px-5 py-3 rounded-xl bg-emerald-600/20 border border-emerald-500/30 text-emerald-400 text-sm font-semibold cursor-pointer"
               >
-                End of Available Chapters
+                Latest Chapter
               </button>
             )}
           </footer>

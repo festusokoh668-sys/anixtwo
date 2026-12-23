@@ -16,13 +16,13 @@ import { OfflineIndicator, PWAInstallGateModal } from './components/PWAInstallUI
 import { BatchDownloadModal } from './components/BatchDownloadModal';
 import { EntranceIntro } from './components/EntranceIntro';
 import { SignInGateModal } from './components/SignInGateModal';
+import { AmbientLogoBackdrop } from './components/AmbientLogoBackdrop';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { HomePage } from './pages/HomePage';
 import { BrowsePage } from './pages/BrowsePage';
 import { SearchPage } from './pages/SearchPage';
 import { AnimeDetailPage } from './pages/AnimeDetailPage';
 import { WatchPage } from './pages/WatchPage';
-import { MyListPage } from './pages/MyListPage';
 import { AuthPage } from './pages/AuthPages';
 import { ProfilePage } from './pages/ProfilePage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
@@ -248,7 +248,7 @@ function AppShell() {
   useKeyboardShortcuts({
     pathname,
     onOpenSearch: () => {
-      if (pathname !== '/search') setSearchOverlayOpen(true);
+      if (pathname !== '/search') navigate('/search');
     },
     onToggleHelp: handleToggleHelp,
     onCloseModals: () => {
@@ -280,7 +280,7 @@ function AppShell() {
       return <BrowsePage mode="browse" initialSearch={search} onNavigate={navigate} />;
     }
     if (pathname === '/movies') {
-      return <BrowsePage mode="movies" initialSearch={search} onNavigate={navigate} />;
+      return <NovelHomePage onNavigate={navigate} />;
     }
     if (pathname === '/series') {
       return <BrowsePage mode="series" initialSearch={search} onNavigate={navigate} />;
@@ -298,7 +298,7 @@ function AppShell() {
       );
     }
     if (pathname === '/my-list') {
-      return <MyListPage onNavigate={navigate} />;
+      return <ProfilePage onNavigate={navigate} initialSection="watchlist" initialSearch={search} />;
     }
     if (pathname === '/downloads') {
       return <DownloadsPage onNavigate={navigate} initialSearch={search} />;
@@ -313,11 +313,11 @@ function AppShell() {
       return <AuthPage mode="reset" onNavigate={navigate} />;
     }
     if (pathname === '/profile') {
-      return <ProfilePage onNavigate={navigate} />;
+      return <ProfilePage onNavigate={navigate} initialSearch={search} />;
     }
     if (pathname === '/admin') {
       if (authLoading) {
-        return <main className="min-h-screen bg-[#050706]" />;
+        return <main className="min-h-screen bg-transparent" />;
       }
       if (!canAccessAdminConsole) {
         return <HomePage onNavigate={navigate} />;
@@ -367,19 +367,20 @@ function AppShell() {
   };
 
   return (
-    <div className="min-h-screen bg-[#050706] text-slate-100 flex flex-col overflow-x-clip">
+    <div className="relative min-h-screen bg-[#07130F] text-[#F2FAF6] flex flex-col overflow-x-clip">
+      <AmbientLogoBackdrop />
       {!hideNavChrome && (
         <Navbar
           currentPath={pathname}
           onNavigate={navigate}
-          onOpenSearch={() => setSearchOverlayOpen(true)}
+          onOpenSearch={() => navigate('/search')}
           onOpenHelp={() => {
             setShortcutsModalTab('about');
             setShortcutsModalOpen(true);
           }}
         />
       )}
-      <div className="flex-1">{renderRoute()}</div>
+      <div className="relative z-10 flex-1">{renderRoute()}</div>
       {!hideNavChrome && <Footer onNavigate={navigate} onReplayIntro={() => setIntroActive(true)} />}
       {!hideNavChrome && <MobileBottomNav currentPath={pathname} onNavigate={navigate} />}
       <SearchOverlay
@@ -401,7 +402,7 @@ function AppShell() {
       {!announcementDismissed && !hideNavChrome && (
         <aside
           aria-label="Sora Two studio update"
-          className="fixed bottom-20 lg:bottom-5 left-4 z-40 max-w-sm rounded-xl border border-emerald-400/25 bg-[#0A0F0D]/95 backdrop-blur-md px-4 py-3 shadow-2xl"
+          className="fixed bottom-20 lg:bottom-5 left-4 z-40 max-w-sm rounded-xl border border-emerald-400/[0.16] bg-[#0B1D17]/95 backdrop-blur-md px-4 py-3 shadow-2xl"
         >
           <div className="flex items-start gap-2.5">
             <Megaphone className="w-4 h-4 text-madder-400 shrink-0 mt-0.5" />

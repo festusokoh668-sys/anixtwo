@@ -517,14 +517,14 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
         ? `Downloading ${activeForThisAnime.length} ep · ${activeAvgProgress}%`
         : selectedEpisodeIds.size > 0
         ? `${selectedEpisodeIds.size} episode${selectedEpisodeIds.size === 1 ? '' : 's'} selected`
-        : 'Download ready · Tap to open';
+        : 'Tap to open';
 
     return (
       <div
         role="region"
         aria-label={`Minimized download popup for ${anime.title}`}
         data-testid="batch-download-minimized"
-        className="fixed bottom-16 lg:bottom-5 right-3 sm:right-5 left-3 sm:left-auto z-[90] sm:w-80 rounded-xl border border-emerald-400/25 bg-[#0A0F0D]/95 backdrop-blur-md shadow-2xl flex items-center gap-2 px-3 py-2"
+        className="fixed bottom-16 lg:bottom-5 right-3 sm:right-5 left-3 sm:left-auto z-[90] sm:w-80 rounded-xl border border-white/[0.1] bg-[#0B1C16]/95 backdrop-blur-md shadow-2xl flex items-center gap-2 px-3 py-2"
       >
         <button
           type="button"
@@ -532,7 +532,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
           className="min-w-0 flex-1 min-h-[44px] flex items-center gap-2.5 text-left bg-transparent border-0 p-0 cursor-pointer"
           aria-label={`Restore download popup for ${anime.title}`}
         >
-          <div className="w-8 h-11 rounded overflow-hidden bg-[#121B16] shrink-0">
+          <div className="w-8 h-11 rounded overflow-hidden bg-[#0F261E] shrink-0">
             {anime.posterImage || anime.coverImage ? (
               <img
                 src={anime.posterImage || anime.coverImage}
@@ -575,10 +575,10 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="my-auto w-full max-w-2xl rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] shadow-2xl flex flex-col max-h-[calc(100dvh-1.25rem)] sm:max-h-[88dvh]"
+        className="my-auto w-full max-w-2xl rounded-2xl border border-white/[0.08] bg-[#0B1C16] shadow-2xl flex flex-col max-h-[calc(100dvh-1.25rem)] sm:max-h-[88dvh]"
       >
         {/* Pinned Header */}
-        <div className="shrink-0 px-3.5 sm:px-4 pt-3 pb-2.5 border-b border-emerald-400/15 flex items-start justify-between gap-2.5">
+        <div className="shrink-0 px-3.5 sm:px-4 pt-3 pb-2.5 border-b border-white/[0.08] flex items-start justify-between gap-2.5">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
@@ -589,7 +589,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
-            <div className="w-10 h-14 rounded-lg overflow-hidden bg-[#121B16] border border-emerald-400/20 shrink-0">
+            <div className="w-10 h-14 rounded-lg overflow-hidden bg-[#0F261E] border border-white/[0.08] shrink-0">
               {anime.posterImage || anime.coverImage ? (
                 <img
                   src={anime.posterImage || anime.coverImage}
@@ -648,7 +648,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] p-3 sm:p-4 space-y-3">
           {/* Season Tabs (when multiple seasons exist) */}
           {anime.seasons.length > 1 && (
-            <div className="flex items-center gap-4 overflow-x-auto pb-1 border-b border-emerald-400/15 no-scrollbar">
+            <div className="flex items-center gap-4 overflow-x-auto pb-1 border-b border-white/[0.08] no-scrollbar">
               {anime.seasons.map((s) => (
                 <button
                   key={s.seasonNumber}
@@ -667,7 +667,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
           )}
 
           {/* Quality & Audio Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 py-1 border-b border-emerald-400/15">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 py-1 border-b border-white/[0.08]">
             <div className="flex items-center gap-2.5 flex-wrap">
               <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
                 Quality
@@ -788,9 +788,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                 >
                   <CheckSquare className="w-3.5 h-3.5 text-madder-400" />
                   <span>
-                    {allInRangeSelected
-                      ? `Deselect ${activeRange.label}`
-                      : `Select All ${activeRange.label}`}
+                    {allInRangeSelected ? 'Deselect All' : 'Select All'}
                   </span>
                 </button>
 
@@ -846,7 +844,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                           ? 'bg-madder-950/70 border-madder-400/60 text-madder-300 cursor-default'
                           : selected
                           ? 'bg-madder-600 border-madder-400 text-white shadow-[0_0_12px_rgba(16,185,129,0.35)] cursor-pointer'
-                          : 'bg-[#121B16]/75 border-emerald-400/20 text-slate-200 hover:border-madder-400 hover:text-white cursor-pointer'
+                          : 'bg-[#0F261E]/75 border-white/[0.08] text-slate-200 hover:border-madder-400 hover:text-white cursor-pointer'
                       }`}
                     >
                       <span className="text-sm leading-tight">{ep.episodeNumber}</span>
@@ -891,7 +889,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                               ? 'bg-emerald-600/25 border-emerald-400 text-emerald-300'
                               : selected
                               ? 'bg-madder-600 border-madder-400 text-white'
-                              : 'border-emerald-400/30 text-transparent'
+                              : 'border-white/[0.12] text-transparent'
                           }`}
                         >
                           <Check className="w-3 h-3" />
@@ -924,21 +922,21 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
         </div>
 
         {/* Pinned Download Area & Device Storage Remaining */}
-        <div className="shrink-0 px-3.5 sm:px-4 py-2.5 border-t border-emerald-400/15 bg-[#061A12] space-y-2">
+        <div className="shrink-0 px-3.5 sm:px-4 py-2.5 border-t border-white/[0.08] bg-[#061A12] space-y-2">
           {/* Device Storage Remaining Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
             <span className="inline-flex items-center gap-1.5 text-slate-300">
               <HardDrive className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               {deviceStorage.hasDeviceQuota && deviceStorage.availableBytes !== null ? (
                 <span>
-                  Storage Remaining:{' '}
+                  Free:{' '}
                   <strong className={exceedsRemainingSpace ? 'text-amber-300' : 'text-emerald-300'}>
-                    {formatOfflineBytes(deviceStorage.availableBytes)} free
+                    {formatOfflineBytes(deviceStorage.availableBytes)}
                   </strong>
                 </span>
               ) : (
                 <span>
-                  Offline Used:{' '}
+                  Used:{' '}
                   <strong className="text-emerald-300">
                     {formatOfflineBytes(storageSummary.totalOfflineBytes)}
                   </strong>
@@ -947,9 +945,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
             </span>
 
             {exceedsRemainingSpace && (
-              <span className="text-amber-300 font-semibold">
-                Exceeds free space
-              </span>
+              <span className="text-amber-300 font-semibold">Low space</span>
             )}
           </div>
 

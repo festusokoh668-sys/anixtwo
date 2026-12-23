@@ -22,7 +22,6 @@ import {
   type OfflineEpisodeRecord,
 } from '../lib/offlineStorage';
 import { IDB_MANIFEST_URI } from '../utils/offlineManifestLogic';
-import { AnimeBackdropImage } from './AnimeBackdropImage';
 import {
   computeRotatedSeekRatio,
   enterLandscapeFullscreen,
@@ -480,8 +479,8 @@ export function VideoPlayer({
           setDubUnavailable(hasOtherOfflineAudio);
           setPlayerError(
             hasOtherOfflineAudio
-              ? 'Offline English Dub is not saved on this device yet. Only Japanese (Sub) is saved offline.'
-              : 'You are offline and this episode has not been saved to this device yet.'
+              ? 'Offline Dub not saved.'
+              : 'Offline · not saved.'
           );
           setLoadingStream(false);
         }
@@ -584,7 +583,7 @@ export function VideoPlayer({
               setPlayerError(
                 data?.error && audioTrack === 'dub' && data?.audioUsed !== 'sub'
                   ? data.error
-                  : 'English Dub is not available for this episode yet.'
+                  : 'English Dub unavailable.'
               );
               setLoadingStream(false);
               return;
@@ -895,9 +894,9 @@ export function VideoPlayer({
         if (hlsRef.current === hls) hlsRef.current = null;
         setLoadingStream(false);
         if (offlineRecord.status === 'partial') {
-          setPlayerError('Downloaded portion finished — remaining segments are still downloading or offline.');
+          setPlayerError('Partial download finished.');
         } else {
-          setPlayerError('Could not play this cached offline episode. Try re-downloading it.');
+          setPlayerError('Offline playback failed. Re-download.');
         }
       });
 
@@ -1870,7 +1869,7 @@ export function VideoPlayer({
         className={
           localCssRotated || fillContainer || isLocalFsActive
             ? 'relative w-full h-full bg-transparent'
-            : 'relative w-full h-full bg-black'
+            : 'relative w-full h-full bg-[#07130F]/85'
         }
       >
       <video
@@ -1998,10 +1997,10 @@ export function VideoPlayer({
               setMutedByAutoplay(false);
             }
           }}
-          className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/75 hover:bg-madder-600 border border-emerald-400/35 text-xs font-semibold text-white shadow-lg backdrop-blur-sm transition-colors cursor-pointer"
+          className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/55 hover:bg-madder-600 border border-white/[0.1] text-xs font-semibold text-white backdrop-blur-sm transition-colors cursor-pointer"
         >
           <VolumeX className="w-3.5 h-3.5 text-madder-400" />
-          <span>Tap for Sound</span>
+          <span>Unmute</span>
         </button>
       )}
 
@@ -2009,34 +2008,16 @@ export function VideoPlayer({
       {(loadingStream || isBuffering) && !playerError && (
         <div
           className={`absolute inset-0 z-20 flex items-center justify-center pointer-events-none ${
-            loadingStream ? 'bg-[#0A0F0D]/85' : 'bg-black/25'
+            loadingStream ? 'bg-[#07130F]/92' : 'bg-[#07130F]/30'
           }`}
         >
-          {loadingStream && poster && (
-            <div className="pointer-events-none absolute inset-0 opacity-25 blur-sm">
-              <AnimeBackdropImage
-                extraCandidates={[poster]}
-                alt=""
-                disablePortraitLayer
-              />
-            </div>
-          )}
-          <Loader2 className="relative z-10 w-10 h-10 text-madder-500 animate-spin" />
+          <Loader2 className="relative z-10 w-7 h-7 text-madder-500 animate-spin" />
         </div>
       )}
 
       {/* Clean Fallback Error Overlay */}
       {playerError && (
-        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#0A0F0D]/95 p-6 text-center">
-          {poster && (
-            <div className="pointer-events-none absolute inset-0 opacity-20 blur-sm">
-              <AnimeBackdropImage
-                extraCandidates={[poster]}
-                alt=""
-                disablePortraitLayer
-              />
-            </div>
-          )}
+        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#07130F]/95 p-6 text-center">
           <div className="relative z-10 max-w-sm space-y-4">
             <p className="text-sm text-slate-200 leading-relaxed">{playerError}</p>
             <div className="flex flex-wrap items-center justify-center gap-3">
@@ -2046,7 +2027,7 @@ export function VideoPlayer({
                   onClick={onSwitchToSub}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition-colors cursor-pointer"
                 >
-                  <span>Watch Japanese (Sub)</span>
+                  <span>Watch Sub</span>
                 </button>
               )}
               <button
@@ -2065,10 +2046,10 @@ export function VideoPlayer({
                 <button
                   type="button"
                   onClick={onManageSource}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-transparent border border-emerald-400/20 hover:border-white/30 text-xs font-semibold text-emerald-300 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-transparent border border-white/[0.08] hover:border-white/30 text-xs font-semibold text-emerald-300 transition-colors cursor-pointer"
                 >
                   <Shield className="w-3.5 h-3.5" />
-                  <span>Manage Source</span>
+                  <span>Source</span>
                 </button>
               )}
             </div>
@@ -2080,7 +2061,7 @@ export function VideoPlayer({
       {controlsMode === 'custom' && !playerError && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/95 via-black/70 to-transparent px-4 pt-10 pb-3 transition-opacity duration-300 ${
+          className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent px-4 pt-10 pb-3 transition-opacity duration-300 ${
             localControlsVisible || !localPlaying ? 'opacity-100' : 'opacity-0 pointer-events-none'
           }`}
         >
@@ -2238,9 +2219,9 @@ export function VideoPlayer({
                     onChange={(e) => setLocalSubtitleIndex(Number(e.target.value))}
                     className="bg-transparent border-0 p-0 text-xs text-white focus:outline-none cursor-pointer"
                   >
-                    <option value={-1} className="bg-[#121B16]">Off</option>
+                    <option value={-1} className="bg-[#0F261E]">Off</option>
                     {proxiedSubtitles.map((sub, idx) => (
-                      <option key={sub.id} value={idx} className="bg-[#121B16]">
+                      <option key={sub.id} value={idx} className="bg-[#0F261E]">
                         {sub.lang}
                       </option>
                     ))}
@@ -2266,7 +2247,7 @@ export function VideoPlayer({
                     className="bg-transparent border-0 p-0 text-xs font-mono text-white focus:outline-none cursor-pointer"
                   >
                     {qualityOptions.map((opt) => (
-                      <option key={opt.label} value={opt.levelIndex} className="bg-[#121B16]">
+                      <option key={opt.label} value={opt.levelIndex} className="bg-[#0F261E]">
                         {opt.label}
                       </option>
                     ))}

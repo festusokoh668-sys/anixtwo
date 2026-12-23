@@ -111,22 +111,77 @@ export function getCatalogByDiscoverTab(
   }
 }
 
+export function normalizeSearchText(raw?: string | null): string {
+  return String(raw || '')
+    .replace(/[\u00A0\u200B-\u200D\uFEFF]/g, ' ')
+    .replace(/[\u2018\u2019\u2032]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function toSearchCompactKey(raw?: string | null): string {
+  return normalizeSearchText(raw).replace(/[^a-z0-9]/g, '');
+}
+
+function matchesAnimeSearch(item: Anime, rawQuery: string): boolean {
+  const normalizedQuery = normalizeSearchText(rawQuery);
+  if (!normalizedQuery) return true;
+
+  const title = normalizeSearchText(item.title);
+  const altTitle = normalizeSearchText(item.alternativeTitle);
+  const studio = normalizeSearchText(item.studio);
+  const genres = Array.isArray(item.genres)
+    ? item.genres.map((g) => normalizeSearchText(g)).filter(Boolean)
+    : [];
+
+  if (
+    title.includes(normalizedQuery) ||
+    altTitle.includes(normalizedQuery) ||
+    studio.includes(normalizedQuery) ||
+    genres.some((g) => g.includes(normalizedQuery))
+  ) {
+    return true;
+  }
+
+  const compactQuery = toSearchCompactKey(normalizedQuery);
+  if (compactQuery.length >= 3) {
+    if (
+      toSearchCompactKey(title).includes(compactQuery) ||
+      toSearchCompactKey(altTitle).includes(compactQuery)
+    ) {
+      return true;
+    }
+  }
+
+  const queryTokens = normalizedQuery
+    .split(/[\s\-_:;,.!?/()]+/)
+    .filter((t) => t.length > 0);
+  if (queryTokens.length > 1) {
+    const combined = `${title} ${altTitle} ${studio} ${genres.join(' ')}`;
+    const combinedCompact = toSearchCompactKey(combined);
+    return queryTokens.every((token) => {
+      if (combined.includes(token)) return true;
+      const compactToken = toSearchCompactKey(token);
+      return compactToken.length >= 2 && combinedCompact.includes(compactToken);
+    });
+  }
+
+  return false;
+}
+
 export function filterAndSortAnime(catalogue: Anime[], filters: BrowseFilters): Anime[] {
-  const normalizedQuery = filters.query.trim().toLowerCase();
+  const normalizedQuery = normalizeSearchText(filters.query);
   const baseList =
     filters.categoryTab && filters.categoryTab !== 'all'
       ? getCatalogByDiscoverTab(catalogue, filters.categoryTab)
       : catalogue;
 
   const filtered = baseList.filter((item) => {
-    if (normalizedQuery) {
-      const matchesTitle = item.title.toLowerCase().includes(normalizedQuery);
-      const matchesAlt = item.alternativeTitle.toLowerCase().includes(normalizedQuery);
-      const matchesGenre = item.genres.some((g) => g.toLowerCase().includes(normalizedQuery));
-      const matchesStudio = item.studio.toLowerCase().includes(normalizedQuery);
-      if (!matchesTitle && !matchesAlt && !matchesGenre && !matchesStudio) {
-        return false;
-      }
+    if (normalizedQuery && !matchesAnimeSearch(item, normalizedQuery)) {
+      return false;
     }
 
     if (filters.genre && filters.genre !== 'All') {
@@ -212,19 +267,22 @@ export function filterAndSortAnime(catalogue: Anime[], filters: BrowseFilters): 
 }
 
 export function getSearchSuggestions(catalogue: Anime[], query: string, limit = 6): Anime[] {
-  const q = query.trim().toLowerCase();
+  const q = normalizeSearchText(query);
   if (!q) return [];
+  const compactQ = toSearchCompactKey(q);
   return catalogue
-    .filter(
-      (a) =>
-        a.title.toLowerCase().includes(q) ||
-        a.alternativeTitle.toLowerCase().includes(q) ||
-        a.genres.some((g) => g.toLowerCase().includes(q)) ||
-        a.studio.toLowerCase().includes(q)
-    )
+    .filter((a) => matchesAnimeSearch(a, q))
     .sort((a, b) => {
-      const aStarts = a.title.toLowerCase().startsWith(q) ? 1 : 0;
-      const bStarts = b.title.toLowerCase().startsWith(q) ? 1 : 0;
+      const aTitle = normalizeSearchText(a.title);
+      const bTitle = normalizeSearchText(b.title);
+      const aStarts =
+        aTitle.startsWith(q) || (compactQ.length >= 2 && toSearchCompactKey(aTitle).startsWith(compactQ))
+          ? 1
+          : 0;
+      const bStarts =
+        bTitle.startsWith(q) || (compactQ.length >= 2 && toSearchCompactKey(bTitle).startsWith(compactQ))
+          ? 1
+          : 0;
       if (aStarts !== bStarts) return bStarts - aStarts;
       return b.popularityScore - a.popularityScore;
     })

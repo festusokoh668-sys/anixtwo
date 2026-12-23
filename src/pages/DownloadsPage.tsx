@@ -24,11 +24,14 @@ import {
 import { QrVideoShareModal } from '../components/QrVideoShareModal';
 import { useLibrary } from '../context/LibraryContext';
 import { useOffline } from '../context/OfflineContext';
+import type { Anime } from '../types/anime';
 import type { OfflineEpisodeRecord, OfflineNovelChapterRecord } from '../lib/offlineStorage';
 import {
+  buildDiscoveryQuerySpec,
   formatDownloadSpeed,
   formatMbSize,
-  pickOtherDownloadableAnime,
+  getAnimeDedupeKeys,
+  pickFreshDownloadableAnimeBatch,
 } from '../utils/batchDownloadLogic';
 import {
   calculateDeviceStorageBreakdown,
@@ -38,6 +41,12 @@ import { formatOfflineBytes } from '../utils/offlineManifestLogic';
 import { formatEtaDuration } from '../utils/adaptiveNetworkDownloader';
 import { buildQrShareUrl, parseQrShareCode } from '../utils/qrVideoShareLogic';
 import { buildImageProxyFallbackUrl } from '../utils/animeImageLogic';
+import {
+  mapAniListMediaToAnime,
+  mergeAnimeSearchResults,
+  type AniListMediaResult,
+} from '../utils/anilistMapper';
+import { fetchAniListJson } from '../utils/anilistClientCache';
 
 interface DownloadsPageProps {
   onNavigate: (path: string) => void;
@@ -105,7 +114,7 @@ function resolveEpisodeIdFromQueueItem(id: string, explicitEpisodeId?: string): 
 }
 
 export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps) {
-  const { catalog, liveSyncState } = useLibrary();
+  const { catalog, liveSyncState, cacheExternalAnime } = useLibrary();
   const {
     isOnline,
     isInstalled,
@@ -135,7 +144,8 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [expandedNovelSlugs, setExpandedNovelSlugs] = useState<Record<string, boolean>>({});
   const [showAllQueue, setShowAllQueue] = useState(false);
-  const [otherAnimeBatch, setOtherAnimeBatch] = useState(0);
+  const [liveDiscoverPool, setLiveDiscoverPool] = useState<Anime[]>([]);
+  const [displayedOtherAnime, setDisplayedOtherAnime] = useState<Anime[] | null>(null);
   const [isRefreshingOtherAnime, setIsRefreshingOtherAnime] = useState(false);
   const [qrModalState, setQrModalState] = useState<{
     open: boolean;
@@ -212,38 +222,149 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
     [activeList]
   );
 
-  const otherAnimeToDownload = useMemo(
-    () =>
-      pickOtherDownloadableAnime(
-        catalog,
-        savedAnimeSlugs,
-        activeAnimeSlugs,
-        8,
-        otherAnimeBatch
-      ),
-    [catalog, savedAnimeSlugs, activeAnimeSlugs, otherAnimeBatch]
-  );
-
+  const liveDiscoverPoolRef = useRef<Anime[]>([]);
+  liveDiscoverPoolRef.current = liveDiscoverPool;
+  const discoverStepRef = useRef<number>(0);
+  const discoverInFlightRef = useRef<Promise<Anime[]> | null>(null);
+  const seenOtherKeysRef = useRef<Set<string>>(new Set());
+  const lastBatchKeysRef = useRef<Set<string>>(new Set());
   const refreshTimerRef = useRef<number | null>(null);
 
+  const initialOtherAnime = useMemo(
+    () =>
+      pickFreshDownloadableAnimeBatch({
+        pool: catalog,
+        savedSlugs: savedAnimeSlugs,
+        activeSlugs: activeAnimeSlugs,
+        seenKeys: new Set(),
+        limit: 8,
+      }).items,
+    [catalog, savedAnimeSlugs, activeAnimeSlugs]
+  );
+
+  const otherAnimeToDownload = displayedOtherAnime ?? initialOtherAnime;
+
+  const fetchMoreDiscoveryAnime = async (batches: number = 1): Promise<Anime[]> => {
+    if (discoverInFlightRef.current) {
+      return discoverInFlightRef.current;
+    }
+    const run = (async (): Promise<Anime[]> => {
+      let mergedLive = liveDiscoverPoolRef.current;
+      for (let b = 0; b < batches; b += 1) {
+        const step = discoverStepRef.current;
+        discoverStepRef.current = step + 1;
+        const spec = buildDiscoveryQuerySpec(step);
+        const sp = new URLSearchParams({
+          type: 'ANIME',
+          discover: '1',
+          page: String(spec.page),
+          perPage: String(spec.perPage),
+          sort: spec.sort,
+        });
+        if (spec.genre) sp.set('genre', spec.genre);
+        if (spec.format) sp.set('format', spec.format);
+
+        const res = await fetchAniListJson<{ results?: AniListMediaResult[] }>(
+          `/api/anilist/search?${sp.toString()}`
+        );
+        if (res.ok && res.data && Array.isArray(res.data.results)) {
+          const mapped = res.data.results.map(mapAniListMediaToAnime);
+          if (mapped.length > 0) {
+            cacheExternalAnime(mapped);
+            mergedLive = mergeAnimeSearchResults(mergedLive, mapped);
+          }
+        }
+      }
+      if (mergedLive !== liveDiscoverPoolRef.current) {
+        liveDiscoverPoolRef.current = mergedLive;
+        setLiveDiscoverPool(mergedLive);
+      }
+      return mergeAnimeSearchResults(catalog, mergedLive);
+    })().finally(() => {
+      discoverInFlightRef.current = null;
+    });
+
+    discoverInFlightRef.current = run;
+    return run;
+  };
+
   useEffect(() => {
+    if (!isOnline) return;
+    if (liveDiscoverPoolRef.current.length === 0) {
+      void fetchMoreDiscoveryAnime(1);
+    }
     return () => {
       if (refreshTimerRef.current !== null) {
         window.clearTimeout(refreshTimerRef.current);
       }
     };
-  }, []);
+  }, [isOnline]);
 
-  const handleRefreshOtherAnime = () => {
-    setOtherAnimeBatch((prev) => prev + 1);
+  const handleRefreshOtherAnime = async () => {
+    if (isRefreshingOtherAnime) return;
     setIsRefreshingOtherAnime(true);
+    const startedAt = Date.now();
+
+    const currentlyShown = displayedOtherAnime ?? initialOtherAnime;
+    const nextLastKeys = new Set<string>();
+    for (let i = 0; i < currentlyShown.length; i += 1) {
+      const keys = getAnimeDedupeKeys(currentlyShown[i]);
+      for (let k = 0; k < keys.length; k += 1) {
+        seenOtherKeysRef.current.add(keys[k]);
+        nextLastKeys.add(keys[k]);
+      }
+    }
+    lastBatchKeysRef.current = nextLastKeys;
+
+    let workingPool = mergeAnimeSearchResults(catalog, liveDiscoverPoolRef.current);
+    let pick = pickFreshDownloadableAnimeBatch({
+      pool: workingPool,
+      savedSlugs: savedAnimeSlugs,
+      activeSlugs: activeAnimeSlugs,
+      seenKeys: seenOtherKeysRef.current,
+      lastBatchKeys: lastBatchKeysRef.current,
+      limit: 8,
+    });
+
+    if (isOnline && (pick.resetSeenKeys || pick.items.length < 8)) {
+      workingPool = await fetchMoreDiscoveryAnime(2);
+      pick = pickFreshDownloadableAnimeBatch({
+        pool: workingPool,
+        savedSlugs: savedAnimeSlugs,
+        activeSlugs: activeAnimeSlugs,
+        seenKeys: seenOtherKeysRef.current,
+        lastBatchKeys: lastBatchKeysRef.current,
+        limit: 8,
+      });
+    } else if (isOnline && pick.unseenRemainingCount < 16) {
+      void fetchMoreDiscoveryAnime(1);
+    }
+
+    if (pick.resetSeenKeys) {
+      seenOtherKeysRef.current = new Set(nextLastKeys);
+    }
+    for (let i = 0; i < pick.items.length; i += 1) {
+      const keys = getAnimeDedupeKeys(pick.items[i]);
+      for (let k = 0; k < keys.length; k += 1) {
+        seenOtherKeysRef.current.add(keys[k]);
+      }
+    }
+
+    setDisplayedOtherAnime(pick.items);
+
+    const elapsed = Date.now() - startedAt;
+    const minSpinMs = 300;
     if (refreshTimerRef.current !== null) {
       window.clearTimeout(refreshTimerRef.current);
     }
-    refreshTimerRef.current = window.setTimeout(() => {
-      refreshTimerRef.current = null;
+    if (elapsed >= minSpinMs) {
       setIsRefreshingOtherAnime(false);
-    }, 320);
+    } else {
+      refreshTimerRef.current = window.setTimeout(() => {
+        refreshTimerRef.current = null;
+        setIsRefreshingOtherAnime(false);
+      }, minSpinMs - elapsed);
+    }
   };
 
   const activeRunningOrFailed = useMemo(
@@ -340,10 +461,10 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
   };
 
   return (
-    <main className="min-h-screen bg-[#050706] text-slate-100 pt-16 sm:pt-20 pb-10 px-3 sm:px-6">
-      <div className="max-w-5xl mx-auto space-y-4">
+    <main className="min-h-screen bg-transparent text-slate-100 pt-16 sm:pt-18 pb-20 lg:pb-12 px-3 sm:px-6">
+      <div className="max-w-5xl mx-auto space-y-3.5">
         {/* Header & Storage Summary */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-emerald-400/15 pb-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-white/[0.08] pb-3.5">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2">
               <h1 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
@@ -410,7 +531,7 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                       }}
                       className="min-h-[44px] px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 text-xs font-semibold text-white cursor-pointer"
                     >
-                      Confirm Clear All
+                      Confirm
                     </button>
                     <button
                       type="button"
@@ -427,7 +548,7 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                     className="min-h-[44px] inline-flex items-center gap-1.5 px-1 py-1.5 bg-transparent border-0 text-xs text-slate-400 hover:text-amber-300 transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>Clear Storage</span>
+                    <span>Clear All</span>
                   </button>
                 )}
               </div>
@@ -453,16 +574,16 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
             liveOfflineBytes
           );
           return (
-            <div className="pb-3 border-b border-emerald-400/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="pb-3 border-b border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <HardDrive className="w-5 h-5 text-emerald-400 shrink-0" />
                 <div className="space-y-0.5">
-                  <h2 className="text-sm font-semibold text-white">Storage Remaining</h2>
+                  <h2 className="text-sm font-semibold text-white">Storage</h2>
                   <p className="text-xs text-slate-300">
                     {ds.hasDeviceQuota && ds.availableBytes !== null ? (
                       <>
                         <span className="text-emerald-300 font-semibold">
-                          {formatOfflineBytes(ds.availableBytes)} available
+                          {formatOfflineBytes(ds.availableBytes)} free
                         </span>
                         {' · '}
                         {formatOfflineBytes(ds.effectiveUsageBytes ?? liveOfflineBytes)} /{' '}
@@ -501,13 +622,13 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
           <section className="pb-3 border-b border-madder-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <Smartphone className="w-4 h-4 text-madder-400 shrink-0" />
-              <h2 className="text-sm font-semibold text-white">Install Sora App</h2>
+              <h2 className="text-sm font-semibold text-white">Install App</h2>
             </div>
             <button
               type="button"
               onClick={() =>
                 openPWAGate(
-                  'Would you like to install the Sora Two app on your device to save and watch offline?'
+                  'Install Sora Two to watch offline.'
                 )
               }
               className="inline-flex items-center justify-center gap-2 rounded-lg bg-madder-600 hover:bg-madder-500 px-4 py-2 text-xs font-semibold text-white transition-colors shrink-0 cursor-pointer"
@@ -521,7 +642,7 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
         {/* Active Downloads Progress & Queue Details */}
         {activeList.length > 0 && (
           <section className="space-y-2" aria-label="Active downloads queue">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-emerald-400/15">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-white/[0.08]">
               <div className="flex flex-wrap items-center gap-3">
                 {hasPausableDownloads && (
                   <button
@@ -535,7 +656,7 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                   </button>
                 )}
                 <h2 className="text-xs font-mono uppercase tracking-wider text-madder-300 font-semibold">
-                  Download Queue ({activeList.length})
+                  Queue ({activeList.length})
                 </h2>
                 {(() => {
                   let totalActiveSpeed = 0;
@@ -650,7 +771,7 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                       }`}
                     >
                       {/* Thumbnail */}
-                      <div className="w-10 h-14 rounded-md overflow-hidden bg-[#121B16] shrink-0 hidden xs:block sm:block">
+                      <div className="w-10 h-14 rounded-md overflow-hidden bg-[#0F261E] shrink-0 hidden xs:block sm:block">
                         {dl.posterImage ? (
                           <img
                             src={dl.posterImage}
@@ -843,15 +964,15 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                 className="w-full py-2 bg-transparent border-0 text-xs font-medium text-emerald-300 hover:text-white transition-colors cursor-pointer"
               >
                 {showAllQueue
-                  ? 'Show Fewer Queued Episodes'
-                  : `Show All ${queuedOnlyList.length} Queued Episodes`}
+                  ? 'Show Less'
+                  : `Show All (${queuedOnlyList.length})`}
               </button>
             )}
           </section>
         )}
 
         {/* Section Tabs */}
-        <div className="flex items-center gap-6 border-b border-emerald-400/15">
+        <div className="flex items-center gap-6 border-b border-white/[0.08]">
           <button
             type="button"
             onClick={() => setTab('episodes')}
@@ -913,7 +1034,7 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                   key={ep.id}
                   className="pb-3 border-b border-white/[0.06] flex items-center gap-3"
                 >
-                  <div className="w-14 h-20 rounded-lg overflow-hidden bg-[#121B16] shrink-0">
+                  <div className="w-14 h-20 rounded-lg overflow-hidden bg-[#0F261E] shrink-0">
                     {ep.posterImage ? (
                       <img
                         src={ep.posterImage}
@@ -950,7 +1071,7 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                         className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
-                        <span>Watch Offline</span>
+                        <span>Watch</span>
                       </button>
                       <button
                         type="button"
@@ -1018,7 +1139,7 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                   key={ch.id}
                   className="pb-4 border-b border-white/[0.06] flex items-center gap-3.5"
                 >
-                  <div className="w-16 h-22 rounded-lg overflow-hidden bg-[#121B16] shrink-0">
+                  <div className="w-16 h-22 rounded-lg overflow-hidden bg-[#0F261E] shrink-0">
                     {ch.coverImage ? (
                       <img
                         src={ch.coverImage}
@@ -1056,7 +1177,7 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
                       >
                         <BookOpen className="w-3.5 h-3.5" />
-                        <span>Read Offline</span>
+                        <span>Read</span>
                       </button>
                       <button
                         type="button"
@@ -1114,7 +1235,7 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                 >
                   <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="w-14 h-20 rounded-lg overflow-hidden bg-[#121B16] shrink-0">
+                      <div className="w-14 h-20 rounded-lg overflow-hidden bg-[#0F261E] shrink-0">
                         {book.coverUrl ? (
                           <img
                             src={book.coverUrl}
@@ -1156,7 +1277,7 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
                       >
                         <BookOpen className="w-3.5 h-3.5" />
-                        <span>Read Offline</span>
+                        <span>Read</span>
                       </button>
 
                       <button
@@ -1204,7 +1325,7 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                   </div>
 
                   {expanded && (
-                    <div className="border-t border-emerald-400/15 divide-y divide-white/[0.05] max-h-72 overflow-y-auto px-4 bg-[#0A0F0D]">
+                    <div className="border-t border-white/[0.08] divide-y divide-white/[0.05] max-h-72 overflow-y-auto px-4 bg-[#0B1C16]">
                       {book.chapters.map((ch) => (
                         <div
                           key={ch.id}
@@ -1262,17 +1383,17 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
         )}
         {/* Other Anime You Can Download */}
         {isOnline && otherAnimeToDownload.length > 0 && (
-          <section className="pt-4 border-t border-emerald-400/15 space-y-4" aria-label="Other anime you can download">
+          <section className="pt-4 border-t border-white/[0.08] space-y-4" aria-label="Other anime you can download">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="font-display text-lg sm:text-xl font-bold text-white">
-                More Anime to Download
+                More to Download
               </h2>
               <div className="flex items-center gap-3">
                 <button
                   type="button"
                   onClick={handleRefreshOtherAnime}
                   aria-label="Refresh more anime to download"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#121B16] hover:bg-emerald-500/20 active:scale-[0.98] border border-emerald-400/30 hover:border-emerald-400/60 text-xs font-semibold text-white transition-all shadow-sm cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0F261E] hover:bg-emerald-500/20 active:scale-[0.98] border border-white/[0.12] hover:border-emerald-400/60 text-xs font-semibold text-white transition-all shadow-sm cursor-pointer"
                 >
                   <RefreshCw
                     className={`w-3.5 h-3.5 text-emerald-300 ${
@@ -1283,21 +1404,21 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                 </button>
                 <button
                   type="button"
-                  onClick={() => onNavigate('/anime')}
+                  onClick={() => onNavigate('/series')}
                   className="text-xs font-semibold text-madder-400 hover:text-madder-300 bg-transparent border-0 p-0 cursor-pointer"
                 >
-                  Explore All Anime →
+                  Browse All →
                 </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-3.5">
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-4">
               {otherAnimeToDownload.map((anime) => (
                 <article
                   key={anime.id}
                   className="flex flex-col"
                 >
-                  <div className="relative aspect-[3/4] w-full bg-[#121B16] overflow-hidden rounded-lg">
+                  <div className="relative aspect-[3/4] w-full bg-white/[0.03] border border-white/[0.04] overflow-hidden rounded-lg">
                     <button
                       type="button"
                       onClick={() => onNavigate(`/anime/${anime.slug}`)}
@@ -1337,7 +1458,7 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                           e.stopPropagation();
                           openBatchDownloader(anime);
                         }}
-                        className="pointer-events-auto inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#050706]/85 hover:bg-madder-600 text-emerald-200 hover:text-white border border-emerald-400/35 cursor-pointer shadow-md"
+                        className="pointer-events-auto inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/45 hover:bg-madder-600 text-emerald-200 hover:text-white border border-white/[0.1] cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>

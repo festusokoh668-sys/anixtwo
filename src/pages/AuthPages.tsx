@@ -105,17 +105,15 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
     try {
       if (mode === 'login') {
         await loginWithEmail(email, password);
-        notify('success', 'Welcome back to Sora Two.');
+        notify('success', 'Signed in.');
         onNavigate(consumeSignInReturnPath());
       } else if (mode === 'register') {
         await registerWithEmail(email, password, displayName);
-        notify('success', 'Account created! Welcome to Sora Two.');
+        notify('success', 'Account created.');
         onNavigate(consumeSignInReturnPath());
       } else {
         await resetPassword(email);
-        setSuccessMsg(
-          'Password reset email sent. Check your inbox and follow the link to choose a new password.'
-        );
+        setSuccessMsg('Reset email sent.');
       }
     } catch (err) {
       applyFormattedError(err);
@@ -160,20 +158,20 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
 
   const heading =
     mode === 'login'
-      ? 'Sign in to Sora Two'
+      ? 'Sign In'
       : mode === 'register'
-      ? 'Create your Sora Two account'
-      : 'Reset your password';
+      ? 'Create Account'
+      : 'Reset Password';
 
   const subtitle =
     mode === 'login'
-      ? 'Sync your watchlist, playback progress, and reviews across every device.'
+      ? 'Sync your watchlist and progress.'
       : mode === 'register'
-      ? 'Join to curate watchlists, rate series, and resume episodes seamlessly.'
-      : 'Enter your registered email address and we will send a secure reset link.';
+      ? 'Save lists and sync progress.'
+      : 'Enter your email for a reset link.';
 
   return (
-    <main className="min-h-screen bg-[#050706] pt-24 pb-20 px-4 flex items-center justify-center relative overflow-hidden">
+    <main className="min-h-screen bg-transparent pt-24 pb-20 px-4 flex items-center justify-center relative overflow-hidden">
       {/* Subtle Background Cinema Frame */}
       <img
         src={ASSETS.heroShrine}
@@ -182,9 +180,9 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
         referrerPolicy="no-referrer"
         className="absolute inset-0 w-full h-full object-cover opacity-30 pointer-events-none"
       />
-      <div className="absolute inset-0 bg-gradient-to-t from-[#050706] via-[#050706]/75 to-[#050706]/60" />
+      <div className="absolute inset-0 bg-gradient-to-t from-[#07130F] via-[#07130F]/75 to-[#050E0B]/60" />
 
-      <div className="relative z-10 max-w-md w-full rounded-2xl border border-emerald-400/20 bg-[#0A0F0D]/95 backdrop-blur-md p-6 sm:p-8 shadow-2xl space-y-6">
+      <div className="relative z-10 max-w-md w-full rounded-2xl border border-white/[0.08] bg-[#0B1C16]/95 backdrop-blur-md p-6 sm:p-8 shadow-2xl space-y-6">
         <div className="space-y-2.5">
           <div className="inline-flex items-center gap-2.5">
             <BrandLogo size={34} />
@@ -198,7 +196,7 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
           {mode === 'register' && (
             <div>
               <label htmlFor="auth-name" className="block text-xs font-semibold text-emerald-100/90 mb-1.5">
-                Username / Display Name
+                Name
               </label>
               <input
                 id="auth-name"
@@ -206,15 +204,15 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
                 autoComplete="name"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="e.g. Akira Sato"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#121B16] border border-emerald-400/25 text-sm text-white placeholder:text-emerald-200/40 focus:outline-none focus:border-emerald-400 transition-colors"
+                placeholder="Display name"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#0F261E] border border-white/[0.1] text-sm text-white placeholder:text-emerald-200/40 focus:outline-none focus:border-emerald-400 transition-colors"
               />
             </div>
           )}
 
           <div>
             <label htmlFor="auth-email" className="block text-xs font-semibold text-emerald-100/90 mb-1.5">
-              Email Address
+              Email
             </label>
             <input
               id="auth-email"
@@ -223,7 +221,7 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#121B16] border border-emerald-400/25 text-sm text-white placeholder:text-emerald-200/40 focus:outline-none focus:border-emerald-400 transition-colors"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0F261E] border border-white/[0.1] text-sm text-white placeholder:text-emerald-200/40 focus:outline-none focus:border-emerald-400 transition-colors"
             />
           </div>
 
@@ -239,7 +237,7 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
                     onClick={() => onNavigate('/reset-password')}
                     className="p-0 bg-transparent border-0 text-xs font-medium text-emerald-300 hover:text-emerald-200 cursor-pointer"
                   >
-                    Forgot password?
+                    Forgot?
                   </button>
                 )}
               </div>
@@ -250,8 +248,8 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
                   autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Minimum 6 characters"
-                  className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-[#121B16] border border-emerald-400/25 text-sm text-white placeholder:text-emerald-200/40 focus:outline-none focus:border-emerald-400 transition-colors"
+                  placeholder="Password (6+ chars)"
+                  className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-[#0F261E] border border-white/[0.1] text-sm text-white placeholder:text-emerald-200/40 focus:outline-none focus:border-emerald-400 transition-colors"
                 />
                 <button
                   type="button"
@@ -284,7 +282,7 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
                           navigator.clipboard?.writeText(unauthorizedHost.domain).catch(() => {});
                           notify('info', `Copied ${unauthorizedHost.domain}`);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#121B16] border border-emerald-400/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/60 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F261E] border border-white/[0.12] px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/60 cursor-pointer"
                       >
                         <Copy className="w-3 h-3" />
                         <span>Copy {unauthorizedHost.domain}</span>
@@ -293,7 +291,7 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
                         href={`https://console.firebase.google.com/project/${encodeURIComponent(unauthorizedHost.projectId)}/authentication/settings`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#121B16] border border-emerald-400/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/60"
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#0F261E] border border-white/[0.12] px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/60"
                       >
                         <span>Open Firebase Auth Settings</span>
                         <ExternalLink className="w-3 h-3" />
@@ -305,7 +303,7 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
                       href={`https://console.firebase.google.com/project/${encodeURIComponent(providerEnableProjectId)}/authentication/providers`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#121B16] border border-emerald-400/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/60"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#0F261E] border border-white/[0.12] px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/60"
                     >
                       <span>Open Sign-in Providers</span>
                       <ExternalLink className="w-3 h-3" />
@@ -316,7 +314,7 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
                       type="button"
                       disabled={submitting}
                       onClick={() => void handleGoogleRedirect()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#121B16] border border-emerald-400/30 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/60 cursor-pointer disabled:opacity-60"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F261E] border border-white/[0.12] px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900/60 cursor-pointer disabled:opacity-60"
                     >
                       <span>Try Redirect Sign-In</span>
                     </button>
@@ -329,7 +327,7 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
           {successMsg && (
             <div
               role="status"
-              className="flex items-start gap-2.5 rounded-xl border border-emerald-400/30 bg-[#121B16] px-3.5 py-2.5 text-xs text-emerald-200 leading-relaxed"
+              className="flex items-start gap-2.5 rounded-xl border border-white/[0.12] bg-[#0F261E] px-3.5 py-2.5 text-xs text-emerald-200 leading-relaxed"
             >
               <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
               <span>{successMsg}</span>
@@ -355,16 +353,16 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
         {mode !== 'reset' && (
           <div className="space-y-4">
             <div className="relative flex items-center justify-center">
-              <span className="border-t border-emerald-400/15 w-full" />
+              <span className="border-t border-white/[0.08] w-full" />
               <span className="px-3 text-xs text-emerald-200/50 shrink-0">or</span>
-              <span className="border-t border-emerald-400/15 w-full" />
+              <span className="border-t border-white/[0.08] w-full" />
             </div>
 
             <button
               type="button"
               disabled={submitting}
               onClick={handleGoogle}
-              className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl bg-[#121B16] hover:bg-[#18251E] border border-emerald-400/25 px-5 py-3 text-sm font-semibold text-white disabled:opacity-60 transition-colors cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-2.5 rounded-xl bg-[#0F261E] hover:bg-[#18251E] border border-white/[0.1] px-5 py-3 text-sm font-semibold text-white disabled:opacity-60 transition-colors cursor-pointer"
             >
               <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -389,22 +387,22 @@ export function AuthPage({ mode, onNavigate }: AuthPageProps) {
           </div>
         )}
 
-        <div className="pt-4 border-t border-emerald-400/15 text-xs text-emerald-100/75 text-center">
+        <div className="pt-4 border-t border-white/[0.08] text-xs text-emerald-100/75 text-center">
           {mode === 'login' && (
             <>
-              New to Sora Two?{' '}
+              New here?{' '}
               <button
                 type="button"
                 onClick={() => onNavigate('/register')}
                 className="p-0 bg-transparent border-0 text-emerald-300 hover:text-emerald-200 font-semibold cursor-pointer"
               >
-                Create an account
+                Create account
               </button>
             </>
           )}
           {mode === 'register' && (
             <>
-              Already have an account?{' '}
+              Have an account?{' '}
               <button
                 type="button"
                 onClick={() => onNavigate('/login')}

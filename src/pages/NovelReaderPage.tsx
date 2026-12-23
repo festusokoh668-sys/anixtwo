@@ -87,9 +87,7 @@ export function NovelReaderPage({
       !isOnline || new URLSearchParams(window.location.search).get('offline') === '1';
     if (wantsOffline && !isInstalled && !offlineGatePromptedRef.current) {
       offlineGatePromptedRef.current = true;
-      requirePWAForOffline(
-        'Install the Sora Two app to read downloaded novel chapters offline inside the platform.'
-      );
+      requirePWAForOffline('Install Sora Two to read offline.');
     }
   }, [isOnline, isInstalled, requirePWAForOffline]);
 
@@ -186,10 +184,10 @@ export function NovelReaderPage({
 
   if (!novel && loadingNovel) {
     return (
-      <main className="min-h-screen bg-[#050706] text-white flex items-center justify-center p-6">
+      <main className="min-h-screen bg-transparent text-white flex items-center justify-center p-6">
         <div className="text-center space-y-3">
           <Loader2 className="w-8 h-8 text-madder-400 animate-spin mx-auto" />
-          <p className="text-sm font-mono text-slate-300">Opening novel reader...</p>
+          <p className="text-sm font-mono text-slate-300">Loading...</p>
         </div>
       </main>
     );
@@ -197,7 +195,7 @@ export function NovelReaderPage({
 
   if (!novel) {
     return (
-      <main className="min-h-screen bg-[#050706] text-white flex items-center justify-center p-6">
+      <main className="min-h-screen bg-transparent text-white flex items-center justify-center p-6">
         <div className="text-center space-y-4">
           <BookText className="w-10 h-10 text-slate-500 mx-auto" />
           <h1 className="font-display text-2xl font-bold">Novel Not Found</h1>
@@ -206,7 +204,7 @@ export function NovelReaderPage({
             onClick={() => onNavigate(isOnline ? '/novels' : '/downloads')}
             className="px-5 py-2.5 rounded-xl bg-madder-600 hover:bg-madder-500 text-sm font-semibold cursor-pointer"
           >
-            {isOnline ? 'Back to Novels' : 'Open Offline Downloads'}
+            {isOnline ? 'Novels' : 'Downloads'}
           </button>
         </div>
       </main>

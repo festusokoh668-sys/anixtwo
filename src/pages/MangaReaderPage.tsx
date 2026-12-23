@@ -15,6 +15,7 @@ import {
   RefreshCw,
   RotateCcw,
   Settings,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -103,7 +104,7 @@ const ReaderPageImage = React.memo(function ReaderPageImage({
     }
   };
 
-  const placeholderBg = isLightTheme ? 'bg-slate-200/70 text-slate-600' : 'bg-[#121B16] text-slate-400';
+  const placeholderBg = isLightTheme ? 'bg-slate-200/70 text-slate-600' : 'bg-[#0F261E] text-slate-400';
 
   return (
     <div
@@ -124,7 +125,7 @@ const ReaderPageImage = React.memo(function ReaderPageImage({
         <div
           className={`flex flex-col items-center justify-center gap-3 py-16 px-6 text-center w-full ${placeholderBg}`}
         >
-          <p className="text-xs font-mono">Page {page.pageNumber} failed to load</p>
+          <p className="text-xs font-mono">Failed to load</p>
           <button
             type="button"
             onClick={(e) => {
@@ -135,7 +136,7 @@ const ReaderPageImage = React.memo(function ReaderPageImage({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            <span>Retry Page</span>
+            <span>Retry</span>
           </button>
         </div>
       ) : (
@@ -270,6 +271,9 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
   const promptedNextChapterGateRef = useRef<string | null>(null);
   const sentinelIntersectingRef = useRef<boolean>(false);
   const lastSentinelTriggerAtRef = useRef<number>(0);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  const settingsDrawerRef = useRef<HTMLDivElement>(null);
+  const justClosedSettingsRef = useRef<boolean>(false);
 
   const mangaRef = useRef<Manga | undefined>(manga);
   mangaRef.current = manga;
@@ -291,9 +295,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
       !isOnline || new URLSearchParams(window.location.search).get('offline') === '1';
     if (wantsOffline && !isInstalled && !offlineGatePromptedRef.current) {
       offlineGatePromptedRef.current = true;
-      requirePWAForOffline(
-        'Install the Sora Two app to read downloaded manga chapters offline inside the platform.'
-      );
+      requirePWAForOffline('Install Sora Two to read offline.');
     }
   }, [isOnline, isInstalled, requirePWAForOffline]);
 
@@ -469,7 +471,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
             pages: [],
             loadedCount: 0,
             loading: false,
-            error: 'Unable to load this chapter right now. Please try again.',
+            error: 'Could not load chapter.',
             providerUsed: null,
           },
         ]);
@@ -661,7 +663,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
               ? {
                   ...e,
                   loading: false,
-                  error: 'Could not load next chapter automatically.',
+                  error: 'Failed to load next chapter.',
                 }
               : e
           )
@@ -1023,10 +1025,43 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
     return () => window.removeEventListener(READER_SHORTCUT_EVENT as any, handleReaderEvent);
   }, [toggleFullscreen]);
 
-  // Tap/click handler on main reading stage toggles bars
+  // Dismiss reader settings drawer on outside tap/click or Escape key
+  useEffect(() => {
+    if (!showSettingsMenu) return;
+    const handleOutside = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (settingsDrawerRef.current?.contains(target)) return;
+      if (settingsButtonRef.current?.contains(target)) return;
+      justClosedSettingsRef.current = true;
+      window.setTimeout(() => {
+        justClosedSettingsRef.current = false;
+      }, 200);
+      setShowSettingsMenu(false);
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowSettingsMenu(false);
+    };
+    document.addEventListener('pointerdown', handleOutside, true);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside, true);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [showSettingsMenu]);
+
+  // Tap/click handler on main reading stage toggles bars (unless dismissing settings menu)
   const handleStageClick = useCallback(() => {
+    if (justClosedSettingsRef.current) {
+      justClosedSettingsRef.current = false;
+      return;
+    }
+    if (showSettingsMenu) {
+      setShowSettingsMenu(false);
+      return;
+    }
     setControlsVisible((prev) => !prev);
-  }, []);
+  }, [showSettingsMenu]);
 
   const zoomValue = Math.min(2, Math.max(0.5, Number(readerSettings.zoom) || 1));
   const adjustZoom = useCallback(
@@ -1039,31 +1074,31 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
 
   if (!manga && loadingExternal) {
     return (
-      <div className="min-h-screen bg-[#050706] flex flex-col items-center justify-center p-6 text-center space-y-3">
+      <div className="min-h-screen bg-transparent flex flex-col items-center justify-center p-6 text-center space-y-3">
         <Loader2 className="w-9 h-9 text-madder-400 animate-spin" />
-        <p className="text-sm font-mono text-slate-300">Loading chapter reader...</p>
+        <p className="text-sm font-mono text-slate-300">Loading...</p>
       </div>
     );
   }
 
   if (!manga || !activeChapter) {
     return (
-      <div className="min-h-screen bg-[#050706] flex flex-col items-center justify-center p-6 text-center space-y-4">
+      <div className="min-h-screen bg-transparent flex flex-col items-center justify-center p-6 text-center space-y-4">
         <BookOpen className="w-16 h-16 text-slate-600" />
-        <h1 className="text-xl font-bold text-white">Chapter Not Found</h1>
+        <h1 className="text-xl font-bold text-white">Not Found</h1>
         <button
           type="button"
           onClick={() => onNavigate(manga ? `/manga/${manga.slug}` : '/manga')}
           className="p-0 bg-transparent border-0 text-madder-400 hover:text-madder-300 text-xs font-semibold cursor-pointer"
         >
-          Return to Manga
+          Back to Manga
         </button>
       </div>
     );
   }
 
   const isLightTheme = readerSettings.theme === 'light';
-  const themeClass = isLightTheme ? 'bg-[#F8FAFC] text-slate-900' : 'bg-[#050706] text-slate-100';
+  const themeClass = isLightTheme ? 'bg-[#F8FAFC] text-slate-900' : 'bg-[#071510] text-slate-100';
 
   const activeChapterKey = buildOfflineChapterKey(manga.slug, activeChapter.id);
   const savedActiveChapter = getSavedChapter(manga.slug, activeChapter.id);
@@ -1086,7 +1121,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
         className={`fixed top-0 inset-x-0 z-40 transition-transform duration-200 backdrop-blur-md border-b ${
           isLightTheme
             ? 'bg-white/92 border-slate-200 text-slate-900'
-            : 'bg-[#0A0F0D]/92 border-emerald-400/20 text-white'
+            : 'bg-[#0B1C16]/92 border-white/[0.08] text-white'
         } ${controlsVisible ? 'translate-y-0' : '-translate-y-full'}`}
       >
         <div className="max-w-7xl mx-auto px-3 sm:px-4 h-12 sm:h-14 flex items-center justify-between gap-2 sm:gap-3">
@@ -1145,12 +1180,12 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
             >
               {sortedChapters.length > 0 ? (
                 sortedChapters.map((ch) => (
-                  <option key={ch.id} value={ch.id} className="bg-[#121B16] text-white">
+                  <option key={ch.id} value={ch.id} className="bg-[#0F261E] text-white">
                     Ch. {ch.chapterNumber}: {ch.title}
                   </option>
                 ))
               ) : (
-                <option value={activeChapter.id} className="bg-[#121B16] text-white">
+                <option value={activeChapter.id} className="bg-[#0F261E] text-white">
                   Ch. {activeChapter.chapterNumber}
                 </option>
               )}
@@ -1258,6 +1293,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
 
             {/* Settings Button */}
             <button
+              ref={settingsButtonRef}
               type="button"
               onClick={() => setShowSettingsMenu((prev) => !prev)}
               className={`p-1.5 bg-transparent border-0 transition-colors cursor-pointer ${
@@ -1288,7 +1324,22 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
 
         {/* Settings Dropdown Drawer */}
         {showSettingsMenu && (
-          <div className="border-t border-emerald-400/20 p-4 bg-[#050706]/95 text-slate-200">
+          <div
+            ref={settingsDrawerRef}
+            className="border-t border-white/[0.08] p-4 bg-[#071510]/95 text-slate-200"
+          >
+            <div className="max-w-4xl mx-auto flex items-center justify-between mb-3 pb-2 border-b border-white/[0.06]">
+              <span className="text-xs font-semibold text-white">Reader Settings</span>
+              <button
+                type="button"
+                onClick={() => setShowSettingsMenu(false)}
+                aria-label="Close reader settings"
+                className="inline-flex items-center gap-1 p-1 bg-transparent border-0 text-xs text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Close</span>
+              </button>
+            </div>
             <div className="max-w-4xl mx-auto grid grid-cols-2 sm:grid-cols-2 gap-4 text-xs">
               {/* Theme */}
               <div>
@@ -1371,16 +1422,16 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
         {guestLockedChapter ? (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="text-center p-10 max-w-md my-12 space-y-4 rounded-2xl bg-[#0A0F0D] border border-emerald-400/20"
+            className="text-center p-10 max-w-md my-12 space-y-4 rounded-2xl bg-[#0B1C16] border border-white/[0.08]"
           >
             <div className="w-12 h-12 rounded-full bg-madder-600/15 border border-madder-500/30 flex items-center justify-center mx-auto">
               <Lock className="w-5 h-5 text-madder-400" />
             </div>
             <h2 className="text-lg font-bold text-white">
-              Sign in to read Chapter {guestLockedChapter.chapterNumber}
+              Chapter {guestLockedChapter.chapterNumber}
             </h2>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Guests can read Chapter 1 online for free. Sign in or create an account to continue reading the rest of {manga.title}.
+              Sign in to continue reading.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
               <button
@@ -1392,28 +1443,28 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
                 }
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white transition-colors cursor-pointer"
               >
-                <span>Sign In / Sign Up</span>
+                <span>Sign In</span>
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate(`/manga/${manga.slug}`)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#121B16]/75 hover:bg-white/10 border border-emerald-400/20 text-xs font-medium text-slate-200 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0F261E]/75 hover:bg-white/10 border border-white/[0.08] text-xs font-medium text-slate-200 transition-colors cursor-pointer"
               >
-                <span>Back to Manga</span>
+                <span>Back</span>
               </button>
             </div>
           </div>
         ) : loadingPages && streamChapters.length <= 1 ? (
           <div className="flex flex-col items-center justify-center py-28 space-y-3">
             <Loader2 className="w-9 h-9 text-madder-500 animate-spin" />
-            <p className="text-xs font-mono text-slate-400">Loading first pages...</p>
+            <p className="text-xs font-mono text-slate-400">Loading...</p>
           </div>
         ) : (pagesError || totalPages === 0) && streamChapters.length <= 1 ? (
           <div className="text-center p-10 max-w-md space-y-4">
             <BookOpen className="w-12 h-12 text-slate-500 mx-auto" />
-            <h2 className="text-lg font-bold">Chapter Unavailable</h2>
+            <h2 className="text-lg font-bold">Unavailable</h2>
             <p className="text-xs text-slate-400">
-              {pagesError || 'Pages for this chapter could not be loaded right now.'}
+              {pagesError || 'Could not load pages.'}
             </p>
             <button
               type="button"
@@ -1450,11 +1501,11 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
                       className={`w-full my-6 sm:my-10 px-4 py-6 border-y text-center space-y-1.5 ${
                         isLightTheme
                           ? 'border-slate-200 bg-slate-100/80'
-                          : 'border-emerald-400/20 bg-[#0A0F0D]/90'
+                          : 'border-white/[0.08] bg-[#0B1C16]/90'
                       }`}
                     >
                       <p className="text-[11px] font-mono uppercase tracking-[0.2em] text-madder-400">
-                        Continuing Straight Into
+                        Next Chapter
                       </p>
                       <h2 className="text-base sm:text-lg font-bold tracking-tight">
                         Chapter {entry.chapter.chapterNumber}
@@ -1489,7 +1540,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
                         }}
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
                       >
-                        <span>Open Chapter {entry.chapter.chapterNumber}</span>
+                        <span>Chapter {entry.chapter.chapterNumber}</span>
                         <ChevronRight className="w-3.5 h-3.5" />
                       </button>
                     </div>
@@ -1520,7 +1571,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
                         <div className="w-full py-6 flex items-center justify-center gap-2 text-xs font-mono text-slate-400">
                           <Loader2 className="w-4 h-4 text-madder-500 animate-spin" />
                           <span>
-                            Loading next pages ({entry.loadedCount}/{entry.pages.length})...
+                            Loading ({entry.loadedCount}/{entry.pages.length})...
                           </span>
                         </div>
                       )}
@@ -1545,7 +1596,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
                     className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-madder-600 hover:bg-madder-500 border-0 text-xs font-semibold text-white shadow-lg shadow-madder-950/50 cursor-pointer"
                   >
                     <Lock className="w-3.5 h-3.5" />
-                    <span>Sign In to Continue to Chapter {upcomingStreamChapter.chapterNumber}</span>
+                    <span>Sign In for Ch. {upcomingStreamChapter.chapterNumber}</span>
                   </button>
                 ) : (
                   <button
@@ -1557,13 +1608,13 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
                     className="inline-flex items-center gap-2 px-4 py-2 bg-transparent border-0 text-xs font-mono text-slate-400 hover:text-madder-400 cursor-pointer"
                   >
                     <ArrowDown className="w-3.5 h-3.5 text-madder-400" />
-                    <span>Keep scrolling for Chapter {upcomingStreamChapter.chapterNumber}</span>
+                    <span>Next: Ch. {upcomingStreamChapter.chapterNumber}</span>
                   </button>
                 )
               ) : !upcomingStreamChapter && lastStreamEntry && !lastStreamEntry.loading ? (
                 <div className="py-6 text-center space-y-2">
                   <p className="text-xs font-mono text-slate-400">
-                    You have reached the latest available chapter.
+                    Latest chapter.
                   </p>
                   <button
                     type="button"
@@ -1587,7 +1638,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
         className={`fixed bottom-0 inset-x-0 z-40 transition-transform duration-200 backdrop-blur-md border-t ${
           isLightTheme
             ? 'bg-white/92 border-slate-200 text-slate-900'
-            : 'bg-[#0A0F0D]/92 border-emerald-400/20 text-white'
+            : 'bg-[#0B1C16]/92 border-white/[0.08] text-white'
         } ${controlsVisible ? 'translate-y-0' : 'translate-y-full'}`}
       >
         <div className="max-w-4xl mx-auto px-3 sm:px-4 h-12 sm:h-14 flex items-center justify-between gap-3 sm:gap-4">
@@ -1601,8 +1652,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
             }`}
           >
             <ChevronLeft className="w-4 h-4" />
-            <span className="hidden sm:inline">Prev Chapter</span>
-            <span className="sm:hidden">Prev</span>
+            <span>Prev</span>
           </button>
 
           {/* Active Chapter & Page Progress */}
@@ -1629,8 +1679,7 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
               isLightTheme ? 'text-slate-700 hover:text-slate-900' : 'text-slate-300 hover:text-white'
             }`}
           >
-            <span className="hidden sm:inline">Next Chapter</span>
-            <span className="sm:hidden">Next</span>
+            <span>Next</span>
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>

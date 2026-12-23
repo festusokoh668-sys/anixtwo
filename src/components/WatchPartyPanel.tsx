@@ -87,18 +87,17 @@ export function WatchPartyPanel({
           <div className="flex items-center gap-2 text-madder-300">
             <Users className="w-4 h-4" />
             <h2 className="font-display text-base font-semibold text-white">
-              Watch Party & Live Chat
+              Watch Party
             </h2>
           </div>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Sync play, pause, seeking, and episode changes in real time with friends while chatting
-            side-by-side.
+            Watch and chat in sync.
           </p>
         </div>
 
         <div className="space-y-1.5">
           <label htmlFor="party-display-name" className="block text-xs font-medium text-slate-300">
-            Your Display Name
+            Name
           </label>
           <input
             id="party-display-name"
@@ -106,8 +105,8 @@ export function WatchPartyPanel({
             maxLength={60}
             value={displayName}
             onChange={(e) => onDisplayNameChange(e.target.value)}
-            placeholder="Enter your nickname..."
-            className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
+            placeholder="Nickname"
+            className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
           />
         </div>
 
@@ -117,15 +116,15 @@ export function WatchPartyPanel({
           className="inline-flex items-center gap-2 p-0 bg-transparent border-0 text-sm font-semibold text-madder-400 hover:text-madder-300 transition-colors cursor-pointer"
         >
           <Users className="w-4 h-4" />
-          <span>Create Watch Party</span>
+          <span>Create Party</span>
         </button>
 
         <div className="relative flex items-center py-1">
-          <div className="flex-1 border-t border-emerald-400/20" />
+          <div className="flex-1 border-t border-white/[0.08]" />
           <span className="px-3 text-[11px] font-mono uppercase tracking-wider text-slate-500">
-            Or Join Room
+            Or Join
           </span>
-          <div className="flex-1 border-t border-emerald-400/20" />
+          <div className="flex-1 border-t border-white/[0.08]" />
         </div>
 
         <form
@@ -145,8 +144,8 @@ export function WatchPartyPanel({
             type="text"
             value={joinInput}
             onChange={(e) => setJoinInput(e.target.value)}
-            placeholder="Room code or invite link"
-            className="flex-1 min-w-0 px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white placeholder:text-slate-500 font-mono focus:outline-none focus:border-madder-500"
+            placeholder="Code or link"
+            className="flex-1 min-w-0 px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white placeholder:text-slate-500 font-mono focus:outline-none focus:border-madder-500"
           />
           <button
             type="submit"
@@ -175,7 +174,7 @@ export function WatchPartyPanel({
   return (
     <div className="flex flex-col h-[540px]">
       {/* Room Header */}
-      <div className="pb-3 border-b border-emerald-400/20 space-y-2.5">
+      <div className="pb-3 border-b border-white/[0.08] space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <span
@@ -310,7 +309,7 @@ export function WatchPartyPanel({
         {partyState.messages.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center px-4 text-slate-500 space-y-2">
             <MessageSquare className="w-6 h-6 text-slate-600" />
-            <p className="text-xs">Say hello to start the watch party chat.</p>
+            <p className="text-xs">No messages yet.</p>
           </div>
         ) : (
           partyState.messages.map((msg) => {
@@ -332,7 +331,7 @@ export function WatchPartyPanel({
                     src={msg.senderPhoto}
                     alt={msg.senderName}
                     referrerPolicy="no-referrer"
-                    className="w-6 h-6 rounded-full object-cover shrink-0 mt-0.5 border border-emerald-400/20"
+                    className="w-6 h-6 rounded-full object-cover shrink-0 mt-0.5 border border-white/[0.08]"
                   />
                 ) : (
                   <div
@@ -365,7 +364,7 @@ export function WatchPartyPanel({
       </div>
 
       {/* Quick Phrases & Chat Input */}
-      <div className="pt-2.5 border-t border-emerald-400/20 space-y-2">
+      <div className="pt-2.5 border-t border-white/[0.08] space-y-2">
         <div className="flex items-center gap-3 overflow-x-auto">
           {QUICK_PHRASES.map((phrase) => (
             <button
@@ -397,8 +396,8 @@ export function WatchPartyPanel({
             maxLength={400}
             value={chatInput}
             onChange={(e) => setChatInput(e.target.value)}
-            placeholder="Message the watch party..."
-            className="flex-1 min-w-0 px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
+            placeholder="Message..."
+            className="flex-1 min-w-0 px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs sm:text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
           />
           <button
             type="submit"

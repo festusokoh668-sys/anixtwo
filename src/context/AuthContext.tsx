@@ -208,40 +208,37 @@ export function formatFirebaseAuthError(err: unknown): {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return { message: 'Invalid email or password. Please check your credentials and try again.' };
+      return { message: 'Invalid email or password.' };
     case 'auth/email-already-in-use':
-      return { message: 'An account with this email already exists. Try signing in instead.' };
+      return { message: 'Email already registered. Sign in instead.' };
     case 'auth/weak-password':
-      return { message: 'Password must be at least 6 characters long.' };
+      return { message: 'Password must be 6+ characters.' };
     case 'auth/too-many-requests':
-      return { message: 'Too many attempts. Please wait a moment before trying again.' };
+      return { message: 'Too many attempts. Try again later.' };
     case 'auth/popup-closed-by-user':
       return {
-        message: 'Sign-in window was closed before completing authentication.',
+        message: 'Sign-in closed.',
         canRetryWithRedirect: standalone,
       };
     case 'auth/popup-blocked':
       return {
-        message:
-          'Your browser blocked the Google sign-in popup. Allow popups for this site and try again, or sign in with email and password.',
+        message: 'Popup blocked. Allow popups or use email sign-in.',
         canRetryWithRedirect: standalone,
       };
     case 'auth/cancelled-popup-request':
       return {
-        message: 'Another sign-in request interrupted this popup. Please try again.',
+        message: 'Sign-in interrupted. Try again.',
         canRetryWithRedirect: standalone,
       };
     case 'auth/network-request-failed':
-      return { message: 'Network error during sign-in. Check your internet connection and try again.' };
+      return { message: 'Network error. Check connection.' };
     case 'auth/account-exists-with-different-credential':
       return {
-        message:
-          'An account already exists with this email using a different sign-in method. Sign in with your original method first.',
+        message: 'Email uses a different sign-in method.',
       };
     case 'auth/operation-not-allowed':
       return {
-        message:
-          'Email/Password sign-in is not yet enabled in Firebase Console -> Authentication -> Sign-in method. Enable Email/Password there or sign in with Google.',
+        message: 'Email sign-in not enabled. Use Google or enable in Firebase.',
         needsProviderEnable: true,
         projectId: FIREBASE_PROJECT_ID || undefined,
       };
@@ -249,20 +246,20 @@ export function formatFirebaseAuthError(err: unknown): {
       const host = typeof window !== 'undefined' ? window.location.hostname : '';
       return {
         message: host
-          ? `The domain "${host}" is not authorized for Google Sign-In on Firebase project "${FIREBASE_PROJECT_ID}". Add "${host}" in Firebase Console -> Authentication -> Settings -> Authorized domains.`
-          : `This deployment domain is not authorized for Firebase Authentication on project "${FIREBASE_PROJECT_ID}". Add it in Firebase Console -> Authentication -> Settings -> Authorized domains.`,
+          ? `Domain "${host}" is not authorized in Firebase.`
+          : 'Domain not authorized in Firebase.',
         unauthorizedDomain: host || undefined,
         projectId: FIREBASE_PROJECT_ID || undefined,
       };
     }
     default: {
-      const rawMsg = err instanceof Error ? err.message : 'Authentication failed. Please try again.';
+      const rawMsg = err instanceof Error ? err.message : 'Sign-in failed.';
       if (rawMsg.startsWith('{')) {
         try {
           const parsed = JSON.parse(rawMsg) as { error?: string };
           if (parsed?.error) {
             return {
-              message: `Account sync failed (${parsed.error}). Please refresh and try signing in again.`,
+              message: `Sync failed (${parsed.error}).`,
             };
           }
         } catch {

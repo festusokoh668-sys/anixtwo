@@ -506,8 +506,8 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
 
   const [pwaGate, setPwaGate] = useState<PWAGateState>({
     open: false,
-    reason: 'Install the Sora app to download and watch episodes or read manga & novels offline.',
-    actionLabel: 'Install Sora App',
+    reason: 'Install Sora to download and watch offline.',
+    actionLabel: 'Install App',
   });
 
   const pendingActionRef = useRef<(() => void) | null>(null);
@@ -1058,10 +1058,8 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     pendingActionRef.current = onInstalled || null;
     setPwaGate({
       open: true,
-      reason:
-        reason ||
-        'Install the Sora app on your device to download and watch episodes or read manga & novels offline.',
-      actionLabel: 'Install Sora App',
+      reason: reason || 'Install Sora to download and watch offline.',
+      actionLabel: 'Install App',
     });
   }, []);
 
@@ -1077,13 +1075,12 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       if (isAndroid) {
         setPwaGate({
           open: true,
-          reason:
-            'Sora was sent to your device installer. If you do not see the icon on your Home screen yet, follow the quick steps below.',
+          reason: 'Sora is installing. Check your Home Screen.',
           actionLabel: 'Install',
         });
       } else {
         setPwaGate((prev) => ({ ...prev, open: false }));
-        notify('success', 'Sora app installed! Offline downloads are now unlocked.');
+        notify('success', 'App installed.');
         const nextAction = pendingActionRef.current;
         pendingActionRef.current = null;
         if (nextAction) {
@@ -3394,7 +3391,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       }
       if (
         !requirePWAForOffline(
-          `Install the Sora app to save "${params.manga.title} · Chapter ${params.chapter.chapterNumber}" for offline reading.`,
+          `Install Sora to save "${params.manga.title}" Ch. ${params.chapter.chapterNumber}.`,
           () => {
             void runChapterDownload(params);
           }
@@ -3415,7 +3412,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       }
       if (
         !requirePWAForOffline(
-          `Install the Sora app to save "${params.novel.title} · Chapter ${params.chapter.number}" for offline reading.`,
+          `Install Sora to save "${params.novel.title}" Ch. ${params.chapter.number}.`,
           () => {
             void runNovelChapterDownload(params);
           }
@@ -3436,7 +3433,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       }
       if (
         !requirePWAForOffline(
-          `Install the Sora app to download "${params.novel.title} (${params.label})" for offline reading.`,
+          `Install Sora to download "${params.novel.title}" (${params.label}).`,
           () => {
             void runNovelBatchDownload(params);
           }
@@ -3478,7 +3475,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       await removeDownloadQueueJob(id).catch(() => {});
       await deleteOfflineEpisode(id);
       await refreshOfflineIndex();
-      notify('info', 'Removed offline episode from device storage.');
+      notify('info', 'Offline episode removed.');
     },
     [clearRetryTimerForId, notify, refreshOfflineIndex, updateActiveDownloadsSync]
   );
@@ -3502,7 +3499,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       await removeDownloadQueueJob(id).catch(() => {});
       await deleteOfflineMangaChapter(id);
       await refreshOfflineIndex();
-      notify('info', 'Removed offline manga chapter from device storage.');
+      notify('info', 'Offline manga removed.');
     },
     [clearRetryTimerForId, notify, refreshOfflineIndex, updateActiveDownloadsSync]
   );
@@ -3511,7 +3508,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     async (id: string) => {
       await deleteOfflineNovelChapter(id);
       await refreshOfflineIndex();
-      notify('info', 'Removed offline novel chapter from device storage.');
+      notify('info', 'Offline chapter removed.');
     },
     [notify, refreshOfflineIndex]
   );
@@ -3520,7 +3517,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     async (novelSlug: string) => {
       await deleteOfflineNovelBook(novelSlug);
       await refreshOfflineIndex();
-      notify('info', 'Removed offline novel chapters from device storage.');
+      notify('info', 'Offline novel removed.');
     },
     [notify, refreshOfflineIndex]
   );
@@ -3556,7 +3553,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     await clearDownloadQueueJobs().catch(() => {});
     await clearAllOfflineMedia();
     await refreshOfflineIndex();
-    notify('info', 'Cleared all offline downloads from this device.');
+    notify('info', 'Cleared all downloads.');
   }, [notify, refreshOfflineIndex, updateActiveDownloadsSync]);
 
   const effectiveMaxConcurrent = useMemo(

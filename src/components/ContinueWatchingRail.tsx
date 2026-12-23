@@ -32,7 +32,7 @@ export function ContinueWatchingRail({
     <section className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-white">
+          <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-[#F2FAF6]">
             Continue Watching
           </h2>
         </div>
@@ -96,15 +96,15 @@ export function ContinueWatchingRail({
         </div>
       </div>
 
-      <div className="flex items-stretch gap-3 sm:gap-4 overflow-x-auto scrollbar-hide pb-2">
+      <div className="flex items-stretch gap-2 sm:gap-3 overflow-x-auto scrollbar-hide pb-2">
         {items.map(({ anime, episode, history, progressPercent }) => {
           const isRemoving = removingAnimeId === anime.id;
           return (
             <article
               key={`${anime.id}-${episode.id}`}
-              className="group w-[205px] sm:w-[300px] shrink-0"
+              className="group w-[calc((100%-1rem)/3)] min-w-[96px] sm:w-[220px] shrink-0"
             >
-              <div className="relative aspect-video rounded-xl bg-[#121B16] overflow-hidden border border-emerald-400/15 group-hover:border-madder-500/55 transition-colors">
+              <div className="relative aspect-video rounded-lg bg-white/[0.03] overflow-hidden border border-white/[0.05] group-hover:border-white/[0.16] transition-colors">
                 <AnimeBackdropImage
                   anime={anime}
                   extraCandidates={[episode.thumbnail]}
@@ -112,7 +112,7 @@ export function ContinueWatchingRail({
                   disablePortraitLayer
                   className="transition-transform duration-300 group-hover:scale-[1.03]"
                 />
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent" />
 
                 {!directWatchOnly && (anime.posterImage || anime.fallbackPosterImage) && (
                   <img
@@ -138,7 +138,7 @@ export function ContinueWatchingRail({
                         img.style.display = 'none';
                       }
                     }}
-                    className="absolute bottom-2.5 left-2.5 w-8 h-11 rounded object-cover border border-white/20 shadow-md"
+                    className="hidden sm:block absolute bottom-2.5 left-2.5 w-8 h-11 rounded-sm object-cover opacity-95"
                   />
                 )}
 
@@ -150,7 +150,7 @@ export function ContinueWatchingRail({
                 />
 
                 {!directWatchOnly && (
-                  <span className="pointer-events-none absolute bottom-2 right-2.5 p-0 bg-transparent border-0 text-[11px] font-mono tabular-nums text-slate-100 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                  <span className="pointer-events-none absolute bottom-1.5 right-1.5 sm:bottom-2 sm:right-2.5 p-0 bg-transparent border-0 text-[10px] sm:text-[11px] font-mono tabular-nums text-slate-100 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
                     {formatRemainingTime(history.positionSeconds, history.durationSeconds)}
                   </span>
                 )}
@@ -170,11 +170,11 @@ export function ContinueWatchingRail({
                   onClick={() => onResume(anime.slug, episode.id)}
                   className="min-w-0 text-left flex-1 cursor-pointer p-0 bg-transparent border-0"
                 >
-                  <p className="font-display text-sm font-semibold text-white hover:text-madder-300 transition-colors truncate">
+                  <p className="font-display text-sm font-semibold text-[#F2FAF6] hover:text-madder-300 transition-colors truncate">
                     {anime.title}
                   </p>
                   {!directWatchOnly && (
-                    <p className="text-xs text-slate-400 truncate mt-0.5">
+                    <p className="text-xs text-[#98B5A8] truncate mt-0.5">
                       S{episode.seasonNumber} E{episode.episodeNumber} · {episode.title}
                     </p>
                   )}

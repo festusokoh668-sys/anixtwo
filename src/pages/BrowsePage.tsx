@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { LayoutGrid, List, Loader2, Play, RotateCcw, Search } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { LayoutGrid, List, Loader2, Play, RotateCcw, Search, X } from 'lucide-react';
 import { useLibrary } from '../context/LibraryContext';
 import type {
   AiringStatus,
@@ -15,38 +15,38 @@ import {
   mergeAnimeSearchResults,
   type AniListMediaResult,
 } from '../utils/anilistMapper';
-import { fetchAniListJson } from '../utils/anilistClientCache';
+import { searchAniListWithFallback } from '../utils/anilistClientCache';
 import {
   DEFAULT_BROWSE_FILTERS,
   filterAndSortAnime,
   getSearchSuggestions,
 } from '../utils/catalogLogic';
 import { AnimePosterCard } from '../components/AnimePosterCard';
-import { MediaCategorySwitcher } from '../components/MediaCategorySwitcher';
 
 interface BrowsePageProps {
-  mode?: 'discover' | 'browse' | 'movies' | 'series' | 'genres';
+  mode?: 'discover' | 'browse' | 'series' | 'genres';
   initialSearch?: string;
   onNavigate: (path: string) => void;
 }
 
-const PAGE_SIZE = 12;
+const PAGE_SIZE = 48;
 
 const DISCOVER_TABS: Array<{ id: DiscoverCategoryTab; label: string }> = [
-  { id: 'all', label: 'All Anime' },
+  { id: 'all', label: 'All' },
   { id: 'trending', label: 'Trending' },
   { id: 'popular', label: 'Popular' },
-  { id: 'latest', label: 'Latest Releases' },
+  { id: 'latest', label: 'Latest' },
   { id: 'completed', label: 'Completed' },
-  { id: 'dubbed', label: 'English Dub' },
-  { id: 'classics', label: 'Classic Anime' },
+  { id: 'dubbed', label: 'Dub' },
+  { id: 'classics', label: 'Classics' },
   { id: 'hidden_gems', label: 'Hidden Gems' },
-  { id: 'movies', label: 'Anime Movies' },
-  { id: 'series', label: 'Anime Series' },
+  { id: 'series', label: 'Series' },
   { id: 'top_rated', label: 'Top Rated' },
   { id: 'most_watched', label: 'Most Watched' },
   { id: 'upcoming', label: 'Upcoming' },
 ];
+
+const SECONDARY_DISCOVER_TABS = DISCOVER_TABS.filter((tab) => tab.id !== 'all');
 
 export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }: BrowsePageProps) {
   const { catalog, activeGenres, addRecentSearch, cacheExternalAnime } = useLibrary();
@@ -54,8 +54,6 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
   const resolveInitialCategoryTab = (params: URLSearchParams): DiscoverCategoryTab => {
     const tabParam = params.get('tab') as DiscoverCategoryTab | null;
     if (tabParam && DISCOVER_TABS.some((t) => t.id === tabParam)) return tabParam;
-    if (mode === 'movies') return 'movies';
-    if (mode === 'series') return 'series';
     return 'all';
   };
 
@@ -67,12 +65,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
       query: params.get('q') || '',
       genre: params.get('genre') || 'All',
       sortBy: (params.get('sort') as SortOption) || 'popular',
-      type:
-        mode === 'movies'
-          ? 'Movie'
-          : mode === 'series'
-          ? 'series'
-          : ((params.get('type') as AnimeType | 'series' | 'all') || 'all'),
+      type: (params.get('type') as AnimeType | 'series' | 'all') || 'all',
       airingStatus: (params.get('status') as AiringStatus | 'all') || 'all',
       audioFilter: (params.get('audio') as AudioFilter) || 'all',
       categoryTab: catTab,
@@ -82,6 +75,25 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [page, setPage] = useState(1);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showSuggestions) return;
+    const handleOutside = (e: PointerEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setShowSuggestions(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowSuggestions(false);
+    };
+    document.addEventListener('pointerdown', handleOutside, true);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside, true);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [showSuggestions]);
 
   const [liveAniListItems, setLiveAniListItems] = useState<Anime[]>([]);
   const [anilistPage, setAnilistPage] = useState(1);
@@ -96,12 +108,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
       ...prev,
       query: params.get('q') ?? (mode === 'genres' ? prev.query : ''),
       genre: params.get('genre') ?? (mode === 'genres' ? prev.genre : 'All'),
-      type:
-        mode === 'movies'
-          ? 'Movie'
-          : mode === 'series'
-          ? 'series'
-          : ((params.get('type') as AnimeType | 'series' | 'all') || 'all'),
+      type: (params.get('type') as AnimeType | 'series' | 'all') || 'all',
       airingStatus: (params.get('status') as AiringStatus | 'all') || 'all',
       audioFilter: (params.get('audio') as AudioFilter) || 'all',
       sortBy: (params.get('sort') as SortOption) || 'popular',
@@ -170,26 +177,59 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
         else if (filters.sortBy === 'most_watched') sortParam = 'FAVOURITES_DESC';
         sp.set('sort', sortParam);
 
-        const result = await fetchAniListJson<{
-          results?: AniListMediaResult[];
-          pageInfo?: { hasNextPage?: boolean };
-        }>(`/api/anilist/search?${sp.toString()}`, { signal: controller.signal });
+        const pagesToFetch = anilistPage === 1 ? [1, 2] : [anilistPage + 1];
+
+        const responses = await Promise.all(
+          pagesToFetch.map((pageNum) =>
+            searchAniListWithFallback<AniListMediaResult>(
+              {
+                type: 'ANIME',
+                discover: true,
+                page: pageNum,
+                perPage: 24,
+                q: filters.query.trim() || undefined,
+                genre: filters.genre && filters.genre !== 'All' ? filters.genre : undefined,
+                format: mappedFormat || undefined,
+                status: mappedStatus || undefined,
+                year:
+                  filters.year !== 'All' && filters.year !== 'Classic' ? filters.year : undefined,
+                sort: sortParam,
+              },
+              { signal: controller.signal }
+            )
+          )
+        );
 
         if (controller.signal.aborted) return;
 
-        if (!result.ok || !result.data) {
+        let combined: Anime[] = [];
+        let hasValidResponse = false;
+        let lastError: string | undefined;
+        let hasNext = false;
+
+        for (const result of responses) {
+          if (result.ok && result.data) {
+            hasValidResponse = true;
+            const mapped = (result.data.results || []).map(mapAniListMediaToAnime);
+            combined = mergeAnimeSearchResults(combined, mapped);
+            hasNext = Boolean(result.data.pageInfo?.hasNextPage);
+          } else if (result.error) {
+            lastError = result.error;
+          }
+        }
+
+        if (!hasValidResponse) {
           setAnilistNotice(
-            result.error || 'Showing available library titles while catalog reconnects.'
+            lastError || 'Showing available library titles while catalog reconnects.'
           );
           return;
         }
 
-        const mapped = (result.data.results || []).map(mapAniListMediaToAnime);
-        cacheExternalAnime(mapped);
+        cacheExternalAnime(combined);
         setLiveAniListItems((prev) =>
-          anilistPage > 1 ? mergeAnimeSearchResults(prev, mapped) : mapped
+          anilistPage > 1 ? mergeAnimeSearchResults(prev, combined) : combined
         );
-        setAnilistHasNext(Boolean(result.data.pageInfo?.hasNextPage));
+        setAnilistHasNext(hasNext);
       } catch {
         // Ignore transient abort errors
       } finally {
@@ -197,7 +237,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
           setLoadingAniList(false);
         }
       }
-    }, 260);
+    }, 220);
 
     return () => {
       controller.abort();
@@ -243,7 +283,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
   const paginated = useMemo(
-    () => filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    () => filtered.slice(0, safePage * PAGE_SIZE),
     [filtered, safePage]
   );
 
@@ -253,11 +293,31 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
     setAnilistPage(1);
   };
 
+  const genreFilters = useMemo(
+    () => activeGenres.filter((g) => g.toLowerCase() !== 'all'),
+    [activeGenres]
+  );
+
+  const isAllActive =
+    filters.genre === 'All' &&
+    (filters.categoryTab || 'all') === 'all';
+
+  const handleSelectAll = () => {
+    setFilters((prev) => ({
+      ...prev,
+      categoryTab: 'all',
+      type: 'all',
+      genre: 'All',
+    }));
+    setPage(1);
+    setAnilistPage(1);
+  };
+
   const handleCategoryTabClick = (tabId: DiscoverCategoryTab) => {
     setFilters((prev) => ({
       ...prev,
       categoryTab: tabId,
-      type: tabId === 'movies' ? 'Movie' : tabId === 'series' ? 'series' : 'all',
+      type: tabId === 'series' ? 'series' : 'all',
     }));
     setPage(1);
     setAnilistPage(1);
@@ -266,8 +326,8 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
   const handleClearFilters = () => {
     setFilters({
       ...DEFAULT_BROWSE_FILTERS,
-      type: mode === 'movies' ? 'Movie' : mode === 'series' ? 'series' : 'all',
-      categoryTab: mode === 'movies' ? 'movies' : mode === 'series' ? 'series' : 'all',
+      type: 'all',
+      categoryTab: 'all',
     });
     setPage(1);
     setAnilistPage(1);
@@ -284,17 +344,17 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
   };
 
   return (
-    <main className="min-h-screen bg-[#050706] pt-16 sm:pt-20 pb-12 lg:pb-10">
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 space-y-4 sm:space-y-5">
-        {/* Content Switcher & View Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <MediaCategorySwitcher active="anime" onNavigate={onNavigate} />
+    <main className="min-h-screen bg-transparent pt-16 sm:pt-20 pb-20 lg:pb-10">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 space-y-3.5 sm:space-y-4">
+        {/* View Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="font-display text-xl sm:text-2xl font-bold text-white">Series</h1>
 
           <div className="flex items-center gap-4">
             {loadingAniList && (
               <span className="inline-flex items-center gap-1 text-xs text-madder-300 font-mono">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Loading library...</span>
+                <span>Loading...</span>
               </span>
             )}
             <button
@@ -326,40 +386,17 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
           </div>
         </div>
 
-        {/* Discovery Category Bar */}
-        <div
-          className="flex items-center gap-x-5 gap-y-2 overflow-x-auto scrollbar-hide pb-1"
-          role="tablist"
-          aria-label="Discover anime categories"
-        >
-          {DISCOVER_TABS.map((tab) => {
-            const active = (filters.categoryTab || 'all') === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => handleCategoryTabClick(tab.id)}
-                className={`p-0 pb-1 bg-transparent border-0 border-b-2 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  active
-                    ? 'border-madder-500 text-madder-400'
-                    : 'border-transparent text-slate-300 hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Search & Multi-Criteria Filter Controls */}
-        <section className="space-y-4">
-          {/* Search Input with Live Suggestions */}
-          <div className="relative">
-            <Search className="w-4 h-4 text-madder-400 absolute left-0 top-1/2 -translate-y-1/2 pointer-events-none" />
+        {/* Search Input with Live Suggestions */}
+        <section className="space-y-3">
+          <div className="relative" ref={searchBoxRef}>
+            <Search className="w-4 h-4 text-[#98B5A8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
+              enterKeyHint="search"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
               value={filters.query}
               onFocus={() => setShowSuggestions(true)}
               onBlur={() => window.setTimeout(() => setShowSuggestions(false), 180)}
@@ -367,15 +404,27 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
                 updateFilter('query', e.target.value);
                 setShowSuggestions(true);
               }}
-              placeholder="Search by anime title, Japanese alternative title, or studio..."
+              placeholder="Search anime..."
               aria-label="Search anime titles"
-              className="w-full pl-6 pr-4 py-2 rounded-none bg-transparent border-0 text-sm text-white placeholder:text-slate-400 focus:outline-none"
+              className="w-full h-11 pl-10 pr-4 rounded-lg bg-[#0B1C16] border border-white/[0.08] focus:border-madder-500/70 text-base sm:text-sm text-[#F2FAF6] placeholder:text-[#6B7280] focus:outline-none transition-colors"
             />
 
             {showSuggestions && suggestions.length > 0 && (
-              <div className="absolute left-0 right-0 mt-2 bg-[#050706]/95 backdrop-blur-md divide-y divide-white/[0.06] z-30">
-                <div className="py-2 text-xs font-medium text-slate-400">
-                  Instant Title Suggestions
+              <div className="absolute left-0 right-0 mt-2 rounded-xl border border-white/[0.1] bg-[#0B1C16]/98 backdrop-blur-xl shadow-2xl px-3.5 divide-y divide-white/[0.06] z-30">
+                <div className="py-2 flex items-center justify-between text-xs font-medium text-slate-400">
+                  <span>Suggestions</span>
+                  <button
+                    type="button"
+                    aria-label="Close suggestions"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setShowSuggestions(false);
+                    }}
+                    onClick={() => setShowSuggestions(false)}
+                    className="p-0.5 bg-transparent border-0 text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                 </div>
                 {suggestions.map((item) => (
                   <button
@@ -397,7 +446,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
                             img.style.display = 'none';
                           }
                         }}
-                        className="w-8 h-11 rounded object-cover shrink-0 bg-[#121B16]"
+                        className="w-8 h-11 rounded object-cover shrink-0 bg-[#0F261E]"
                       />
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-white truncate">{item.title}</p>
@@ -413,36 +462,78 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
             )}
           </div>
 
-          {/* Genre Filter Tabs */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2" role="group" aria-label="Filter by genre">
-            {activeGenres.map((genre) => {
+          {/* Merged Categories & Genres Filter Strip (Single All) */}
+          <div
+            className="flex flex-wrap items-center gap-x-4 sm:gap-x-5 gap-y-2 pb-1.5 border-b border-white/[0.06]"
+            role="group"
+            aria-label="Filter series by category or genre"
+          >
+            <button
+              type="button"
+              onClick={handleSelectAll}
+              className={`p-0 pb-1 bg-transparent border-0 border-b-2 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                isAllActive
+                  ? 'border-madder-500 text-madder-400'
+                  : 'border-transparent text-slate-300 hover:text-white'
+              }`}
+            >
+              All
+            </button>
+
+            {SECONDARY_DISCOVER_TABS.map((tab) => {
+              const active = (filters.categoryTab || 'all') === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleCategoryTabClick(tab.id)}
+                  className={`p-0 pb-1 bg-transparent border-0 border-b-2 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    active
+                      ? 'border-madder-500 text-madder-400'
+                      : 'border-transparent text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => onNavigate('/novels')}
+              className="p-0 pb-1 bg-transparent border-0 border-b-2 border-transparent text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 text-slate-300 hover:text-white transition-colors cursor-pointer"
+            >
+              Novels
+            </button>
+
+            {genreFilters.map((genre) => {
               const active = filters.genre === genre;
               return (
                 <button
                   key={genre}
                   type="button"
-                  onClick={() => updateFilter('genre', genre)}
-                  className={`p-0 bg-transparent border-0 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  onClick={() => updateFilter('genre', active ? 'All' : genre)}
+                  className={`p-0 pb-1 bg-transparent border-0 border-b-2 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     active
-                      ? 'text-madder-400 underline underline-offset-4'
-                      : 'text-slate-300 hover:text-white'
+                      ? 'border-madder-500 text-madder-400 font-semibold'
+                      : 'border-transparent text-slate-300 hover:text-white'
                   }`}
                 >
                   {genre}
                 </button>
               );
             })}
-          </div>
 
-          <div className="flex items-center justify-end">
-            <button
-              type="button"
-              onClick={handleClearFilters}
-              className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-medium text-slate-300 hover:text-madder-400 transition-colors cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Filters</span>
-            </button>
+            {(filters.query.trim() || !isAllActive) && (
+              <button
+                type="button"
+                onClick={handleClearFilters}
+                className="inline-flex items-center gap-1.5 p-0 pb-1 bg-transparent border-0 text-xs font-medium text-slate-300 hover:text-madder-400 transition-colors cursor-pointer shrink-0 ml-auto"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset</span>
+              </button>
+            )}
           </div>
         </section>
 
@@ -458,20 +549,20 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
         {/* Results */}
         {paginated.length === 0 ? (
           <div className="py-12 text-center space-y-3">
-            <h2 className="font-display text-xl font-semibold text-white">No matching anime found</h2>
+            <h2 className="font-display text-xl font-semibold text-white">No results</h2>
             <p className="text-sm text-slate-400 max-w-md mx-auto">
-              Try adjusting your search keywords or resetting the active category, genre, year, or rating filters.
+              Try another query or reset filters.
             </p>
             <button
               type="button"
               onClick={handleClearFilters}
               className="p-0 bg-transparent border-0 text-sm font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
             >
-              Reset All Filters
+              Reset Filters
             </button>
           </div>
         ) : viewMode === 'grid' ? (
-          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2 sm:gap-3.5">
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 sm:gap-3.5">
             {paginated.map((anime) => (
               <AnimePosterCard
                 key={anime.id}
@@ -500,7 +591,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
                       img.style.visibility = 'hidden';
                     }
                   }}
-                  className="w-16 h-22 rounded-lg object-cover shrink-0 bg-[#121B16]"
+                  className="w-16 h-22 rounded-lg object-cover shrink-0 bg-[#0F261E]"
                 />
                 <div className="flex-1 min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
@@ -541,65 +632,32 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
           </div>
         )}
 
-        {/* Pagination */}
+        {/* Continuous Load More Videos Footer */}
         {filtered.length > 0 && (
           <div className="space-y-4 pt-2">
             <p className="text-center text-xs font-mono text-slate-400 tabular-nums">
-              Showing {(safePage - 1) * PAGE_SIZE + 1}–
-              {Math.min(safePage * PAGE_SIZE, filtered.length)} of {filtered.length} anime titles
+              {paginated.length} of {filtered.length}
             </p>
-            {totalPages > 1 && (
-              <nav
-                aria-label="Catalog pagination"
-                className="flex flex-wrap items-center justify-center gap-4"
-              >
+            {(paginated.length < filtered.length || anilistHasNext) && (
+              <div className="flex justify-center">
                 <button
                   type="button"
-                  disabled={safePage <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="p-0 bg-transparent border-0 text-sm text-slate-300 disabled:opacity-40 hover:text-white cursor-pointer"
+                  disabled={loadingAniList}
+                  onClick={() => {
+                    if (paginated.length < filtered.length) {
+                      setPage((p) => p + 1);
+                    }
+                    if (anilistHasNext) {
+                      setAnilistPage((p) => p + 1);
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0B1C16] hover:bg-[#0F261E] border border-white/[0.1] hover:border-white/[0.22] text-xs sm:text-sm font-semibold text-[#F2FAF6] disabled:opacity-50 transition-colors cursor-pointer"
                 >
-                  Previous
+                  {loadingAniList && <Loader2 className="w-3.5 h-3.5 animate-spin text-madder-400" />}
+                  <span>{loadingAniList ? 'Loading...' : 'Load More Videos'}</span>
                 </button>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => setPage(p)}
-                    aria-current={p === safePage ? 'page' : undefined}
-                    className={`p-0 bg-transparent border-0 text-sm font-mono tabular-nums transition-colors cursor-pointer ${
-                      p === safePage
-                        ? 'text-madder-400 font-semibold underline underline-offset-4'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {p}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  disabled={safePage >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="p-0 bg-transparent border-0 text-sm text-slate-300 disabled:opacity-40 hover:text-white cursor-pointer"
-                >
-                  Next
-                </button>
-              </nav>
+              </div>
             )}
-          </div>
-        )}
-
-        {anilistHasNext && safePage >= totalPages && (
-          <div className="flex justify-center pt-2">
-            <button
-              type="button"
-              disabled={loadingAniList}
-              onClick={() => setAnilistPage((p) => p + 1)}
-              className="inline-flex items-center gap-2 p-0 bg-transparent border-0 text-xs font-semibold text-madder-400 hover:text-madder-300 disabled:opacity-50 transition-colors cursor-pointer"
-            >
-              {loadingAniList && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>Load More Anime</span>
-            </button>
           </div>
         )}
       </div>

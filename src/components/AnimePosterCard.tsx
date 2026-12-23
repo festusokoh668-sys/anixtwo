@@ -57,10 +57,10 @@ export function AnimePosterCard({
     <article
       onContextMenu={handleContextMenu}
       className={`group flex flex-col shrink-0 ${
-        compact ? 'w-[104px] sm:w-[152px] lg:w-[172px]' : 'w-full'
+        compact ? 'w-[calc((100%-1rem)/3)] min-w-[92px] sm:w-[152px] lg:w-[172px]' : 'w-full'
       }`}
     >
-      <div className="relative aspect-[3/4] w-full rounded-xl overflow-hidden bg-[#121B16] border border-emerald-400/15 shadow-lg transition-transform duration-200 lg:group-hover:-translate-y-1 lg:group-hover:border-madder-500/55">
+      <div className="relative aspect-[3/4] w-full rounded-lg overflow-hidden bg-white/[0.03] border border-white/[0.04] transition-all duration-200 lg:group-hover:-translate-y-0.5 lg:group-hover:border-white/[0.14]">
         {!imgError && imgSrc ? (
           <img
             src={imgSrc}
@@ -73,11 +73,11 @@ export function AnimePosterCard({
                 setImgError(true);
               }
             }}
-            className="w-full h-full object-cover transition-transform duration-300 lg:group-hover:scale-[1.06]"
+            className="w-full h-full object-cover transition-transform duration-300 lg:group-hover:scale-[1.04]"
           />
         ) : (
-          <div className="w-full h-full bg-gradient-to-br from-[#121B16] via-[#121B16] to-[#0A0F0D] flex flex-col items-center justify-center p-3 text-center">
-            <span className="font-display text-xs sm:text-sm font-semibold text-slate-200">{anime.title}</span>
+          <div className="w-full h-full bg-white/[0.04] flex flex-col items-center justify-center p-3 text-center">
+            <span className="font-display text-xs sm:text-sm font-semibold text-[#E5E7EB]">{anime.title}</span>
           </div>
         )}
 
@@ -125,7 +125,7 @@ export function AnimePosterCard({
                     e.stopPropagation();
                     openBatchDownloader(anime);
                   }}
-                  className="inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-full bg-[#050706]/85 hover:bg-madder-600 text-emerald-200 hover:text-white border border-emerald-400/35 hover:border-madder-400 backdrop-blur-sm transition-colors shadow-md cursor-pointer"
+                  className="inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-lg bg-black/45 hover:bg-madder-500 text-[#F2FAF6] hover:text-[#05110C] border border-white/[0.1] hover:border-madder-400 backdrop-blur-sm transition-colors cursor-pointer"
                 >
                   <Download className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                 </button>
@@ -144,12 +144,12 @@ export function AnimePosterCard({
         <button
           type="button"
           onClick={handleOpen}
-          className="text-left w-full font-display text-xs sm:text-[15px] font-semibold text-white hover:text-madder-300 transition-colors line-clamp-1 cursor-pointer"
+          className="text-left w-full font-display text-xs sm:text-[14px] font-semibold text-[#F2FAF6] hover:text-madder-300 transition-colors line-clamp-1 cursor-pointer"
         >
           {anime.title}
         </button>
         {!directWatchOnly && (
-          <p className="text-[10px] sm:text-xs text-slate-400 font-mono tabular-nums truncate">
+          <p className="text-[10px] sm:text-xs text-[#98B5A8] font-mono tabular-nums truncate">
             {homepageMode ? (
               <>
                 {seasonLabel}

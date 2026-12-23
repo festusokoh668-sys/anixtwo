@@ -15,7 +15,7 @@ export function ToastContainer() {
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className="pointer-events-auto flex items-start gap-2 px-3 py-2 rounded-lg border border-emerald-400/20 bg-[#0A0F0D]/95 backdrop-blur-md text-xs text-white shadow-xl"
+          className="pointer-events-auto flex items-start gap-2 px-3 py-2 rounded-lg border border-white/[0.08] bg-[#0B1C16]/95 backdrop-blur-md text-xs text-white shadow-xl"
         >
           {toast.type === 'success' && (
             <CheckCircle2 className="w-4 h-4 text-madder-400 shrink-0 mt-0.5" />

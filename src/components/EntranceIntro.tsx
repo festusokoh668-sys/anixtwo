@@ -100,7 +100,8 @@ export function EntranceIntro({ onComplete }: EntranceIntroProps) {
       role="dialog"
       aria-modal="true"
       aria-label="Welcome to Sora Two"
-      className={`fixed inset-0 z-[120] flex h-[100dvh] w-full flex-col items-center justify-center overflow-hidden bg-[#050706] select-none transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+      onClick={triggerExit}
+      className={`fixed inset-0 z-[120] flex h-[100dvh] w-full flex-col items-center justify-center overflow-hidden bg-[#07130F] select-none transition-[opacity,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
         exiting ? 'pointer-events-none opacity-0 scale-[1.035]' : 'opacity-100 scale-100'
       }`}
     >

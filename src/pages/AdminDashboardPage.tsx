@@ -581,9 +581,9 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
       const maxWidth = field === 'posterImage' ? 540 : 1080;
       const dataUrl = await compressImageFile(file, maxWidth);
       setEditingAnime((prev) => (prev ? { ...prev, [field]: dataUrl } : prev));
-      notify('success', `${field === 'posterImage' ? 'Poster' : 'Cover'} image compressed & ready.`);
+      notify('success', `${field === 'posterImage' ? 'Poster' : 'Cover'} ready.`);
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Could not process image upload.');
+      notify('error', err instanceof Error ? err.message : 'Upload failed.');
     }
   };
 
@@ -591,11 +591,11 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
     e.preventDefault();
     if (!editingAnime) return;
     if (!editingAnime.title.trim()) {
-      notify('error', 'Anime title is required.');
+      notify('error', 'Title required.');
       return;
     }
     if (editingAnime.genres.length === 0) {
-      notify('error', 'Select at least one genre.');
+      notify('error', 'Select a genre.');
       return;
     }
 
@@ -632,7 +632,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
       setEditingAnime(null);
       setIsCreatingNew(false);
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Failed to save anime.');
+      notify('error', err instanceof Error ? err.message : 'Save failed.');
     } finally {
       setSavingAnime(false);
     }
@@ -642,7 +642,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
     try {
       await saveAdminAnime({ ...anime, isFeatured: !anime.isFeatured });
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Could not toggle featured flag.');
+      notify('error', err instanceof Error ? err.message : 'Update failed.');
     }
   };
 
@@ -650,11 +650,11 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
     e.preventDefault();
     if (!editingManga) return;
     if (!editingManga.title.trim()) {
-      notify('error', 'Manga title is required.');
+      notify('error', 'Title required.');
       return;
     }
     if (editingManga.genres.length === 0) {
-      notify('error', 'Select at least one genre.');
+      notify('error', 'Select a genre.');
       return;
     }
     setSavingManga(true);
@@ -662,9 +662,9 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
       await saveAdminManga(editingManga);
       setEditingManga(null);
       setIsCreatingManga(false);
-      notify('success', `Saved manga "${editingManga.title}".`);
+      notify('success', `Saved "${editingManga.title}".`);
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Failed to save manga.');
+      notify('error', err instanceof Error ? err.message : 'Save failed.');
     } finally {
       setSavingManga(false);
     }
@@ -677,9 +677,9 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
       if (selectedMangaForChapters?.id === manga.id) {
         setSelectedMangaForChapters(null);
       }
-      notify('info', `Removed "${manga.title}" from catalog.`);
+      notify('info', `Removed "${manga.title}".`);
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Could not delete manga.');
+      notify('error', err instanceof Error ? err.message : 'Delete failed.');
     }
   };
 
@@ -687,7 +687,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
     e.preventDefault();
     if (!editingChapter || !selectedMangaForChapters) return;
     if (!editingChapter.title.trim()) {
-      notify('error', 'Chapter title is required.');
+      notify('error', 'Title required.');
       return;
     }
     setSavingChapter(true);
@@ -720,9 +720,9 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
       setEditingChapter(null);
       setIsCreatingChapter(false);
       setChapterPageUrlsText('');
-      notify('success', `Chapter "${chapterToSave.title}" saved.`);
+      notify('success', 'Chapter saved.');
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Failed to save chapter.');
+      notify('error', err instanceof Error ? err.message : 'Save failed.');
     } finally {
       setSavingChapter(false);
     }
@@ -734,7 +734,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
       await deleteAdminChapter(chapterId);
       notify('info', 'Chapter removed.');
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Could not delete chapter.');
+      notify('error', err instanceof Error ? err.message : 'Delete failed.');
     }
   };
 
@@ -751,9 +751,9 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
         [field]: uploadedUrl,
         [`fallback${field.charAt(0).toUpperCase() + field.slice(1)}`]: uploadedUrl,
       });
-      notify('success', `${field === 'coverImage' ? 'Cover' : 'Banner'} uploaded successfully.`);
+      notify('success', `${field === 'coverImage' ? 'Cover' : 'Banner'} uploaded.`);
     } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Could not upload image.');
+      notify('error', err instanceof Error ? err.message : 'Upload failed.');
     }
   };
 
@@ -813,7 +813,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
       };
     });
     setImporterOpen(false);
-    notify('success', `Imported metadata for "${englishTitle}".`);
+    notify('success', `Imported "${englishTitle}".`);
   };
 
   const handleAniListMangaSelected = (media: AniListMediaResult) => {
@@ -883,7 +883,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
       };
     });
     setImporterOpen(false);
-    notify('success', `Imported metadata for "${englishTitle}".`);
+    notify('success', `Imported "${englishTitle}".`);
   };
 
   const handleAddGenre = async (e: React.FormEvent) => {
@@ -905,7 +905,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
 
   const handleRemoveGenre = async (genre: string) => {
     if (editableGenres.length <= 1) {
-      notify('error', 'At least one genre must remain active.');
+      notify('error', 'Keep at least one genre.');
       return;
     }
     setSavingGenres(true);
@@ -930,34 +930,34 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
   const airingCount = catalog.filter((a) => a.airingStatus === 'Currently Airing').length;
 
   return (
-    <main className="min-h-screen bg-[#050706] pt-24 pb-24 lg:pb-16">
+    <main className="min-h-screen bg-transparent pt-24 pb-24 lg:pb-16">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-8 space-y-8">
         {/* Header */}
-        <header className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-emerald-400/15 pb-5">
+        <header className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/[0.08] pb-5">
           <div className="space-y-1.5">
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-madder-300 uppercase tracking-wider">
               <Shield className="w-4 h-4" />
-              <span>Sora Two Studio Console</span>
+              <span>Console</span>
             </div>
             <h1 className="font-display text-3xl sm:text-4xl font-bold text-white tracking-tight">
-              Admin Dashboard
+              Admin
             </h1>
           </div>
 
           <div className="flex flex-wrap gap-5">
             {(
               [
-                { id: 'anime', label: 'Catalog & Episodes', icon: Film },
-                { id: 'manga', label: 'Manga & Chapters', icon: BookOpen },
+                { id: 'anime', label: 'Anime', icon: Film },
+                { id: 'manga', label: 'Manga', icon: BookOpen },
                 { id: 'genres', label: 'Genres', icon: Layers },
                 { id: 'reviews', label: 'Reviews', icon: MessageSquare },
                 {
                   id: 'students',
-                  label: `Student Verification (${studentRequests.filter((r) => r.status === 'pending').length})`,
+                  label: `Students (${studentRequests.filter((r) => r.status === 'pending').length})`,
                   icon: Award,
                 },
-                { id: 'users', label: 'Users & Owner Lock', icon: Users },
-                { id: 'sync', label: 'Live App Sync', icon: RefreshCw },
+                { id: 'users', label: 'Users', icon: Users },
+                { id: 'sync', label: 'Sync', icon: RefreshCw },
               ] as const
             ).map((item) => {
               const Icon = item.icon;
@@ -984,31 +984,31 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
         {/* Summary KPIs */}
         <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-6">
           <div>
-            <p className="text-xs text-slate-400">Anime Titles Live</p>
+            <p className="text-xs text-slate-400">Anime</p>
             <p className="font-display text-2xl font-bold text-white mt-1 tabular-nums">
               {catalog.length}
             </p>
           </div>
           <div>
-            <p className="text-xs text-slate-400">Manga In Library</p>
+            <p className="text-xs text-slate-400">Manga</p>
             <p className="font-display text-2xl font-bold text-amber-300 mt-1 tabular-nums">
               {mangaCatalog.length}
             </p>
           </div>
           <div>
-            <p className="text-xs text-slate-400">Featured Hero Banners</p>
+            <p className="text-xs text-slate-400">Featured</p>
             <p className="font-display text-2xl font-bold text-madder-300 mt-1 tabular-nums">
               {featuredCount}
             </p>
           </div>
           <div>
-            <p className="text-xs text-slate-400">Total Episodes Indexed</p>
+            <p className="text-xs text-slate-400">Episodes</p>
             <p className="font-display text-2xl font-bold text-emerald-300 mt-1 tabular-nums">
               {totalEpisodes}
             </p>
           </div>
           <div>
-            <p className="text-xs text-slate-400">Simulcast Airing</p>
+            <p className="text-xs text-slate-400">Airing</p>
             <p className="font-display text-2xl font-bold text-madder-300 mt-1 tabular-nums">
               {airingCount}
             </p>
@@ -1017,14 +1017,14 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
 
         {/* Live Platform Analytics (Recharts backed strictly by Firestore subscriptions) */}
         <section className="space-y-4">
-          <div className="flex items-center justify-between border-t border-emerald-400/15 pt-5">
+          <div className="flex items-center justify-between border-t border-white/[0.08] pt-5">
             <div className="flex items-center gap-2">
               <BarChart3 className="w-4 h-4 text-madder-400" />
               <h2 className="text-sm font-semibold text-white tracking-tight">
-                Platform Analytics
+                Analytics
               </h2>
               <span className="text-[11px] font-mono text-slate-400 tabular-nums">
-                ({usersList.length} accounts · {allReviews.length + allMangaReviews.length} reviews)
+                ({usersList.length} users · {allReviews.length + allMangaReviews.length} reviews)
               </span>
             </div>
             <button
@@ -1032,7 +1032,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
               onClick={() => setShowAnalytics((prev) => !prev)}
               className="inline-flex items-center gap-1 p-0 bg-transparent border-0 text-xs font-medium text-slate-400 hover:text-white transition-colors cursor-pointer"
             >
-              <span>{showAnalytics ? 'Hide Charts' : 'Show Charts'}</span>
+              <span>{showAnalytics ? 'Hide' : 'Charts'}</span>
               {showAnalytics ? (
                 <ChevronUp className="w-3.5 h-3.5" />
               ) : (
@@ -1044,11 +1044,11 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
           {showAnalytics && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               {/* Chart 1: 6-Week Account & Community Activity */}
-              <div className="rounded-xl bg-[#0A0F0D] border border-emerald-400/15 p-4 space-y-3 min-w-0">
+              <div className="rounded-xl bg-[#0B1C16] border border-white/[0.08] p-4 space-y-3 min-w-0">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-xs font-semibold text-white">Account & Review Activity</h3>
-                    <p className="text-[11px] text-slate-400">6-week Firestore timeline</p>
+                    <h3 className="text-xs font-semibold text-white">Activity</h3>
+                    <p className="text-[11px] text-slate-400">6-week trend</p>
                   </div>
                   <div className="flex items-center gap-3 text-[10px] font-mono text-slate-300">
                     <span className="inline-flex items-center gap-1">
@@ -1092,7 +1092,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       />
                       <Tooltip
                         contentStyle={{
-                          backgroundColor: '#0A0F0D',
+                          backgroundColor: '#0B1C16',
                           border: '1px solid rgba(255,255,255,0.12)',
                           borderRadius: '8px',
                           fontSize: '12px',
@@ -1121,11 +1121,11 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
               </div>
 
               {/* Chart 2: Member Tier & Verification Breakdown */}
-              <div className="rounded-xl bg-[#0A0F0D] border border-emerald-400/15 p-4 space-y-3 min-w-0">
+              <div className="rounded-xl bg-[#0B1C16] border border-white/[0.08] p-4 space-y-3 min-w-0">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-xs font-semibold text-white">Member Tier & Access</h3>
-                    <p className="text-[11px] text-slate-400">Live user & verification roles</p>
+                    <h3 className="text-xs font-semibold text-white">Members</h3>
+                    <p className="text-[11px] text-slate-400">Roles &amp; status</p>
                   </div>
                   <span className="text-[11px] font-mono text-emerald-400 tabular-nums">
                     {verifiedStudentUids.size} verified
@@ -1153,7 +1153,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       <Tooltip
                         cursor={{ fill: 'rgba(255,255,255,0.04)' }}
                         contentStyle={{
-                          backgroundColor: '#0A0F0D',
+                          backgroundColor: '#0B1C16',
                           border: '1px solid rgba(255,255,255,0.12)',
                           borderRadius: '8px',
                           fontSize: '12px',
@@ -1171,11 +1171,11 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
               </div>
 
               {/* Chart 3: Top Catalog Genres (Anime vs Manga) */}
-              <div className="rounded-xl bg-[#0A0F0D] border border-emerald-400/15 p-4 space-y-3 min-w-0">
+              <div className="rounded-xl bg-[#0B1C16] border border-white/[0.08] p-4 space-y-3 min-w-0">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-xs font-semibold text-white">Catalog Genre Coverage</h3>
-                    <p className="text-[11px] text-slate-400">Top genres by indexed titles</p>
+                    <h3 className="text-xs font-semibold text-white">Genres</h3>
+                    <p className="text-[11px] text-slate-400">Top categories</p>
                   </div>
                   <div className="flex items-center gap-3 text-[10px] font-mono text-slate-300">
                     <span className="inline-flex items-center gap-1">
@@ -1214,7 +1214,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       <Tooltip
                         cursor={{ fill: 'rgba(255,255,255,0.04)' }}
                         contentStyle={{
-                          backgroundColor: '#0A0F0D',
+                          backgroundColor: '#0B1C16',
                           border: '1px solid rgba(255,255,255,0.12)',
                           borderRadius: '8px',
                           fontSize: '12px',
@@ -1245,14 +1245,11 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                 onSubmit={handleSaveAnime}
                 className="space-y-8"
               >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-400/15 pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
                   <div>
                     <h2 className="font-display text-2xl font-bold text-white">
-                      {isCreatingNew ? 'Add New Anime Title' : `Edit "${editingAnime.title}"`}
+                      {isCreatingNew ? 'New Anime' : `Edit ${editingAnime.title}`}
                     </h2>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      Changes publish immediately to Firestore and update the live storefront.
-                    </p>
                   </div>
                   <div className="flex items-center gap-4">
                     <button
@@ -1264,7 +1261,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-semibold text-madder-300 hover:text-madder-200 cursor-pointer"
                     >
                       <Search className="w-3.5 h-3.5 text-madder-400" />
-                      <span>Import Metadata</span>
+                      <span>Import</span>
                     </button>
                     <button
                       type="button"
@@ -1292,7 +1289,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       value={editingAnime.title}
                       onChange={(e) => handleTitleChange(e.target.value)}
                       placeholder="e.g. Solo Leveling"
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     />
                   </div>
                   <div>
@@ -1306,7 +1303,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                         setEditingAnime({ ...editingAnime, alternativeTitle: e.target.value })
                       }
                       placeholder="e.g. Ore dake Level Up na Ken"
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     />
                   </div>
                   <div>
@@ -1324,7 +1321,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           id: e.target.value,
                         })
                       }
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm font-mono text-slate-200 disabled:opacity-60 focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm font-mono text-slate-200 disabled:opacity-60 focus:outline-none focus:border-madder-500"
                     />
                   </div>
 
@@ -1337,11 +1334,11 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       onChange={(e) =>
                         setEditingAnime({ ...editingAnime, type: e.target.value as AnimeType })
                       }
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     >
-                      <option value="TV Series" className="bg-[#0A0F0D]">TV Series</option>
-                      <option value="Movie" className="bg-[#0A0F0D]">Movie</option>
-                      <option value="OVA" className="bg-[#0A0F0D]">OVA</option>
+                      <option value="TV Series" className="bg-[#0B1C16]">TV Series</option>
+                      <option value="Movie" className="bg-[#0B1C16]">Movie</option>
+                      <option value="OVA" className="bg-[#0B1C16]">OVA</option>
                     </select>
                   </div>
                   <div>
@@ -1356,11 +1353,11 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           airingStatus: e.target.value as AiringStatus,
                         })
                       }
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     >
-                      <option value="Currently Airing" className="bg-[#0A0F0D]">Currently Airing</option>
-                      <option value="Finished Airing" className="bg-[#0A0F0D]">Finished Airing</option>
-                      <option value="Upcoming" className="bg-[#0A0F0D]">Upcoming</option>
+                      <option value="Currently Airing" className="bg-[#0B1C16]">Currently Airing</option>
+                      <option value="Finished Airing" className="bg-[#0B1C16]">Finished Airing</option>
+                      <option value="Upcoming" className="bg-[#0B1C16]">Upcoming</option>
                     </select>
                   </div>
                   <div>
@@ -1378,7 +1375,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           releaseYear: Number(e.target.value) || 2026,
                         })
                       }
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     />
                   </div>
 
@@ -1390,7 +1387,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       type="text"
                       value={editingAnime.studio}
                       onChange={(e) => setEditingAnime({ ...editingAnime, studio: e.target.value })}
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     />
                   </div>
                   <div>
@@ -1401,7 +1398,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       type="text"
                       value={editingAnime.director}
                       onChange={(e) => setEditingAnime({ ...editingAnime, director: e.target.value })}
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-3">
@@ -1421,7 +1418,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                             communityRating: Number(e.target.value),
                           })
                         }
-                        className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                        className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                       />
                     </div>
                     <div>
@@ -1439,7 +1436,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                             popularityScore: Number(e.target.value),
                           })
                         }
-                        className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                        className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                       />
                     </div>
                   </div>
@@ -1455,7 +1452,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                     value={editingAnime.synopsis}
                     onChange={(e) => setEditingAnime({ ...editingAnime, synopsis: e.target.value })}
                     placeholder="Concise, engaging anime summary..."
-                    className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                    className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                   />
                 </div>
 
@@ -1566,7 +1563,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                         setEditingAnime({ ...editingAnime, posterImage: e.target.value })
                       }
                       placeholder="https://... or uploaded image"
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
                     />
                     {editingAnime.posterImage && (
                       <img
@@ -1603,7 +1600,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                         setEditingAnime({ ...editingAnime, coverImage: e.target.value })
                       }
                       placeholder="https://... or uploaded image"
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
                     />
                     {editingAnime.coverImage && (
                       <img
@@ -1616,17 +1613,13 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                 </div>
 
                 {/* Seasons, Episodes & Authorized Video Sources */}
-                <div className="space-y-4 border-t border-emerald-400/15 pt-6">
+                <div className="space-y-4 border-t border-white/[0.08] pt-6">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
                         <Video className="w-4 h-4 text-madder-400" />
-                        <span>Seasons, Episodes & Authorized Video Sources</span>
+                        <span>Seasons &amp; Episodes</span>
                       </h3>
-                      <p className="text-xs text-slate-400">
-                        Configure direct licensed MP4 streams (1080p/720p/480p), authorized embeds,
-                        or mark an episode unavailable.
-                      </p>
                     </div>
                     <button
                       type="button"
@@ -1670,7 +1663,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                 nextSeasons[sIdx] = { ...season, title: e.target.value };
                                 setEditingAnime({ ...editingAnime, seasons: nextSeasons });
                               }}
-                              className="px-0 py-1 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm font-semibold text-white focus:outline-none focus:border-madder-500"
+                              className="px-0 py-1 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm font-semibold text-white focus:outline-none focus:border-madder-500"
                             />
                           </div>
                           <button
@@ -1725,7 +1718,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                       onChange={(e) =>
                                         updateEp({ episodeNumber: Number(e.target.value) || 1 })
                                       }
-                                      className="w-full px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-white focus:outline-none focus:border-madder-500"
+                                      className="w-full px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-white focus:outline-none focus:border-madder-500"
                                     />
                                   </div>
                                   <div className="sm:col-span-5">
@@ -1736,7 +1729,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                       type="text"
                                       value={ep.title}
                                       onChange={(e) => updateEp({ title: e.target.value })}
-                                      className="w-full px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-white focus:outline-none focus:border-madder-500"
+                                      className="w-full px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-white focus:outline-none focus:border-madder-500"
                                     />
                                   </div>
                                   <div className="sm:col-span-3">
@@ -1756,11 +1749,11 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                           },
                                         })
                                       }
-                                      className="w-full px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-white focus:outline-none focus:border-madder-500"
+                                      className="w-full px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-white focus:outline-none focus:border-madder-500"
                                     >
-                                      <option value="mp4" className="bg-[#0A0F0D]">Authorized MP4</option>
-                                      <option value="embed" className="bg-[#0A0F0D]">Authorized Embed</option>
-                                      <option value="unavailable" className="bg-[#0A0F0D]">Stream Unavailable</option>
+                                      <option value="mp4" className="bg-[#0B1C16]">Authorized MP4</option>
+                                      <option value="embed" className="bg-[#0B1C16]">Authorized Embed</option>
+                                      <option value="unavailable" className="bg-[#0B1C16]">Stream Unavailable</option>
                                     </select>
                                   </div>
                                   <div className="sm:col-span-2 flex justify-end pt-3 sm:pt-4">
@@ -1794,7 +1787,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                             sources: { ...ep.sources, url1080p: e.target.value },
                                           })
                                         }
-                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
+                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
                                       />
                                       <input
                                         type="text"
@@ -1805,7 +1798,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                             sources: { ...ep.sources, url720p: e.target.value },
                                           })
                                         }
-                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
+                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
                                       />
                                       <input
                                         type="text"
@@ -1816,7 +1809,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                             sources: { ...ep.sources, url480p: e.target.value },
                                           })
                                         }
-                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
+                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
                                       />
                                       <input
                                         type="text"
@@ -1827,7 +1820,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                             sources: { ...ep.sources, url360p: e.target.value },
                                           })
                                         }
-                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
+                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
                                       />
                                       <input
                                         type="text"
@@ -1838,7 +1831,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                             sources: { ...ep.sources, url240p: e.target.value },
                                           })
                                         }
-                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
+                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
                                       />
                                     </div>
                                     <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
@@ -1851,7 +1844,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                             sources: { ...ep.sources, dubUrl1080p: e.target.value },
                                           })
                                         }
-                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
+                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
                                       />
                                       <input
                                         type="text"
@@ -1862,7 +1855,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                             sources: { ...ep.sources, dubUrl720p: e.target.value },
                                           })
                                         }
-                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
+                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
                                       />
                                       <input
                                         type="text"
@@ -1873,7 +1866,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                             sources: { ...ep.sources, dubUrl360p: e.target.value },
                                           })
                                         }
-                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
+                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
                                       />
                                       <input
                                         type="text"
@@ -1884,7 +1877,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                             sources: { ...ep.sources, dubUrl240p: e.target.value },
                                           })
                                         }
-                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
+                                        className="px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
                                       />
                                     </div>
                                   </div>
@@ -1901,7 +1894,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                           sources: { ...ep.sources, embedUrl: e.target.value },
                                         })
                                       }
-                                      className="w-full px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
+                                      className="w-full px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
                                     />
                                     <input
                                       type="url"
@@ -1912,7 +1905,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                           sources: { ...ep.sources, dubEmbedUrl: e.target.value },
                                         })
                                       }
-                                      className="w-full px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
+                                      className="w-full px-0 py-1.5 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-slate-200 font-mono focus:outline-none focus:border-madder-500"
                                     />
                                   </div>
                                 )}
@@ -1925,13 +1918,13 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-end gap-6 border-t border-emerald-400/15 pt-5">
+                <div className="flex items-center justify-end gap-6 border-t border-white/[0.08] pt-5">
                   <button
                     type="button"
                     onClick={() => setEditingAnime(null)}
                     className="p-0 bg-transparent border-0 text-sm font-medium text-slate-300 hover:text-white cursor-pointer"
                   >
-                    Discard Changes
+                    Discard
                   </button>
                   <button
                     type="submit"
@@ -1939,7 +1932,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                     className="inline-flex items-center gap-2 p-0 bg-transparent border-0 disabled:opacity-60 text-sm font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
                   >
                     <Check className="w-4 h-4" />
-                    <span>{savingAnime ? 'Publishing...' : 'Publish Anime to Storefront'}</span>
+                    <span>{savingAnime ? 'Publishing...' : 'Publish'}</span>
                   </button>
                 </div>
               </form>
@@ -1952,8 +1945,8 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       type="search"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Filter anime by title, studio, or genre..."
-                      className="w-full pl-6 pr-2 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      placeholder="Search anime..."
+                      className="w-full pl-6 pr-2 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     />
                   </div>
                   <div className="flex items-center gap-5 shrink-0">
@@ -1966,7 +1959,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       className="inline-flex items-center justify-center gap-1.5 p-0 bg-transparent border-0 text-sm font-semibold text-slate-200 hover:text-madder-300 cursor-pointer"
                     >
                       <Search className="w-4 h-4 text-madder-400" />
-                      <span>Import Metadata</span>
+                      <span>Import</span>
                     </button>
                     <button
                       type="button"
@@ -1974,7 +1967,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       className="inline-flex items-center justify-center gap-1.5 p-0 bg-transparent border-0 text-sm font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
                     >
                       <Plus className="w-4 h-4" />
-                      <span>Add New Anime</span>
+                      <span>Add Anime</span>
                     </button>
                   </div>
                 </div>
@@ -1999,7 +1992,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                             </h3>
                             {anime.isFeatured && (
                               <span className="text-[10px] font-semibold text-madder-300">
-                                HERO FEATURED
+                                FEATURED
                               </span>
                             )}
                             {anime.isTrending && (
@@ -2033,7 +2026,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           onClick={() => openEditorForAnime(anime)}
                           className="p-0 bg-transparent border-0 text-xs font-semibold text-white hover:text-madder-300 cursor-pointer"
                         >
-                          Edit & Episodes
+                          Edit
                         </button>
                         {confirmDeleteId === anime.id ? (
                           <div className="inline-flex items-center gap-3">
@@ -2045,7 +2038,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                               }}
                               className="p-0 bg-transparent border-0 text-xs font-semibold text-amber-400 hover:text-amber-300 cursor-pointer"
                             >
-                              Confirm Delete
+                              Confirm
                             </button>
                             <button
                               type="button"
@@ -2080,7 +2073,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
             {selectedMangaForChapters ? (
               // CHAPTER & PAGE MANAGER FOR SELECTED MANGA
               <div className="space-y-6">
-                <div className="border-b border-emerald-400/15 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="border-b border-white/[0.08] pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-center gap-4">
                     <button
                       type="button"
@@ -2138,7 +2131,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                     onSubmit={handleSaveChapter}
                     className="space-y-6"
                   >
-                    <div className="flex items-center justify-between border-b border-emerald-400/15 pb-4">
+                    <div className="flex items-center justify-between border-b border-white/[0.08] pb-4">
                       <h3 className="font-display text-lg font-bold text-white">
                         {isCreatingChapter
                           ? 'Add New Chapter'
@@ -2172,7 +2165,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                               chapterNumber: parseFloat(e.target.value) || 1,
                             })
                           }
-                          className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                          className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                         />
                       </div>
                       <div>
@@ -2187,7 +2180,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                             setEditingChapter({ ...editingChapter, title: e.target.value })
                           }
                           placeholder="e.g. Chapter 1: Romance Dawn"
-                          className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                          className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                         />
                       </div>
                       <div>
@@ -2204,7 +2197,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                             })
                           }
                           placeholder="Optional (e.g. 1)"
-                          className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                          className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                         />
                       </div>
                       <div>
@@ -2217,7 +2210,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           onChange={(e) =>
                             setEditingChapter({ ...editingChapter, releaseDate: e.target.value })
                           }
-                          className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                          className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                         />
                       </div>
                     </div>
@@ -2235,11 +2228,11 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                               sourceType: e.target.value as MangaChapter['sourceType'],
                             })
                           }
-                          className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                          className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                         >
-                          <option value="pages" className="bg-[#0A0F0D]">Hosted / SVG Reader Pages</option>
-                          <option value="external" className="bg-[#0A0F0D]">External Authorized Reader (Link)</option>
-                          <option value="unavailable" className="bg-[#0A0F0D]">Unavailable / Licensing Pending</option>
+                          <option value="pages" className="bg-[#0B1C16]">Hosted / SVG Reader Pages</option>
+                          <option value="external" className="bg-[#0B1C16]">External Authorized Reader (Link)</option>
+                          <option value="unavailable" className="bg-[#0B1C16]">Unavailable / Licensing Pending</option>
                         </select>
                       </div>
 
@@ -2255,7 +2248,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                               setEditingChapter({ ...editingChapter, externalUrl: e.target.value })
                             }
                             placeholder="https://mangaplus.shueisha.co.jp/..."
-                            className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                            className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                           />
                         </div>
                       ) : (
@@ -2270,14 +2263,14 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                               setEditingChapter({ ...editingChapter, licenseNote: e.target.value })
                             }
                             placeholder="Official Japanese Shonen Jump serialisation"
-                            className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                            className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                           />
                         </div>
                       )}
                     </div>
 
                     {editingChapter.sourceType === 'pages' && (
-                      <div className="space-y-3 pt-2 border-t border-emerald-400/15">
+                      <div className="space-y-3 pt-2 border-t border-white/[0.08]">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
                             <label className="block text-xs font-medium text-slate-300">
@@ -2309,12 +2302,12 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           value={chapterPageUrlsText}
                           onChange={(e) => setChapterPageUrlsText(e.target.value)}
                           placeholder="/api/manga/sample-page/one-piece/1/1&#10;/api/manga/sample-page/one-piece/1/2"
-                          className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs font-mono text-slate-200 focus:outline-none focus:border-madder-500"
+                          className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs font-mono text-slate-200 focus:outline-none focus:border-madder-500"
                         />
                       </div>
                     )}
 
-                    <div className="flex items-center justify-end gap-5 pt-4 border-t border-emerald-400/15">
+                    <div className="flex items-center justify-end gap-5 pt-4 border-t border-white/[0.08]">
                       <button
                         type="button"
                         onClick={() => {
@@ -2422,14 +2415,11 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                 onSubmit={handleSaveManga}
                 className="space-y-8"
               >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-400/15 pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
                   <div>
                     <h2 className="font-display text-2xl font-bold text-white">
-                      {isCreatingManga ? 'Add New Manga Series' : `Edit "${editingManga.title}"`}
+                      {isCreatingManga ? 'New Manga' : `Edit ${editingManga.title}`}
                     </h2>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      Saves to Firestore and updates the manga discovery catalog.
-                    </p>
                   </div>
                   <div className="flex items-center gap-4">
                     <button
@@ -2441,7 +2431,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-semibold text-madder-300 hover:text-madder-200 cursor-pointer"
                     >
                       <Search className="w-3.5 h-3.5 text-madder-400" />
-                      <span>Import Metadata</span>
+                      <span>Import</span>
                     </button>
                     <button
                       type="button"
@@ -2479,7 +2469,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                         })
                       }
                       placeholder="e.g. Jujutsu Kaisen"
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     />
                   </div>
                   <div>
@@ -2493,7 +2483,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                         setEditingManga({ ...editingManga, alternativeTitle: e.target.value })
                       }
                       placeholder="e.g. Sorcery Fight"
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     />
                   </div>
                   <div>
@@ -2511,7 +2501,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           id: e.target.value,
                         })
                       }
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm font-mono text-slate-200 disabled:opacity-60 focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm font-mono text-slate-200 disabled:opacity-60 focus:outline-none focus:border-madder-500"
                     />
                   </div>
 
@@ -2524,7 +2514,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       value={editingManga.author}
                       onChange={(e) => setEditingManga({ ...editingManga, author: e.target.value })}
                       placeholder="e.g. Gege Akutami"
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     />
                   </div>
                   <div>
@@ -2536,7 +2526,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       value={editingManga.artist}
                       onChange={(e) => setEditingManga({ ...editingManga, artist: e.target.value })}
                       placeholder="e.g. Gege Akutami"
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     />
                   </div>
                   <div>
@@ -2552,7 +2542,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           releaseYear: parseInt(e.target.value, 10) || 2020,
                         })
                       }
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     />
                   </div>
 
@@ -2568,12 +2558,12 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           demographic: e.target.value as MangaDemographic,
                         })
                       }
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     >
-                      <option value="Shonen" className="bg-[#0A0F0D]">Shonen (Young Men / Action)</option>
-                      <option value="Seinen" className="bg-[#0A0F0D]">Seinen (Adult / Mature)</option>
-                      <option value="Shojo" className="bg-[#0A0F0D]">Shojo (Young Women / Romance)</option>
-                      <option value="Josei" className="bg-[#0A0F0D]">Josei (Adult Women)</option>
+                      <option value="Shonen" className="bg-[#0B1C16]">Shonen (Young Men / Action)</option>
+                      <option value="Seinen" className="bg-[#0B1C16]">Seinen (Adult / Mature)</option>
+                      <option value="Shojo" className="bg-[#0B1C16]">Shojo (Young Women / Romance)</option>
+                      <option value="Josei" className="bg-[#0B1C16]">Josei (Adult Women)</option>
                     </select>
                   </div>
 
@@ -2589,11 +2579,11 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           publicationStatus: e.target.value as MangaPublicationStatus,
                         })
                       }
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     >
-                      <option value="Ongoing" className="bg-[#0A0F0D]">Ongoing (Publishing)</option>
-                      <option value="Completed" className="bg-[#0A0F0D]">Completed (Finished)</option>
-                      <option value="Hiatus" className="bg-[#0A0F0D]">On Hiatus</option>
+                      <option value="Ongoing" className="bg-[#0B1C16]">Ongoing (Publishing)</option>
+                      <option value="Completed" className="bg-[#0B1C16]">Completed (Finished)</option>
+                      <option value="Hiatus" className="bg-[#0B1C16]">On Hiatus</option>
                     </select>
                   </div>
 
@@ -2609,11 +2599,11 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           linkedAnimeSlug: e.target.value || undefined,
                         })
                       }
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     >
-                      <option value="" className="bg-[#0A0F0D]">None (Manga Only)</option>
+                      <option value="" className="bg-[#0B1C16]">None (Manga Only)</option>
                       {catalog.map((a) => (
-                        <option key={a.id} value={a.slug} className="bg-[#0A0F0D]">
+                        <option key={a.id} value={a.slug} className="bg-[#0B1C16]">
                           {a.title} ({a.type})
                         </option>
                       ))}
@@ -2669,7 +2659,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                             fallbackCoverImage: e.target.value,
                           })
                         }
-                        className="flex-1 px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-white focus:outline-none focus:border-madder-500"
+                        className="flex-1 px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-white focus:outline-none focus:border-madder-500"
                       />
                       <label className="cursor-pointer text-xs font-medium text-madder-400 hover:text-madder-300 shrink-0 inline-flex items-center gap-1.5">
                         <Upload className="w-3.5 h-3.5" />
@@ -2702,7 +2692,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                             fallbackBannerImage: e.target.value,
                           })
                         }
-                        className="flex-1 px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-xs text-white focus:outline-none focus:border-madder-500"
+                        className="flex-1 px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-xs text-white focus:outline-none focus:border-madder-500"
                       />
                       <label className="cursor-pointer text-xs font-medium text-madder-400 hover:text-madder-300 shrink-0 inline-flex items-center gap-1.5">
                         <Upload className="w-3.5 h-3.5" />
@@ -2730,12 +2720,12 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                     rows={4}
                     value={editingManga.synopsis}
                     onChange={(e) => setEditingManga({ ...editingManga, synopsis: e.target.value })}
-                    className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                    className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                   />
                 </div>
 
                 {/* Submit */}
-                <div className="flex items-center justify-end gap-5 pt-4 border-t border-emerald-400/15">
+                <div className="flex items-center justify-end gap-5 pt-4 border-t border-white/[0.08]">
                   <button
                     type="button"
                     onClick={() => {
@@ -2752,7 +2742,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                     className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-sm font-semibold text-madder-400 hover:text-madder-300 disabled:opacity-50 cursor-pointer"
                   >
                     <Check className="w-4 h-4" />
-                    <span>{savingManga ? 'Saving Manga...' : 'Save Manga Series'}</span>
+                    <span>{savingManga ? 'Saving...' : 'Save'}</span>
                   </button>
                 </div>
               </form>
@@ -2766,8 +2756,8 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       type="search"
                       value={mangaSearchQuery}
                       onChange={(e) => setMangaSearchQuery(e.target.value)}
-                      placeholder="Filter manga by title, author, or genre..."
-                      className="w-full pl-6 pr-2 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                      placeholder="Search manga..."
+                      className="w-full pl-6 pr-2 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                     />
                   </div>
                   <div className="flex items-center gap-5 shrink-0">
@@ -2780,7 +2770,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       className="inline-flex items-center justify-center gap-1.5 p-0 bg-transparent border-0 text-sm font-semibold text-slate-200 hover:text-amber-300 cursor-pointer"
                     >
                       <Search className="w-4 h-4 text-amber-400" />
-                      <span>Import Metadata</span>
+                      <span>Import</span>
                     </button>
                     <button
                       type="button"
@@ -2791,7 +2781,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       className="inline-flex items-center justify-center gap-1.5 p-0 bg-transparent border-0 text-sm font-semibold text-amber-400 hover:text-amber-300 cursor-pointer"
                     >
                       <Plus className="w-4 h-4" />
-                      <span>Add Manga Series</span>
+                      <span>Add Manga</span>
                     </button>
                   </div>
                 </div>
@@ -2893,10 +2883,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
           <section className="max-w-2xl space-y-5">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h2 className="font-display text-xl font-bold text-white">Managed Genres</h2>
-                <p className="text-xs text-slate-400">
-                  Synced to Discover filters, Homepage genre tabs, and Anime Editors.
-                </p>
+                <h2 className="font-display text-xl font-bold text-white">Genres</h2>
               </div>
               <button
                 type="button"
@@ -2904,7 +2891,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                 onClick={handleResetGenres}
                 className="p-0 bg-transparent border-0 text-xs text-slate-400 hover:text-white underline cursor-pointer"
               >
-                Reset Defaults
+                Reset
               </button>
             </div>
 
@@ -2913,8 +2900,8 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                 type="text"
                 value={genreDraft}
                 onChange={(e) => setGenreDraft(e.target.value)}
-                placeholder="Add anime genre (e.g. Mecha)"
-                className="flex-1 px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                placeholder="Add genre..."
+                className="flex-1 px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
               />
               <button
                 type="submit"
@@ -2957,8 +2944,8 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                   type="search"
                   value={reviewFilter}
                   onChange={(e) => setReviewFilter(e.target.value)}
-                  placeholder="Search reviews by anime, member name, or text..."
-                  className="w-full pl-6 pr-2 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                  placeholder="Search reviews..."
+                  className="w-full pl-6 pr-2 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                 />
               </div>
               <span className="text-xs text-slate-400 font-mono">
@@ -2968,10 +2955,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
 
             {filteredReviews.length === 0 ? (
               <div className="py-10 text-center space-y-2">
-                <p className="font-display text-lg font-semibold text-white">No community reviews found</p>
-                <p className="text-sm text-slate-400">
-                  Member reviews submitted on anime detail pages appear here for moderation.
-                </p>
+                <p className="font-display text-lg font-semibold text-white">No reviews</p>
               </div>
             ) : (
               <div className="divide-y divide-white/[0.06]">
@@ -3045,21 +3029,14 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
               <div>
                 <h2 className="font-display text-xl font-bold text-white flex items-center gap-2">
                   <Award className="w-5 h-5 text-emerald-400" />
-                  <span>Jaystarbliss Studios Student Verification Requests</span>
+                  <span>Student Verification</span>
                 </h2>
-                <p className="text-xs text-slate-400 mt-1">
-                  Approve verified students of Jaystarbliss Studios to grant them the Verified
-                  Student badge and unlimited daily anime episode viewing. You can also revoke a
-                  badge at any time.
-                </p>
               </div>
 
               {studentRequests.length === 0 ? (
-                <div className="rounded-xl border border-emerald-400/15 bg-[#121B16] p-8 text-center">
+                <div className="rounded-xl border border-white/[0.08] bg-[#0F261E] p-8 text-center">
                   <p className="text-sm text-slate-400">
-                    No student verification requests submitted yet. You can also assign the Verified
-                    Student badge directly to any member from the &ldquo;Users &amp; Roles&rdquo;
-                    tab.
+                    No student requests.
                   </p>
                 </div>
               ) : (
@@ -3085,12 +3062,12 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                               }`}
                             >
                               {isVerified
-                                ? 'VERIFIED STUDENT (UNLIMITED)'
+                                ? 'VERIFIED'
                                 : req.status.toUpperCase()}
                             </span>
                           </div>
                           <p className="text-xs font-mono text-slate-300">
-                            Student ID / Cohort: <strong className="text-white">{req.studentIdOrCohort}</strong>
+                            ID: <strong className="text-white">{req.studentIdOrCohort}</strong>
                           </p>
                           {req.verificationNote && (
                             <p className="text-xs text-slate-400">Note: {req.verificationNote}</p>
@@ -3111,17 +3088,17 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                   verificationNote: req.verificationNote,
                                   status: 'approved',
                                   reviewedBy: firebaseUser.uid,
-                                  reviewNote: 'Verified Jaystarbliss Studios Student.',
+                                  reviewNote: 'Verified student.',
                                 });
                                 notify(
                                   'success',
-                                  `Approved ${req.fullName} as a Verified Jaystarbliss Studios Student.`
+                                  `Approved ${req.fullName}.`
                                 );
                               }}
                               className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-500 cursor-pointer border-0"
                             >
                               <Check className="w-3.5 h-3.5" />
-                              <span>Approve &amp; Grant Badge</span>
+                              <span>Approve</span>
                             </button>
                           )}
 
@@ -3138,19 +3115,19 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                                   verificationNote: req.verificationNote,
                                   status: 'rejected',
                                   reviewedBy: firebaseUser.uid,
-                                  reviewNote: 'Application not verified.',
+                                  reviewNote: 'Not verified.',
                                 });
                                 notify(
                                   'info',
                                   isVerified
-                                    ? `Revoked Verified Student badge from ${req.fullName}.`
-                                    : `Rejected verification request for ${req.fullName}.`
+                                    ? `Revoked ${req.fullName}.`
+                                    : `Rejected ${req.fullName}.`
                                 );
                               }}
                               className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs font-bold text-amber-300 hover:bg-amber-500/20 cursor-pointer"
                             >
                               <X className="w-3.5 h-3.5" />
-                              <span>{isVerified ? 'Revoke Student Badge' : 'Reject Request'}</span>
+                              <span>{isVerified ? 'Revoke' : 'Reject'}</span>
                             </button>
                           )}
                         </div>
@@ -3162,20 +3139,16 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
             </div>
 
             {/* Premium Membership Applications Ledger */}
-            <div className="space-y-4 border-t border-emerald-400/15 pt-8">
+            <div className="space-y-4 border-t border-white/[0.08] pt-8">
               <div>
                 <h2 className="font-display text-xl font-bold text-white flex items-center gap-2">
                   <CreditCard className="w-5 h-5 text-amber-400" />
-                  <span>Premium Membership Applications ({premiumApplications.length})</span>
+                  <span>Premium ({premiumApplications.length})</span>
                 </h2>
-                <p className="text-xs text-slate-400 mt-1">
-                  Regional membership applications and Stripe checkout session logs (₦500 in Nigeria
-                  and local currencies globally).
-                </p>
               </div>
 
               {premiumApplications.length === 0 ? (
-                <p className="text-xs text-slate-500">No premium membership applications logged yet.</p>
+                <p className="text-xs text-slate-500">No applications.</p>
               ) : (
                 <div className="divide-y divide-white/[0.06]">
                   {premiumApplications.map((app) => (
@@ -3188,7 +3161,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           {app.displayName} <span className="text-xs text-slate-400">({app.email})</span>
                         </p>
                         <p className="text-xs font-mono text-slate-300 mt-0.5">
-                          Tier: {app.amountFormatted}/month · {app.currency} ({app.countryCode}) ·{' '}
+                          {app.amountFormatted}/mo · {app.currency} ({app.countryCode}) ·{' '}
                           {new Date(app.createdAt).toLocaleString()}
                         </p>
                         {app.note && <p className="text-xs text-slate-400 mt-0.5">Note: {app.note}</p>}
@@ -3207,17 +3180,14 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
         {/* TAB 4: USERS & OWNER LOCK */}
         {tab === 'users' && (
           <section className="space-y-6">
-            <div className="rounded-xl border border-emerald-400/20 bg-[#0A0F0D] p-5 space-y-2">
+            <div className="rounded-xl border border-white/[0.08] bg-[#0B1C16] p-5 space-y-2">
               <div className="flex items-center gap-2 text-madder-300 text-xs font-bold uppercase tracking-wider">
                 <Shield className="w-4 h-4" />
-                <span>Single-Owner Admin Lock Active</span>
+                <span>Owner Lock</span>
               </div>
               <h2 className="font-display text-lg font-bold text-white">
-                Exclusive Studio Administrator: {ADMIN_EMAIL}
+                {ADMIN_EMAIL}
               </h2>
-              <p className="text-xs text-slate-300 leading-relaxed max-w-2xl">
-                Admin privileges are permanently locked to your verified owner account and only appear inside Google AI Studio. Installed Sora Two apps and shared web apps never display admin controls, and database security rules block admin actions from every other account.
-              </p>
             </div>
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -3227,12 +3197,12 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                   type="search"
                   value={userSearch}
                   onChange={(e) => setUserSearch(e.target.value)}
-                  placeholder="Search members by name, email, or UID..."
-                  className="w-full pl-6 pr-2 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white focus:outline-none focus:border-madder-500"
+                  placeholder="Search users..."
+                  className="w-full pl-6 pr-2 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white focus:outline-none focus:border-madder-500"
                 />
               </div>
               <span className="text-xs text-slate-400 font-mono">
-                {filteredUsers.length} registered {filteredUsers.length === 1 ? 'account' : 'accounts'}
+                {filteredUsers.length} {filteredUsers.length === 1 ? 'account' : 'accounts'}
               </span>
             </div>
 
@@ -3298,8 +3268,8 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                           notify(
                             'success',
                             !isVerifiedStudentUser
-                              ? `Assigned Verified Jaystarbliss Studios Student badge to ${user.displayName}.`
-                              : `Revoked Verified Student badge from ${user.displayName}.`
+                              ? `Granted badge to ${user.displayName}.`
+                              : `Revoked badge from ${user.displayName}.`
                           );
                         }}
                         className={`inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-medium cursor-pointer ${
@@ -3358,19 +3328,16 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
         {/* TAB 5: LIVE CROSS-APP WEB SYNC */}
         {tab === 'sync' && (
           <section className="space-y-6">
-            <div className="rounded-xl border border-emerald-400/20 bg-[#0A0F0D] p-6 space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-emerald-400/15 pb-4">
+            <div className="rounded-xl border border-white/[0.08] bg-[#0B1C16] p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
                 <div>
                   <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-300">
                     <Globe className="w-4 h-4" />
-                    <span>Connected Web Sync Active</span>
+                    <span>Live Sync</span>
                   </div>
                   <h2 className="font-display text-xl font-bold text-white mt-1">
-                    Sync Google AI Studio With All Sora Two Apps
+                    Sync Connected Apps
                   </h2>
-                  <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
-                    Every anime edit, episode source, genre change, manga chapter, announcement, and deployed web update from Google AI Studio automatically syncs over the web to all installed Sora Two apps and shared web sessions.
-                  </p>
                 </div>
                 <button
                   type="button"
@@ -3386,31 +3353,31 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                   className="inline-flex items-center gap-2 rounded-lg bg-madder-600 hover:bg-madder-500 disabled:opacity-50 px-4 py-2.5 text-sm font-semibold text-white cursor-pointer shrink-0"
                 >
                   <RefreshCw className={`w-4 h-4 ${publishingSync ? 'animate-spin' : ''}`} />
-                  <span>{publishingSync ? 'Syncing...' : 'Sync All Sora Two Apps Now'}</span>
+                  <span>{publishingSync ? 'Syncing...' : 'Sync Now'}</span>
                 </button>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                <div className="rounded-lg bg-[#050706] border border-emerald-400/15 p-3">
-                  <p className="text-[11px] text-slate-400">Anime & Source Rev</p>
+                <div className="rounded-lg bg-[#071510] border border-white/[0.08] p-3">
+                  <p className="text-[11px] text-slate-400">Anime</p>
                   <p className="font-mono text-xl font-bold text-white mt-0.5 tabular-nums">
                     v{liveSyncState.catalogRevision}
                   </p>
                 </div>
-                <div className="rounded-lg bg-[#050706] border border-emerald-400/15 p-3">
-                  <p className="text-[11px] text-slate-400">Manga Rev</p>
+                <div className="rounded-lg bg-[#071510] border border-white/[0.08] p-3">
+                  <p className="text-[11px] text-slate-400">Manga</p>
                   <p className="font-mono text-xl font-bold text-amber-300 mt-0.5 tabular-nums">
                     v{liveSyncState.mangaRevision}
                   </p>
                 </div>
-                <div className="rounded-lg bg-[#050706] border border-emerald-400/15 p-3">
-                  <p className="text-[11px] text-slate-400">Genres & Settings Rev</p>
+                <div className="rounded-lg bg-[#071510] border border-white/[0.08] p-3">
+                  <p className="text-[11px] text-slate-400">Settings</p>
                   <p className="font-mono text-xl font-bold text-emerald-300 mt-0.5 tabular-nums">
                     v{liveSyncState.settingsRevision}
                   </p>
                 </div>
-                <div className="rounded-lg bg-[#050706] border border-emerald-400/15 p-3">
-                  <p className="text-[11px] text-slate-400">Last Web Push</p>
+                <div className="rounded-lg bg-[#071510] border border-white/[0.08] p-3">
+                  <p className="text-[11px] text-slate-400">Updated</p>
                   <p className="font-mono text-xs font-semibold text-emerald-300 mt-1.5 truncate">
                     {liveSyncState.updatedAt
                       ? new Date(liveSyncState.updatedAt).toLocaleString()
@@ -3438,36 +3405,36 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
               >
                 <div className="space-y-1.5">
                   <label className="block text-xs font-semibold text-slate-300">
-                    Connected Sora Two Main Web URL
+                    Main Web URL
                   </label>
                   <div className="flex items-center gap-2">
                     <input
                       type="url"
                       value={syncMainWebUrl}
                       onChange={(e) => setSyncMainWebUrl(e.target.value)}
-                      className="flex-1 rounded-lg bg-[#050706] border border-emerald-400/20 px-3 py-2 text-xs font-mono text-slate-100 focus:outline-none focus:border-madder-500"
+                      className="flex-1 rounded-lg bg-[#071510] border border-white/[0.08] px-3 py-2 text-xs font-mono text-slate-100 focus:outline-none focus:border-madder-500"
                     />
                     <button
                       type="button"
                       onClick={() => {
                         void navigator.clipboard?.writeText(syncMainWebUrl).then(() => {
-                          notify('success', 'Main Sora Two web link copied.');
+                          notify('success', 'Link copied.');
                         });
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/20 bg-[#050706] hover:bg-emerald-900/30 px-3 py-2 text-xs font-medium text-slate-200 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#071510] hover:bg-emerald-900/30 px-3 py-2 text-xs font-medium text-slate-200 cursor-pointer"
                     >
                       <Copy className="w-3.5 h-3.5" />
-                      <span>Copy URL</span>
+                      <span>Copy</span>
                     </button>
                   </div>
                 </div>
 
-                <div className="rounded-lg bg-[#050706] border border-emerald-400/15 p-4 space-y-3">
+                <div className="rounded-lg bg-[#071510] border border-white/[0.08] p-4 space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2">
                       <Megaphone className="w-4 h-4 text-madder-400" />
                       <span className="text-sm font-semibold text-white">
-                        Live Broadcast Notice on Connected Sora Two Apps
+                        Announcement
                       </span>
                     </div>
                     <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-200 cursor-pointer">
@@ -3477,7 +3444,7 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                         onChange={(e) => setAnnouncementEnabled(e.target.checked)}
                         className="accent-madder-500 w-4 h-4"
                       />
-                      <span>Show Live Notice</span>
+                      <span>Enabled</span>
                     </label>
                   </div>
 
@@ -3487,16 +3454,16 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                       maxLength={100}
                       value={announcementTitle}
                       onChange={(e) => setAnnouncementTitle(e.target.value)}
-                      placeholder="Notice title (e.g. New Episodes Live)"
-                      className="rounded-lg bg-[#0A0F0D] border border-emerald-400/20 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
+                      placeholder="Title"
+                      className="rounded-lg bg-[#0B1C16] border border-white/[0.08] px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
                     />
                     <input
                       type="text"
                       maxLength={300}
                       value={announcementMessage}
                       onChange={(e) => setAnnouncementMessage(e.target.value)}
-                      placeholder="Short update shown on connected Sora Two apps..."
-                      className="rounded-lg bg-[#0A0F0D] border border-emerald-400/20 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
+                      placeholder="Message"
+                      className="rounded-lg bg-[#0B1C16] border border-white/[0.08] px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
                     />
                   </div>
                 </div>
@@ -3505,10 +3472,10 @@ export function AdminDashboardPage({ onNavigate }: AdminDashboardPageProps) {
                   <button
                     type="submit"
                     disabled={publishingSync}
-                    className="inline-flex items-center gap-2 rounded-lg border border-emerald-400/30 bg-emerald-500/15 hover:bg-emerald-500/25 px-4 py-2 text-xs sm:text-sm font-semibold text-emerald-200 cursor-pointer"
+                    className="inline-flex items-center gap-2 rounded-lg border border-white/[0.12] bg-emerald-500/15 hover:bg-emerald-500/25 px-4 py-2 text-xs sm:text-sm font-semibold text-emerald-200 cursor-pointer"
                   >
                     <Check className="w-4 h-4" />
-                    <span>Save & Broadcast Notice</span>
+                    <span>Save &amp; Broadcast</span>
                   </button>
                 </div>
               </form>

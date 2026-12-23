@@ -326,7 +326,7 @@ export function QrVideoShareModal({
       margin: progress?.p2pOfflineMode ? 3 : 2,
       errorCorrectionLevel: progress?.p2pOfflineMode ? 'L' : 'M',
       color: {
-        dark: '#050706',
+        dark: '#090A0D',
         light: '#FFFFFF',
       },
     })
@@ -537,10 +537,16 @@ export function QrVideoShareModal({
     });
   };
 
-  const allowBackdropClose =
-    progress?.stage === 'error' ||
-    (mode === 'send' && !hasAvailableEpisodes) ||
-    (mode === 'receive' && !progress);
+  const allowBackdropClose = !isTransferring;
+
+  useEffect(() => {
+    if (!open || !allowBackdropClose) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, allowBackdropClose, handleClose]);
 
   return (
     <div
@@ -553,22 +559,22 @@ export function QrVideoShareModal({
       }}
     >
       <div
-        className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-emerald-400/20 bg-[#0A0F0D] shadow-2xl"
+        className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-white/[0.08] bg-[#0B1C16] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-emerald-400/15">
+        <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-white/[0.08]">
           <div className="flex items-center gap-2.5">
             <QrCode className="w-5 h-5 text-emerald-400 shrink-0" />
             <div>
               <h2 className="font-display text-base sm:text-lg font-bold text-white leading-tight">
-                {mode === 'send' ? 'Send Videos via QR' : 'Receive Videos'}
+                {mode === 'send' ? 'Send via QR' : 'Receive'}
               </h2>
               {mode === 'send' && availableEpisodes.length > 0 && (
                 <p className="text-[11px] font-mono text-emerald-300/80">
                   {progress?.peerConnected
-                    ? 'Step 2 of 2 · Choose Videos to Send'
-                    : 'Step 1 of 2 · Receiver Scans QR First'}
+                    ? 'Step 2 · Send'
+                    : 'Step 1 · Scan QR'}
                 </p>
               )}
             </div>
@@ -602,10 +608,8 @@ export function QrVideoShareModal({
           {mode === 'send' && availableEpisodes.length === 0 && (
             <div className="py-8 text-center space-y-2">
               <Film className="w-9 h-9 text-slate-500 mx-auto" />
-              <p className="text-sm font-semibold text-white">No downloaded episodes yet</p>
-              <p className="text-xs text-slate-400">
-                Download an anime episode offline first, then open Send via QR.
-              </p>
+              <p className="text-sm font-semibold text-white">No downloads</p>
+              <p className="text-xs text-slate-400">Download an episode first.</p>
             </div>
           )}
 
@@ -617,9 +621,9 @@ export function QrVideoShareModal({
                 {senderScanAnswerOpen ? (
                   <div className="space-y-3">
                     <p className="text-xs text-slate-300 text-center">
-                      Scan the confirmation QR shown on the receiving phone to unlock your videos.
+                      Scan receiver confirmation QR.
                     </p>
-                    <div className="relative aspect-square w-full max-w-[260px] mx-auto rounded-xl overflow-hidden bg-black border border-emerald-400/25">
+                    <div className="relative aspect-square w-full max-w-[260px] mx-auto rounded-xl overflow-hidden bg-black border border-white/[0.1]">
                       <video
                         ref={videoRef}
                         playsInline
@@ -676,7 +680,7 @@ export function QrVideoShareModal({
                       ) : (
                         <div className="w-60 h-60 rounded-2xl bg-white/5 border border-white/10 flex flex-col items-center justify-center gap-2.5 text-slate-300">
                           <Loader2 className="w-7 h-7 animate-spin text-emerald-400" />
-                          <span className="text-xs font-mono">Generating QR code...</span>
+                          <span className="text-xs font-mono">Generating QR...</span>
                         </div>
                       )}
 
@@ -686,10 +690,7 @@ export function QrVideoShareModal({
                             {progress.code}
                           </p>
                           <p className="text-xs text-emerald-300/90 font-medium">
-                            Waiting for the other phone to scan this QR code...
-                          </p>
-                          <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
-                            Your downloaded videos will unlock here automatically right after the receiver scans.
+                            Waiting for scan...
                           </p>
                         </div>
                       )}
@@ -698,16 +699,25 @@ export function QrVideoShareModal({
                     {progress?.p2pOfflineMode ? (
                       <div className="flex flex-col items-center gap-2 pt-1">
                         <p className="text-[11px] text-amber-300/90 text-center">
-                          Direct Offline QR Mode active. Scan this QR on the receiving phone, then tap below to scan their confirmation QR.
+                          Offline QR: scan on receiver, then confirm below.
                         </p>
-                        <button
-                          type="button"
-                          onClick={() => setSenderScanAnswerOpen(true)}
-                          className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
-                        >
-                          <Camera className="w-4 h-4" />
-                          <span>Scan Receiver Confirmation QR</span>
-                        </button>
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSenderScanAnswerOpen(true)}
+                            className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
+                          >
+                            <Camera className="w-4 h-4" />
+                            <span>Scan Confirmation QR</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleClose}
+                            className="min-h-[44px] px-4 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-slate-200 hover:text-white cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
                       </div>
                     ) : (
                       progress?.code && (
@@ -734,7 +744,14 @@ export function QrVideoShareModal({
                             ) : (
                               <Copy className="w-4 h-4" />
                             )}
-                            <span>{copied ? 'Link Copied' : 'Copy Share Link'}</span>
+                            <span>{copied ? 'Copied' : 'Copy Link'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleClose}
+                            className="min-h-[40px] px-4 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-slate-200 hover:text-white cursor-pointer"
+                          >
+                            Cancel
                           </button>
                         </div>
                       )
@@ -750,11 +767,11 @@ export function QrVideoShareModal({
             progress?.peerConnected &&
             progress.stage !== 'error' && (
               <div className="space-y-4">
-                <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-400/25">
+                <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-white/[0.1]">
                   <div className="flex items-center gap-2 min-w-0">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                     <span className="text-xs font-semibold text-emerald-200 truncate">
-                      Receiver Connected · Tap Send on any video
+                      Connected · Tap Send
                     </span>
                   </div>
                   <span className="text-[11px] font-mono text-emerald-300 shrink-0">
@@ -765,7 +782,7 @@ export function QrVideoShareModal({
 
                 {/* Live transfer progress bar for active video */}
                 {isTransferring && progress.episode && (
-                  <div className="p-3 rounded-xl bg-white/[0.04] border border-emerald-400/20 space-y-2">
+                  <div className="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-2">
                     <div className="flex items-center justify-between text-xs gap-2">
                       <span className="font-semibold text-white truncate">
                         {progress.stage === 'saving'
@@ -798,9 +815,9 @@ export function QrVideoShareModal({
                 {/* ALL downloaded videos the sender has */}
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 pb-1">
-                    <span>Your Downloaded Videos ({sortedAvailableEpisodes.length})</span>
+                    <span>Videos ({sortedAvailableEpisodes.length})</span>
                     {sentEpisodeIds.length > 0 && (
-                      <span className="text-emerald-300">{sentEpisodeIds.length} delivered</span>
+                      <span className="text-emerald-300">{sentEpisodeIds.length} sent</span>
                     )}
                   </div>
 
@@ -815,7 +832,7 @@ export function QrVideoShareModal({
                           className="py-2.5 flex items-center justify-between gap-3"
                         >
                           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                            <div className="w-10 h-14 rounded-md overflow-hidden bg-[#121B16] shrink-0">
+                            <div className="w-10 h-14 rounded-md overflow-hidden bg-[#0F261E] shrink-0">
                               {ep.posterImage ? (
                                 <img
                                   src={ep.posterImage}
@@ -913,7 +930,7 @@ export function QrVideoShareModal({
             <div className="space-y-4">
               {!progress && (
                 <>
-                  <div className="relative aspect-square w-full max-w-[260px] mx-auto rounded-xl overflow-hidden bg-black border border-emerald-400/25">
+                  <div className="relative aspect-square w-full max-w-[260px] mx-auto rounded-xl overflow-hidden bg-black border border-white/[0.1]">
                     <video
                       ref={videoRef}
                       playsInline
@@ -936,7 +953,7 @@ export function QrVideoShareModal({
                     )}
 
                     {cameraStatus === 'unavailable' && (
-                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center text-xs text-slate-300 bg-[#050706]">
+                      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center text-xs text-slate-300 bg-[#071510]">
                         <Camera className="w-7 h-7 text-slate-500" />
                         <span>Camera unavailable</span>
                       </div>
@@ -966,6 +983,14 @@ export function QrVideoShareModal({
                         Enter code manually
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={handleClose}
+                      className="min-h-[40px] px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold text-slate-200 hover:text-white cursor-pointer"
+                    >
+                      Cancel
+                    </button>
                   </div>
 
                   {(showManualInput || cameraStatus === 'unavailable') && (
@@ -1018,7 +1043,7 @@ export function QrVideoShareModal({
                     <Loader2 className="w-7 h-7 animate-spin text-emerald-400" />
                   )}
                   <p className="text-xs text-emerald-300 font-medium">
-                    Show this confirmation QR to the sender phone to finish pairing.
+                    Let sender scan to pair.
                   </p>
                 </div>
               )}
@@ -1028,23 +1053,21 @@ export function QrVideoShareModal({
                 !progress.qrPayload && (
                   <div className="py-6 flex flex-col items-center justify-center gap-2.5 text-xs text-slate-300">
                     <Loader2 className="w-7 h-7 animate-spin text-emerald-400" />
-                    <span>Connecting to sender {progress.code}...</span>
+                    <span>Connecting {progress.code}...</span>
                   </div>
                 )}
 
               {/* Receiver Paired & Idle or Multi-Receive Library */}
               {progress && progress.stage === 'paired' && (
                 <div className="space-y-4">
-                  <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-400/25">
+                  <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-white/[0.1]">
                     <Smartphone className="w-4 h-4 text-emerald-400 shrink-0" />
                     <div className="min-w-0">
-                      <p className="text-xs font-semibold text-emerald-200">
-                        Paired with Sender
-                      </p>
+                      <p className="text-xs font-semibold text-emerald-200">Paired</p>
                       <p className="text-[11px] text-slate-300">
                         {receivedEpisodes.length > 0
-                          ? 'Ready for the next video from sender...'
-                          : 'Waiting for the sender to pick and send a video...'}
+                          ? 'Ready to receive'
+                          : 'Waiting for sender...'}
                       </p>
                     </div>
                   </div>
@@ -1052,7 +1075,7 @@ export function QrVideoShareModal({
                   {receivedEpisodes.length > 0 && (
                     <div className="space-y-2">
                       <p className="text-[11px] font-mono text-slate-400">
-                        Saved to Your Device ({receivedEpisodes.length})
+                        Received ({receivedEpisodes.length})
                       </p>
                       <div className="divide-y divide-white/[0.06] max-h-56 overflow-y-auto">
                         {receivedEpisodes.map((ep) => (
@@ -1109,7 +1132,7 @@ export function QrVideoShareModal({
                   <div className="space-y-3 py-1">
                     {progress.episode && (
                       <div className="flex items-center gap-3 pb-3 border-b border-white/[0.06]">
-                        <div className="w-11 h-16 rounded-md overflow-hidden bg-[#121B16] shrink-0">
+                        <div className="w-11 h-16 rounded-md overflow-hidden bg-[#0F261E] shrink-0">
                           {progress.episode.posterImage ? (
                             <img
                               src={progress.episode.posterImage}

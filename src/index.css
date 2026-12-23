@@ -16,20 +16,30 @@
   --color-madder-800: #065F46;
   --color-madder-900: #064E3B;
   --color-madder-950: #022C22;
+  --color-cinema-canvas: #07130F;
+  --color-cinema-surface: #0C1F18;
+  --color-cinema-elevated: #112A21;
+  --color-cinema-border: rgba(52, 211, 153, 0.14);
+  --color-cinema-text: #F2FAF6;
+  --color-cinema-muted: #98B5A8;
 }
 
 @layer base {
   html,
   body {
     font-family: var(--font-sans);
-    background-color: #050706;
-    color: #ECFDF5;
+    background-color: #07130F;
+    color: #F2FAF6;
     scroll-behavior: smooth;
     overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
 
   h1, h2, h3, .font-display {
     font-family: var(--font-display);
+    text-wrap: balance;
   }
 
   .tabular-nums {

@@ -750,7 +750,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       customCollection?: string
     ) => {
       if (!firebaseUser) {
-        notify('info', 'Please sign in to save anime to My List.');
+        notify('info', 'Sign in to save to My List.');
         return;
       }
       const existing = watchlist.find((w) => w.animeId === animeId);
@@ -758,7 +758,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       const nextCollection =
         customCollection !== undefined ? customCollection : existing?.customCollection;
       await upsertWatchlistEntry(firebaseUser.uid, animeId, status, nextFav, nextCollection);
-      notify('success', 'Updated My List.');
+      notify('success', 'Saved.');
     },
     [firebaseUser, watchlist, notify]
   );
@@ -766,7 +766,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const setWatchlistCollection = useCallback(
     async (animeId: string, customCollection: string) => {
       if (!firebaseUser) {
-        notify('info', 'Please sign in to organize collections.');
+        notify('info', 'Sign in to edit collections.');
         return;
       }
       const existing = watchlist.find((w) => w.animeId === animeId);
@@ -781,7 +781,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
         'success',
         customCollection.trim()
           ? `Added to "${customCollection.trim()}".`
-          : 'Removed from custom collection.'
+          : 'Removed from collection.'
       );
     },
     [firebaseUser, watchlist, notify]
@@ -790,7 +790,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const toggleFavorite = useCallback(
     async (animeId: string) => {
       if (!firebaseUser) {
-        notify('info', 'Please sign in to favourite anime.');
+        notify('info', 'Sign in to favourite.');
         return;
       }
       const existing = watchlist.find((w) => w.animeId === animeId);
@@ -803,7 +803,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
         nextFav,
         existing?.customCollection
       );
-      notify('success', nextFav ? 'Added to Favourites.' : 'Removed from Favourites.');
+      notify('success', nextFav ? 'Favourited.' : 'Unfavourited.');
     },
     [firebaseUser, watchlist, notify]
   );
@@ -812,7 +812,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
     async (animeId: string) => {
       if (!firebaseUser) return;
       await removeWatchlistEntry(firebaseUser.uid, animeId);
-      notify('info', 'Removed from My List.');
+      notify('info', 'Removed.');
     },
     [firebaseUser, notify]
   );
@@ -888,7 +888,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
         delete lastRemoteWatchSyncRef.current[`${firebaseUser.uid}__${animeId}__${episodeId}`];
         await deleteWatchHistoryEntry(firebaseUser.uid, animeId, episodeId);
       }
-      notify('info', 'Removed from Watch History.');
+      notify('info', 'Removed.');
     },
     [firebaseUser, notify]
   );
@@ -915,7 +915,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
         }
         await deleteWatchHistoryByAnime(firebaseUser.uid, animeId);
       }
-      notify('info', 'Removed from Continue Watching.');
+      notify('info', 'Removed.');
     },
     [firebaseUser, notify]
   );
@@ -932,13 +932,13 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       lastRemoteWatchSyncRef.current = {};
       await clearAllWatchHistory(firebaseUser.uid);
     }
-    notify('success', 'Watch history cleared.');
+    notify('success', 'History cleared.');
   }, [firebaseUser, notify]);
 
   const saveVideoSourceOverride = useCallback(
     async (animeId: string, episodeId: string, source: EpisodeStreamSources) => {
       if (!firebaseUser) {
-        notify('error', 'Admin authentication required.');
+        notify('error', 'Admin required.');
         return;
       }
       await saveAuthorizedVideoSource({
@@ -951,7 +951,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         [`${animeId}__${episodeId}`]: source,
       }));
-      notify('success', 'Authorized video source saved.');
+      notify('success', 'Source saved.');
     },
     [firebaseUser, notify]
   );
@@ -959,11 +959,11 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const saveAdminAnime = useCallback(
     async (anime: Anime) => {
       if (!firebaseUser) {
-        notify('error', 'Admin authentication required.');
+        notify('error', 'Admin required.');
         return;
       }
       await saveAnimeCatalogItem({ ...anime, deleted: false }, firebaseUser.uid);
-      notify('success', `Published updates for "${anime.title}".`);
+      notify('success', `Saved "${anime.title}".`);
     },
     [firebaseUser, notify]
   );
@@ -971,11 +971,11 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const deleteAdminAnime = useCallback(
     async (anime: Anime) => {
       if (!firebaseUser) {
-        notify('error', 'Admin authentication required.');
+        notify('error', 'Admin required.');
         return;
       }
       await saveAnimeCatalogItem({ ...anime, deleted: true, isFeatured: false }, firebaseUser.uid);
-      notify('info', `Removed "${anime.title}" from the public catalog.`);
+      notify('info', `Removed "${anime.title}".`);
     },
     [firebaseUser, notify]
   );
@@ -983,11 +983,11 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const saveManagedGenres = useCallback(
     async (genres: string[]) => {
       if (!firebaseUser) {
-        notify('error', 'Admin authentication required.');
+        notify('error', 'Admin required.');
         return;
       }
       await saveSiteGenres(genres, firebaseUser.uid);
-      notify('success', 'Platform genres updated.');
+      notify('success', 'Genres updated.');
     },
     [firebaseUser, notify]
   );
@@ -1018,7 +1018,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
       mainWebUrl?: string;
     }) => {
       if (!firebaseUser) {
-        notify('error', 'Admin authentication required.');
+        notify('error', 'Admin required.');
         return;
       }
       if (options) {
@@ -1034,7 +1034,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
           announcementMessage: options.announcementMessage,
         });
         setLiveSyncState(next);
-        notify('success', 'Published live update across all connected Sora apps.');
+        notify('success', 'Update published.');
       } else {
         const next = await bumpLiveAppSync({
           updatedBy: firebaseUser.uid,
@@ -1044,7 +1044,7 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
           appBuildVersion: new Date().toISOString().slice(0, 19),
         });
         setLiveSyncState(next);
-        notify('success', 'All connected Sora apps synced with latest catalog & settings.');
+        notify('success', 'Apps synced.');
       }
     },
     [firebaseUser, liveSyncState, notify]

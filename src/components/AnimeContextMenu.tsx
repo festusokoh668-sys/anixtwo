@@ -164,10 +164,10 @@ export function AnimeContextMenu({
       aria-label={`Options for ${anime.title}`}
       style={{ left: `${position.left}px`, top: `${position.top}px` }}
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-[160] w-[232px] rounded-xl bg-[#0A0F0D]/95 backdrop-blur-md border border-emerald-400/20 shadow-2xl py-1.5 text-slate-100 select-none animate-fade-in"
+      className="fixed z-[160] w-[232px] rounded-xl bg-[#0B1C16]/95 backdrop-blur-md border border-white/[0.08] shadow-2xl py-1.5 text-slate-100 select-none animate-fade-in"
     >
       {/* Anime Title Header */}
-      <div className="px-3 py-2 border-b border-emerald-400/15">
+      <div className="px-3 py-2 border-b border-white/[0.08]">
         <p className="font-display text-xs font-semibold text-white truncate">
           {anime.title}
         </p>
@@ -208,7 +208,7 @@ export function AnimeContextMenu({
             ) : (
               <BookmarkPlus className="w-3.5 h-3.5 text-slate-300 shrink-0" />
             )}
-            <span>{isInWatchlist ? 'Remove from Watchlist' : 'Add to Watchlist'}</span>
+            <span>{isInWatchlist ? 'Remove Watchlist' : 'Watchlist'}</span>
           </span>
           {isInWatchlist && <Check className="w-3.5 h-3.5 text-madder-400 shrink-0" />}
         </button>
@@ -225,14 +225,14 @@ export function AnimeContextMenu({
                 isInWishList ? 'text-amber-300 fill-current' : 'text-slate-300'
               }`}
             />
-            <span>{isInWishList ? 'Remove from Wish List' : 'Add to Wish List'}</span>
+            <span>{isInWishList ? 'Remove Wish List' : 'Wish List'}</span>
           </span>
           {isInWishList && <Check className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
         </button>
       </div>
 
       {/* Quick Navigation Actions */}
-      <div className="border-t border-emerald-400/15 pt-1">
+      <div className="border-t border-white/[0.08] pt-1">
         <button
           type="button"
           role="menuitem"
@@ -240,7 +240,7 @@ export function AnimeContextMenu({
           className="w-full flex items-center gap-2.5 px-3 py-2 bg-transparent border-0 text-left text-xs font-medium text-slate-200 hover:bg-[#0F3827]/80 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
         >
           <Play className="w-3.5 h-3.5 text-madder-400 fill-current shrink-0" />
-          <span>Watch Now</span>
+          <span>Watch</span>
         </button>
 
         <button
@@ -250,7 +250,7 @@ export function AnimeContextMenu({
           className="w-full flex items-center gap-2.5 px-3 py-2 bg-transparent border-0 text-left text-xs font-medium text-slate-200 hover:bg-[#0F3827]/80 hover:text-white transition-colors whitespace-nowrap cursor-pointer"
         >
           <Info className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          <span>View Details</span>
+          <span>Details</span>
         </button>
       </div>
     </div>,

@@ -323,7 +323,7 @@ export function HeroBanner({ featured, onWatch, onDetails }: HeroBannerProps) {
           );
         }
       }}
-      className="group relative w-full min-h-[360px] sm:min-h-[520px] lg:min-h-[600px] flex items-end overflow-hidden bg-[#050706]"
+      className="group relative w-full min-h-[220px] sm:min-h-[360px] lg:min-h-[450px] flex items-end overflow-hidden bg-[#07130F]"
     >
       {/* Instant Cover Artwork Backdrop & Graceful Multi-Stage Fallback */}
       <div className="absolute inset-0">
@@ -360,8 +360,8 @@ export function HeroBanner({ featured, onWatch, onDetails }: HeroBannerProps) {
       )}
 
       {/* Measured Contrast Scrims preserving original anime artwork colors */}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/75 via-black/25 to-transparent" />
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-[#050706] via-[#050706]/55 to-transparent" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#07130F]/82 via-[#07130F]/28 to-transparent" />
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-48 bg-gradient-to-t from-[#07130F] via-[#07130F]/55 to-transparent" />
 
       {/* Click-to-Details Backdrop Surface */}
       <button
@@ -371,8 +371,8 @@ export function HeroBanner({ featured, onWatch, onDetails }: HeroBannerProps) {
         className="absolute inset-0 z-10 w-full h-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-madder-500"
       />
 
-      <div className="pointer-events-none relative z-20 max-w-[1440px] w-full mx-auto px-4 sm:px-8 pt-20 sm:pt-28 pb-6 sm:pb-12 lg:pb-14">
-        <div className="max-w-2xl space-y-2.5 sm:space-y-3.5">
+      <div className="pointer-events-none relative z-20 max-w-[1440px] w-full mx-auto px-3 sm:px-6 pt-14 sm:pt-20 pb-4 sm:pb-7 lg:pb-8">
+        <div className="max-w-2xl space-y-2 sm:space-y-3">
           {/* Title */}
           <h1 className="font-display text-2xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-white leading-[1.08] text-balance drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)]">
             {current.title}
@@ -405,7 +405,7 @@ export function HeroBanner({ featured, onWatch, onDetails }: HeroBannerProps) {
             <button
               type="button"
               onClick={openDetailsHandler}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 sm:px-6 sm:py-3 rounded-lg bg-madder-600 hover:bg-madder-500 active:scale-[0.98] text-white text-sm font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-madder-300 shadow-lg shadow-madder-950/50"
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 py-2.5 sm:px-6 sm:py-3 rounded-lg bg-madder-500 hover:bg-madder-400 active:scale-[0.98] text-[#05110C] text-sm font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-madder-300 shadow-lg"
             >
               <Play className="w-4 h-4 fill-current" />
               <span>Watch Now</span>
@@ -415,7 +415,7 @@ export function HeroBanner({ featured, onWatch, onDetails }: HeroBannerProps) {
 
         {/* Slide Controls */}
         {featured.length > 1 && (
-          <div className="pointer-events-auto relative z-30 mt-5 sm:mt-7 flex items-center justify-between gap-4">
+          <div className="pointer-events-auto relative z-30 mt-3 sm:mt-6 flex items-center justify-between gap-4">
             <div
               className="flex flex-wrap items-center gap-1.5 sm:gap-2"
               role="tablist"

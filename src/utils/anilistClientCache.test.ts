@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AniListResponseCache } from './anilistClientCache';
+import {
+  AniListResponseCache,
+  normalizeSearchQueryForApi,
+  searchAniListWithFallback,
+  sharedAniListCache,
+} from './anilistClientCache';
 
 test('AniListResponseCache caches successful responses and avoids duplicate fetches', async () => {
   const cache = new AniListResponseCache({ maxEntries: 3, defaultTtlMs: 5000 });
@@ -93,3 +98,55 @@ test('AniListResponseCache enters temporary cooldown on HTTP 429 rate limits', a
   assert.equal(r2.rateLimited, true);
   assert.equal(calls, 1);
 });
+
+test('searchAniListWithFallback normalizes mobile queries and falls back to direct AniList GraphQL on API failure or empty results', async () => {
+  sharedAniListCache.clear();
+  assert.equal(normalizeSearchQueryForApi('  Hell\u2019s\u00A0\u00A0Paradise  '), "Hell's Paradise");
+
+  const seenUrls: string[] = [];
+  const captured: { body: { variables?: { search?: string; sort?: string[] } } | null } = {
+    body: null,
+  };
+
+  const fallbackFetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    seenUrls.push(url);
+    if (url.startsWith('/api/anilist/search')) {
+      return new Response(JSON.stringify({ results: [], pageInfo: { total: 0 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url === 'https://graphql.anilist.co') {
+      captured.body = JSON.parse(String(init?.body || '{}')) as {
+        variables?: { search?: string; sort?: string[] };
+      };
+      return new Response(
+        JSON.stringify({
+          data: {
+            Page: {
+              pageInfo: { currentPage: 1, hasNextPage: false, total: 1 },
+              media: [{ id: 126403, title: { english: 'Link Click' } }],
+            },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return new Response('', { status: 404 });
+  }) as typeof fetch;
+
+  const res = await searchAniListWithFallback<{ id: number; title?: { english?: string } }>(
+    { q: 'Link\u00A0Click', type: 'ANIME', perPage: 24 },
+    { fetcher: fallbackFetcher }
+  );
+
+  assert.equal(res.ok, true);
+  assert.equal(res.data?.results?.[0]?.id, 126403);
+  assert.equal(seenUrls.length, 2);
+  assert.equal(seenUrls[1], 'https://graphql.anilist.co');
+  assert.equal(captured.body?.variables?.search, 'Link Click');
+  assert.deepEqual(captured.body?.variables?.sort, ['SEARCH_MATCH', 'POPULARITY_DESC']);
+  sharedAniListCache.clear();
+});
+

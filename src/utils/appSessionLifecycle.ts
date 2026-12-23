@@ -6,15 +6,11 @@ export interface EntranceIntroVisibilityInput {
 }
 
 /**
- * Shows the entrance intro once on a fresh app session unless suppressed via `?autostart=1`.
- * Prevents re-flashing the splash screen if the browser discards and restores an idle tab.
+ * Shows the entrance intro whenever launching/reloading the app unless suppressed via `?autostart=1`.
  */
 export function shouldShowEntranceIntro(input: EntranceIntroVisibilityInput): boolean {
   const params = new URLSearchParams(input.search || '');
   if (params.get('autostart') === '1') {
-    return false;
-  }
-  if (input.sessionSeen === '1') {
     return false;
   }
   return true;

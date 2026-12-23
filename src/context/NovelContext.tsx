@@ -408,12 +408,12 @@ export function NovelProvider({ children }: { children: React.ReactNode }) {
       } catch {
         throw new Error(
           res.ok
-            ? 'Received invalid chapter list response.'
-            : `Chapter service unavailable (HTTP ${res.status}).`
+            ? 'Invalid chapter list.'
+            : `Chapters unavailable (${res.status}).`
         );
       }
       if (!res.ok && (!Array.isArray(data.chapters) || data.chapters.length === 0)) {
-        throw new Error(data.error || `Unable to load chapters (HTTP ${res.status}).`);
+        throw new Error(data.error || `Failed to load chapters (${res.status}).`);
       }
       if (Array.isArray(data.availableSources) && data.availableSources.length > 0) {
         setAvailableSources(data.availableSources);
@@ -450,12 +450,12 @@ export function NovelProvider({ children }: { children: React.ReactNode }) {
       } catch {
         throw new Error(
           res.ok
-            ? 'Received invalid chapter response.'
-            : `Chapter currently unavailable from external sources (HTTP ${res.status}).`
+            ? 'Invalid chapter response.'
+            : `Chapter unavailable (${res.status}).`
         );
       }
       if (!res.ok || !Array.isArray(data.paragraphs) || data.paragraphs.length === 0) {
-        throw new Error(data.error || 'Chapter currently unavailable from external sources');
+        throw new Error(data.error || 'Chapter unavailable.');
       }
 
       const chapter: ScrapedNovelChapter = {
@@ -516,7 +516,7 @@ export function NovelProvider({ children }: { children: React.ReactNode }) {
         },
       };
       persistLibrary(next);
-      notify('success', 'Updated novel library status');
+      notify('success', 'Saved.');
     },
     [novelLibrary, persistLibrary, notify]
   );
@@ -536,7 +536,7 @@ export function NovelProvider({ children }: { children: React.ReactNode }) {
         },
       };
       persistLibrary(next);
-      notify('info', nextBookmarked ? 'Added to Novel Bookmarks' : 'Removed from Bookmarks');
+      notify('info', nextBookmarked ? 'Bookmarked.' : 'Removed.');
     },
     [novelLibrary, persistLibrary, notify]
   );
@@ -556,7 +556,7 @@ export function NovelProvider({ children }: { children: React.ReactNode }) {
         },
       };
       persistLibrary(next);
-      notify('info', nextFavorite ? 'Added to Favorite Novels' : 'Removed from Favorites');
+      notify('info', nextFavorite ? 'Favourited.' : 'Unfavourited.');
     },
     [novelLibrary, persistLibrary, notify]
   );
@@ -566,7 +566,7 @@ export function NovelProvider({ children }: { children: React.ReactNode }) {
       const next = { ...novelLibrary };
       delete next[novelId];
       persistLibrary(next);
-      notify('info', 'Removed from Novel Library');
+      notify('info', 'Removed.');
     },
     [novelLibrary, persistLibrary, notify]
   );

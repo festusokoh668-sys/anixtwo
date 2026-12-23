@@ -276,7 +276,14 @@ export async function searchAniListCatalog(params: {
   perPage?: string;
   discover?: string;
 }): Promise<{ status: number; body: Record<string, unknown> }> {
-  const q = String(params.q || '').trim().slice(0, 120);
+  const q = String(params.q || '')
+    .replace(/[\u00A0\u200B-\u200D\uFEFF]/g, ' ')
+    .replace(/[\u2018\u2019\u2032]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
   const type = String(params.type || 'ANIME').toUpperCase() === 'MANGA' ? 'MANGA' : 'ANIME';
   const genreRaw = String(params.genre || '').trim().slice(0, 40);
   const genre = genreRaw && genreRaw.toLowerCase() !== 'all' ? genreRaw : undefined;
@@ -286,15 +293,21 @@ export async function searchAniListCatalog(params: {
   const statusRaw = String(params.status || '').trim().toUpperCase();
   const allowedStatuses = ['RELEASING', 'FINISHED', 'NOT_YET_RELEASED', 'HIATUS', 'CANCELLED'];
   const status = allowedStatuses.includes(statusRaw) ? statusRaw : undefined;
-  const sortRaw = String(params.sort || 'POPULARITY_DESC').trim().toUpperCase();
+  const rawSortParam = String(params.sort || '').trim().toUpperCase();
   const allowedSorts = [
+    'SEARCH_MATCH',
     'POPULARITY_DESC',
     'SCORE_DESC',
     'TRENDING_DESC',
     'START_DATE_DESC',
     'FAVOURITES_DESC',
   ];
-  const sort = allowedSorts.includes(sortRaw) ? sortRaw : 'POPULARITY_DESC';
+  const explicitSort = allowedSorts.includes(rawSortParam) ? rawSortParam : '';
+  const sortList =
+    q && (!explicitSort || explicitSort === 'POPULARITY_DESC')
+      ? ['SEARCH_MATCH', 'POPULARITY_DESC']
+      : [explicitSort || 'POPULARITY_DESC'];
+  const sort = sortList[0];
   const yearNum = Number(params.year || 0);
   const seasonYear =
     type === 'ANIME' && Number.isInteger(yearNum) && yearNum >= 1960 && yearNum <= 2030
@@ -310,12 +323,13 @@ export async function searchAniListCatalog(params: {
     };
   }
 
-  const cacheKey = `search:${type}:${q.toLowerCase()}:${genre || ''}:${format || ''}:${status || ''}:${sort}:${seasonYear || ''}:${page}:${perPage}`;
+  const cacheKey = `search:${type}:${q.toLowerCase()}:${genre || ''}:${format || ''}:${status || ''}:${sortList.join(',')}:${seasonYear || ''}:${page}:${perPage}`;
   const cached = anilistCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return { status: 200, body: cached.payload as Record<string, unknown> };
   }
 
+  const countryFilterClause = q ? '' : 'countryOfOrigin: JP,';
   const query = `
     query (
       $page: Int,
@@ -342,7 +356,7 @@ export async function searchAniListCatalog(params: {
           status: $status,
           seasonYear: $seasonYear,
           sort: $sort,
-          countryOfOrigin: JP,
+          ${countryFilterClause}
           isAdult: false,
           genre_not_in: ["Hentai"]
         ) {
@@ -387,7 +401,7 @@ export async function searchAniListCatalog(params: {
     page,
     perPage,
     type,
-    sort: [sort],
+    sort: sortList,
   };
   if (q) variables.search = q;
   if (genre) variables.genre = genre;

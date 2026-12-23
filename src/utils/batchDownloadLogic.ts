@@ -189,6 +189,176 @@ export function pickOtherDownloadableAnime(
   return picked;
 }
 
+export interface DiscoveryStreamConfig {
+  sort: 'TRENDING_DESC' | 'POPULARITY_DESC' | 'SCORE_DESC' | 'FAVOURITES_DESC' | 'START_DATE_DESC';
+  genre?: string;
+  format?: 'TV' | 'MOVIE' | 'OVA';
+}
+
+export const DISCOVERY_STREAM_CONFIGS: readonly DiscoveryStreamConfig[] = [
+  { sort: 'TRENDING_DESC' },
+  { sort: 'SCORE_DESC', genre: 'Fantasy' },
+  { sort: 'POPULARITY_DESC', genre: 'Action' },
+  { sort: 'SCORE_DESC', genre: 'Thriller' },
+  { sort: 'FAVOURITES_DESC', genre: 'Sci-Fi' },
+  { sort: 'POPULARITY_DESC', format: 'MOVIE' },
+  { sort: 'START_DATE_DESC', genre: 'Romance' },
+  { sort: 'SCORE_DESC', genre: 'Mystery' },
+  { sort: 'POPULARITY_DESC', genre: 'Comedy' },
+  { sort: 'SCORE_DESC', genre: 'Adventure' },
+  { sort: 'FAVOURITES_DESC', genre: 'Supernatural' },
+  { sort: 'SCORE_DESC', genre: 'Drama' },
+  { sort: 'POPULARITY_DESC', genre: 'Sports' },
+  { sort: 'SCORE_DESC', genre: 'Psychological' },
+  { sort: 'FAVOURITES_DESC', genre: 'Horror' },
+  { sort: 'POPULARITY_DESC', genre: 'Slice of Life' },
+];
+
+export function buildDiscoveryQuerySpec(stepIndex: number): {
+  sort: DiscoveryStreamConfig['sort'];
+  genre?: string;
+  format?: 'TV' | 'MOVIE' | 'OVA';
+  page: number;
+  perPage: number;
+} {
+  const safeStep = Number.isFinite(stepIndex) ? Math.max(0, Math.floor(stepIndex)) : 0;
+  const len = DISCOVERY_STREAM_CONFIGS.length;
+  const config = DISCOVERY_STREAM_CONFIGS[safeStep % len];
+  const cycle = Math.floor(safeStep / len);
+  const page = Math.min(20, cycle + 1);
+  return {
+    sort: config.sort,
+    genre: config.genre,
+    format: config.format,
+    page,
+    perPage: 24,
+  };
+}
+
+export function getAnimeDedupeKeys(
+  anime: Pick<Anime, 'id' | 'slug' | 'anilistId' | 'title'>
+): string[] {
+  const keys: string[] = [];
+  if (anime.id) keys.push(`id:${anime.id}`);
+  if (anime.slug) keys.push(`slug:${anime.slug}`);
+  if (anime.anilistId) keys.push(`al:${anime.anilistId}`);
+  const normTitle = String(anime.title || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  if (normTitle) keys.push(`title:${normTitle}`);
+  return keys;
+}
+
+function matchesAnyDedupeKey(
+  anime: Pick<Anime, 'id' | 'slug' | 'anilistId' | 'title'>,
+  keySet: ReadonlySet<string>
+): boolean {
+  const keys = getAnimeDedupeKeys(anime);
+  for (let i = 0; i < keys.length; i += 1) {
+    if (keySet.has(keys[i])) return true;
+  }
+  return false;
+}
+
+function pickDiverseSlice(candidates: Anime[], count: number): Anime[] {
+  if (candidates.length <= count) return candidates;
+  const chosen: Anime[] = [];
+  const chosenIds = new Set<string>();
+  const batchPrimaryGenres = new Set<string>();
+
+  // First pass: maximize genre & format variety within the visible set
+  for (let i = 0; i < candidates.length && chosen.length < count; i += 1) {
+    const item = candidates[i];
+    if (chosenIds.has(item.id)) continue;
+    const leadGenre = String(item.genres[0] || item.type || '').toLowerCase();
+    const genreKey = `${item.type.toLowerCase()}::${leadGenre}`;
+    if (leadGenre && !batchPrimaryGenres.has(genreKey)) {
+      batchPrimaryGenres.add(genreKey);
+      chosenIds.add(item.id);
+      chosen.push(item);
+    }
+  }
+
+  // Second pass: add items whose secondary genres add freshness
+  for (let i = 0; i < candidates.length && chosen.length < count; i += 1) {
+    const item = candidates[i];
+    if (chosenIds.has(item.id)) continue;
+    const leadGenre = String(item.genres[0] || '').toLowerCase();
+    if (leadGenre && !batchPrimaryGenres.has(`g::${leadGenre}`)) {
+      batchPrimaryGenres.add(`g::${leadGenre}`);
+      chosenIds.add(item.id);
+      chosen.push(item);
+    }
+  }
+
+  // Third pass: fill remaining slots in order
+  for (let i = 0; i < candidates.length && chosen.length < count; i += 1) {
+    const item = candidates[i];
+    if (chosenIds.has(item.id)) continue;
+    chosenIds.add(item.id);
+    chosen.push(item);
+  }
+
+  return chosen;
+}
+
+export function pickFreshDownloadableAnimeBatch(params: {
+  pool: Anime[];
+  savedSlugs: ReadonlySet<string>;
+  activeSlugs: ReadonlySet<string>;
+  seenKeys: ReadonlySet<string>;
+  lastBatchKeys?: ReadonlySet<string>;
+  limit?: number;
+}): {
+  items: Anime[];
+  resetSeenKeys: boolean;
+  unseenRemainingCount: number;
+} {
+  const limit = Math.max(1, Math.floor(params.limit ?? 8));
+  const uniquePool: Anime[] = [];
+  const poolSeen = new Set<string>();
+
+  for (let i = 0; i < params.pool.length; i += 1) {
+    const item = params.pool[i];
+    if (!item?.id || matchesAnyDedupeKey(item, poolSeen)) continue;
+    const keys = getAnimeDedupeKeys(item);
+    for (let k = 0; k < keys.length; k += 1) poolSeen.add(keys[k]);
+    uniquePool.push(item);
+  }
+
+  if (uniquePool.length === 0) {
+    return { items: [], resetSeenKeys: false, unseenRemainingCount: 0 };
+  }
+
+  let unseen = uniquePool.filter((a) => !matchesAnyDedupeKey(a, params.seenKeys));
+  let resetSeenKeys = false;
+
+  if (unseen.length === 0) {
+    resetSeenKeys = true;
+    const nonImmediate = params.lastBatchKeys
+      ? uniquePool.filter((a) => !matchesAnyDedupeKey(a, params.lastBatchKeys!))
+      : uniquePool;
+    unseen = nonImmediate.length > 0 ? nonImmediate : uniquePool;
+  }
+
+  const unsavedEligible = unseen.filter(
+    (a) => !params.savedSlugs.has(a.slug) && !params.activeSlugs.has(a.slug)
+  );
+  const savedFallback = unseen.filter(
+    (a) => params.savedSlugs.has(a.slug) || params.activeSlugs.has(a.slug)
+  );
+
+  const prioritized = [...unsavedEligible, ...savedFallback];
+  const items = pickDiverseSlice(prioritized, limit);
+  const unseenRemainingCount = Math.max(0, unseen.length - items.length);
+
+  return {
+    items,
+    resetSeenKeys,
+    unseenRemainingCount,
+  };
+}
+
 export function getEstimatedEpisodeBytes(quality: string = '720p'): number {
   switch (quality) {
     case '1080p':

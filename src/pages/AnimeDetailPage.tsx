@@ -46,7 +46,7 @@ interface AnimeDetailPageProps {
 
 const STATUS_LABELS: Record<WatchlistStatus, string> = {
   plan_to_watch: 'Plan to Watch',
-  watching: 'Currently Watching',
+  watching: 'Watching',
   completed: 'Completed',
   on_hold: 'On Hold',
   dropped: 'Dropped',
@@ -261,10 +261,10 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
 
   if (!anime && loadingExternal) {
     return (
-      <main className="min-h-screen bg-[#050706] pt-28 pb-16 px-4 flex items-center justify-center">
+      <main className="min-h-screen bg-transparent pt-28 pb-16 px-4 flex items-center justify-center">
         <div className="text-center space-y-3">
           <Loader2 className="w-9 h-9 text-madder-400 animate-spin mx-auto" />
-          <p className="text-sm font-mono text-slate-300">Loading official anime metadata...</p>
+          <p className="text-sm font-mono text-slate-300">Loading...</p>
         </div>
       </main>
     );
@@ -272,18 +272,18 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
 
   if (!anime) {
     return (
-      <main className="min-h-screen bg-[#050706] pt-28 pb-16 px-4">
+      <main className="min-h-screen bg-transparent pt-28 pb-16 px-4">
         <div className="max-w-xl mx-auto py-10 text-center space-y-4">
-          <h1 className="font-display text-2xl font-bold text-white">Anime Not Found</h1>
+          <h1 className="font-display text-2xl font-bold text-white">Not Found</h1>
           <p className="text-sm text-slate-400">
-            The requested title could not be located in the Sora Two catalog.
+            Title unavailable.
           </p>
           <button
             type="button"
             onClick={() => onNavigate('/browse')}
             className="p-0 bg-transparent border-0 text-sm font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
           >
-            Browse Catalog
+            Browse
           </button>
         </div>
       </main>
@@ -372,22 +372,22 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
   };
 
   return (
-    <main className="min-h-screen bg-[#050706] pb-20 lg:pb-16">
+    <main className="min-h-screen bg-transparent pb-20 lg:pb-16">
       {/* Cinematic Cover Banner */}
-      <div className="relative w-full h-[270px] sm:h-[430px] lg:h-[500px] overflow-hidden bg-[#0A0F0D]">
+      <div className="relative w-full h-[160px] sm:h-[230px] lg:h-[270px] overflow-hidden bg-transparent">
         <AnimeBackdropImage
           anime={anime}
           alt={anime.title}
           focalAlign="center"
         />
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#050706] via-[#050706]/25 to-black/25" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#07130F] via-[#07130F]/35 to-transparent" />
       </div>
 
       {/* Main Content Container */}
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 -mt-16 sm:-mt-40 lg:-mt-44 relative z-10 space-y-12 sm:space-y-14">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 -mt-10 sm:-mt-20 lg:-mt-24 relative z-10 space-y-12 sm:space-y-14">
         {/* Header Split: Poster + Details */}
         <section className="flex flex-col md:flex-row gap-5 sm:gap-8 items-start">
-          <div className="w-28 sm:w-56 shrink-0 rounded-2xl overflow-hidden border border-emerald-400/20 shadow-2xl bg-[#121B16]">
+          <div className="w-24 sm:w-44 shrink-0 rounded-xl overflow-hidden border border-white/[0.06] bg-white/[0.03]">
             {posterImgSrc && (
               <img
                 src={posterImgSrc}
@@ -482,7 +482,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                       }
                       className="inline-flex items-center gap-2 p-0 bg-transparent border-0 text-sm font-semibold text-emerald-300 hover:text-emerald-200 transition-colors cursor-pointer"
                     >
-                      <span>Watch English Dub</span>
+                      <span>English Dub</span>
                     </button>
                   )}
                 </>
@@ -494,7 +494,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                   type="button"
                   onClick={() => {
                     if (!firebaseUser) {
-                      notify('info', 'Sign in to add titles to My List.');
+                      notify('info', 'Sign in to save.');
                       onNavigate('/login');
                       return;
                     }
@@ -503,7 +503,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                   className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-sm font-medium text-white hover:text-madder-300 transition-colors cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Add to My List</span>
+                  <span>My List</span>
                 </button>
               ) : (
                 <div className="inline-flex items-center gap-3">
@@ -519,7 +519,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                     className="px-0 py-1.5 rounded-none bg-transparent border-0 text-sm font-medium text-madder-400 focus:outline-none cursor-pointer"
                   >
                     {Object.entries(STATUS_LABELS).map(([key, label]) => (
-                      <option key={key} value={key} className="bg-[#0A0F0D]">
+                      <option key={key} value={key} className="bg-[#0B1C16]">
                         {label}
                       </option>
                     ))}
@@ -539,11 +539,11 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                 type="button"
                 aria-label={watchlistEntry?.isFavorite ? 'Unfavourite anime' : 'Favourite anime'}
                 onClick={() => {
-                  if (!firebaseUser) {
-                    notify('info', 'Sign in to favourite anime.');
-                    onNavigate('/login');
-                    return;
-                  }
+                    if (!firebaseUser) {
+                      notify('info', 'Sign in to favourite.');
+                      onNavigate('/login');
+                      return;
+                    }
                   void toggleFavorite(anime.id);
                 }}
                 className={`inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-sm font-medium transition-colors cursor-pointer ${
@@ -597,7 +597,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
 
         {/* Read the Original Manga & Related Light Novels Section */}
         {(linkedManga || relatedNovels.length > 0) && (
-          <section className="border-y border-emerald-400/15 py-5 space-y-5">
+          <section className="border-y border-white/[0.08] py-5 space-y-5">
             {linkedManga && (
               <div className="flex flex-col sm:flex-row items-center justify-between gap-5">
                 <div className="flex items-center gap-4 w-full sm:w-auto">
@@ -634,7 +634,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
             )}
 
             {linkedManga && relatedNovels.length > 0 && (
-              <div className="border-t border-emerald-400/15" />
+              <div className="border-t border-white/[0.08]" />
             )}
 
             {relatedNovels.map((novel) => (
@@ -694,7 +694,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
 
         {/* Episodes Section */}
         <section className="space-y-5">
-          <div className="space-y-4 border-b border-emerald-400/15 pb-4">
+          <div className="space-y-4 border-b border-white/[0.08] pb-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <h2 className="font-display text-2xl font-semibold text-white">Episodes</h2>
@@ -714,9 +714,9 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                     type="text"
                     value={episodeSearch}
                     onChange={(e) => setEpisodeSearch(e.target.value)}
-                    placeholder="Search episode # or title..."
+                    placeholder="Search episodes..."
                     aria-label="Search episodes"
-                    className="w-full pl-9 pr-8 py-1.5 rounded-none bg-transparent border-0 border-b border-emerald-400/20 focus:border-madder-500/70 focus:outline-none text-xs text-white placeholder:text-slate-500"
+                    className="w-full pl-9 pr-8 py-1.5 rounded-none bg-transparent border-0 border-b border-white/[0.08] focus:border-madder-500/70 focus:outline-none text-xs text-white placeholder:text-slate-500"
                   />
                   {episodeSearch && (
                     <button
@@ -738,12 +738,12 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                   {episodeSortOrder === 'asc' ? (
                     <>
                       <ArrowUpNarrowWide className="w-3.5 h-3.5 text-madder-400" />
-                      <span>Lowest → Highest</span>
+                      <span>1 → Latest</span>
                     </>
                   ) : (
                     <>
                       <ArrowDownWideNarrow className="w-3.5 h-3.5 text-madder-400" />
-                      <span>Highest → Lowest</span>
+                      <span>Latest → 1</span>
                     </>
                   )}
                 </button>
@@ -804,14 +804,14 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
           {visibleSeasonEpisodes.length === 0 ? (
             <div className="py-10 text-center space-y-2">
               <p className="text-sm text-slate-300">
-                No episodes matched &ldquo;{episodeSearch}&rdquo; in {currentSeasonObj?.title || 'this season'}.
+                No matches for &ldquo;{episodeSearch}&rdquo;.
               </p>
               <button
                 type="button"
                 onClick={() => setEpisodeSearch('')}
                 className="p-0 bg-transparent border-0 text-xs font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
               >
-                Show all episodes
+                Show All
               </button>
             </div>
           ) : (
@@ -833,7 +833,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                     className={`relative h-12 rounded-xl border font-mono text-sm font-semibold transition-all flex items-center justify-center overflow-hidden cursor-pointer ${
                       prog?.completed
                         ? 'bg-emerald-950/60 border-emerald-500/45 text-emerald-300 hover:border-madder-400'
-                        : 'bg-[#121B16]/85 border-emerald-400/20 text-slate-100 hover:bg-madder-600/20 hover:border-madder-400 hover:text-white'
+                        : 'bg-[#0F261E]/85 border-white/[0.08] text-slate-100 hover:bg-madder-600/20 hover:border-madder-400 hover:text-white'
                     }`}
                   >
                     <span>{ep.episodeNumber}</span>
@@ -857,14 +857,14 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
 
         {/* Community Ratings & Reviews */}
         <section className="space-y-6" aria-label="Community ratings and reviews">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-emerald-400/15 pb-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
             <div>
               <h2 className="font-display text-2xl font-semibold text-white">
-                Community Ratings & Reviews
+                Reviews
               </h2>
               <p className="text-xs sm:text-sm text-slate-400 mt-1 font-mono tabular-nums">
-                {ratingStats.averageRating.toFixed(1)} / 10 average across{' '}
-                {ratingStats.totalCount.toLocaleString()} ratings · {reviews.length} written{' '}
+                {ratingStats.averageRating.toFixed(1)}/10 ·{' '}
+                {ratingStats.totalCount.toLocaleString()} ratings · {reviews.length}{' '}
                 {reviews.length === 1 ? 'review' : 'reviews'}
               </p>
             </div>
@@ -879,8 +879,8 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                 onChange={(e) => setReviewSort(e.target.value as 'newest' | 'highest')}
                 className="px-0 py-1 rounded-none bg-transparent border-0 text-xs font-medium text-white focus:outline-none cursor-pointer"
               >
-                <option value="newest" className="bg-[#0A0F0D]">Newest First</option>
-                <option value="highest" className="bg-[#0A0F0D]">Highest Rated</option>
+                <option value="newest" className="bg-[#0B1C16]">Newest</option>
+                <option value="highest" className="bg-[#0B1C16]">Top Rated</option>
               </select>
             </div>
           </div>
@@ -891,14 +891,14 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
               {!firebaseUser ? (
                 <div className="space-y-3">
                   <h3 className="font-display text-lg font-semibold text-white">
-                    Rate &amp; Review
+                    Review
                   </h3>
                   <button
                     type="button"
                     onClick={() => onNavigate('/login')}
                     className="p-0 bg-transparent border-0 text-sm font-semibold text-madder-400 hover:text-madder-300 cursor-pointer"
                   >
-                    Sign In to Review
+                    Sign In
                   </button>
                 </div>
               ) : myReview && !isEditingReview ? (
@@ -918,7 +918,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                       className="inline-flex items-center gap-1.5 p-0 bg-transparent border-0 text-xs font-medium text-madder-400 hover:text-madder-300 cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
-                      <span>Edit Review</span>
+                      <span>Edit</span>
                     </button>
                     <button
                       type="button"
@@ -934,7 +934,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                 <form onSubmit={handleSubmitReview} className="space-y-4">
                   <div className="flex items-center justify-between">
                     <h3 className="font-display text-lg font-semibold text-white">
-                      {myReview ? 'Edit Your Review' : `Rate & Review ${anime.title}`}
+                      {myReview ? 'Edit Review' : 'Write Review'}
                     </h3>
                     {isEditingReview && (
                       <button
@@ -949,7 +949,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
 
                   <div>
                     <span className="block text-xs text-slate-400 mb-2">
-                      Your Score (1–10):{' '}
+                      Score:{' '}
                       <strong className="text-emerald-300 font-mono tabular-nums">
                         {reviewRating}/10
                       </strong>
@@ -981,22 +981,22 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                       type="text"
                       value={reviewTitle}
                       onChange={(e) => setReviewTitle(e.target.value)}
-                      placeholder="Summarize your impression..."
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
+                      placeholder="Headline..."
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
                     />
                   </div>
 
                   <div>
                     <label htmlFor="review-body" className="block text-xs text-slate-400 mb-1.5">
-                      Review (minimum 10 characters)
+                      Review (10+ chars)
                     </label>
                     <textarea
                       id="review-body"
                       rows={4}
                       value={reviewBody}
                       onChange={(e) => setReviewBody(e.target.value)}
-                      placeholder="Share thoughts on animation, score, pacing, or direction..."
-                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-emerald-400/20 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
+                      placeholder="Write your review..."
+                      className="w-full px-0 py-2 rounded-none bg-transparent border-0 border-b border-white/[0.08] text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-madder-500"
                     />
                   </div>
 
@@ -1014,8 +1014,8 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
                     {submittingReview
                       ? 'Saving...'
                       : myReview
-                      ? 'Save Changes'
-                      : 'Publish Review'}
+                      ? 'Save'
+                      : 'Publish'}
                   </button>
                 </form>
               )}
@@ -1077,12 +1077,7 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
         {/* Similar Anime */}
         {similarAnime.length > 0 && (
           <HorizontalRail
-            title="Similar Anime"
-            subtitle={
-              relatedPrimaryGenre
-                ? `More ${relatedPrimaryGenre} series and films like ${anime.title}`
-                : `More series and films like ${anime.title}`
-            }
+            title="Similar"
             items={similarAnime}
             onOpenDetails={(a) => onNavigate(`/anime/${a.slug}`)}
             onQuickPlay={(a) => {

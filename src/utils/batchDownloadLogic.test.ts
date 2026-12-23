@@ -2,11 +2,15 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Anime, Episode } from '../types/anime';
 import {
+  DISCOVERY_STREAM_CONFIGS,
+  buildDiscoveryQuerySpec,
   buildEpisodeRanges,
   calculateSelectedEpisodesBytes,
   estimateEpisodeDownloadBytes,
   formatDownloadSpeed,
   formatMbSize,
+  getAnimeDedupeKeys,
+  pickFreshDownloadableAnimeBatch,
   pickOtherDownloadableAnime,
   resolveDownloadableSeasonEpisodes,
 } from './batchDownloadLogic';
@@ -193,6 +197,72 @@ describe('batchDownloadLogic', () => {
       resolvedMap
     );
     assert.equal(formatMbSize(totalResolved), '105 MB');
+  });
+
+  it('cycles discovery queries across varied genres/formats before advancing pages', () => {
+    const first = buildDiscoveryQuerySpec(0);
+    const second = buildDiscoveryQuerySpec(1);
+    const wrapCycle = buildDiscoveryQuerySpec(DISCOVERY_STREAM_CONFIGS.length);
+    const distinctGenresOrFormats = new Set(
+      Array.from({ length: DISCOVERY_STREAM_CONFIGS.length }, (_, i) => {
+        const s = buildDiscoveryQuerySpec(i);
+        return `${s.sort}:${s.genre || 'ALL'}:${s.format || 'ANY'}`;
+      })
+    );
+
+    assert.equal(first.page, 1);
+    assert.notDeepEqual(first, second);
+    assert.equal(distinctGenresOrFormats.size, DISCOVERY_STREAM_CONFIGS.length);
+    assert.equal(wrapCycle.page, 2);
+    assert.equal(wrapCycle.sort, first.sort);
+  });
+
+  it('never repeats seen anime across consecutive refreshes and maximizes genre variety', () => {
+    const pool: Anime[] = [
+      { ...makeAnime({ id: 'a1', slug: 'a1', title: 'Sword Zero' }), genres: ['Action'], type: 'TV Series' },
+      { ...makeAnime({ id: 'a2', slug: 'a2', title: 'Blade One' }), genres: ['Action'], type: 'TV Series' },
+      { ...makeAnime({ id: 'a3', slug: 'a3', title: 'Magic Realm' }), genres: ['Fantasy'], type: 'TV Series' },
+      { ...makeAnime({ id: 'a4', slug: 'a4', title: 'Star Drifter' }), genres: ['Sci-Fi'], type: 'Movie' },
+      { ...makeAnime({ id: 'a5', slug: 'a5', title: 'Love Letter' }), genres: ['Romance'], type: 'TV Series' },
+      { ...makeAnime({ id: 'a6', slug: 'a6', title: 'Dark Clue' }), genres: ['Mystery'], type: 'TV Series' },
+      { ...makeAnime({ id: 'a7', slug: 'a7', title: 'Court Aces' }), genres: ['Sports'], type: 'TV Series' },
+      { ...makeAnime({ id: 'a8', slug: 'a8', title: 'Ghost House' }), genres: ['Horror'], type: 'OVA' },
+      // Duplicate by title should also be deduplicated
+      { ...makeAnime({ id: 'anilist-100', slug: 'anilist-100', title: 'Sword Zero!' }), genres: ['Action'], type: 'TV Series' },
+    ];
+
+    const seenKeys = new Set<string>();
+    const batch1 = pickFreshDownloadableAnimeBatch({
+      pool,
+      savedSlugs: new Set(),
+      activeSlugs: new Set(),
+      seenKeys,
+      limit: 4,
+    });
+    assert.equal(batch1.items.length, 4);
+    assert.equal(batch1.resetSeenKeys, false);
+    // First 4 picks prioritize distinct genres/types instead of taking two Action shows first
+    const batch1Genres = new Set(batch1.items.map((x) => x.genres[0]));
+    assert.equal(batch1Genres.size, 4);
+
+    for (const item of batch1.items) {
+      for (const key of getAnimeDedupeKeys(item)) seenKeys.add(key);
+    }
+
+    const batch2 = pickFreshDownloadableAnimeBatch({
+      pool,
+      savedSlugs: new Set(),
+      activeSlugs: new Set(),
+      seenKeys,
+      limit: 4,
+    });
+    assert.equal(batch2.items.length, 4);
+    assert.equal(batch2.resetSeenKeys, false);
+
+    const overlap = batch2.items.filter((b2) => batch1.items.some((b1) => b1.id === b2.id));
+    assert.equal(overlap.length, 0);
+    // Duplicate 'anilist-100' matching 'Sword Zero' must never appear
+    assert.equal(batch2.items.some((x) => x.id === 'anilist-100'), false);
   });
 });
 

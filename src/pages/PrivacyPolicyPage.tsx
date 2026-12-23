@@ -8,7 +8,7 @@ interface PrivacyPolicyPageProps {
 
 export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
   return (
-    <main className="relative min-h-screen overflow-hidden bg-[#050706] pt-24 pb-24 text-slate-200">
+    <main className="relative min-h-screen overflow-hidden bg-transparent pt-24 pb-24 text-slate-200">
       {/* Subtle Top-Right Sweeping Emerald Arc & Oversized Sora Emblem Watermark */}
       <div
         className="pointer-events-none absolute top-14 right-0 z-0 h-[420px] w-[520px] max-w-full overflow-hidden select-none"
@@ -32,7 +32,7 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
             >
               <stop offset="0%" stopColor="#047857" stopOpacity="0.4" />
               <stop offset="55%" stopColor="#064E3B" stopOpacity="0.2" />
-              <stop offset="100%" stopColor="#050706" stopOpacity="0" />
+              <stop offset="100%" stopColor="#07130F" stopOpacity="0" />
             </linearGradient>
           </defs>
           <path
@@ -66,27 +66,23 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
           <h1 className="font-display text-4xl font-extrabold tracking-tight text-white sm:text-5xl">
             Privacy <span className="text-madder-400">Policy</span>
           </h1>
-          <p className="mt-3.5 max-w-xl text-base leading-relaxed text-slate-300 sm:text-lg">
-            Your privacy matters to us. Learn how we collect, use, and protect your information.
+          <p className="mt-3 max-w-xl text-base leading-relaxed text-slate-300">
+            How we collect, use, and protect your data.
           </p>
           <div className="mt-5 h-1 w-12 rounded-full bg-madder-500" />
         </header>
 
         {/* Main Rounded Policy Card */}
-        <div className="rounded-2xl border border-emerald-400/15 bg-[#0A0F0D]/95 px-6 py-2 shadow-[0_24px_70px_rgba(0,0,0,0.75)] backdrop-blur-md sm:px-10 sm:py-4">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#0B1C16]/95 px-6 py-2 shadow-[0_24px_70px_rgba(0,0,0,0.75)] backdrop-blur-md sm:px-10 sm:py-4">
           <div className="divide-y divide-white/[0.08] text-sm leading-relaxed text-slate-300 sm:text-[15px]">
             {/* 1. Information We Collect */}
             <section className="py-6 sm:py-7">
               <h2 className="font-display text-lg font-bold text-white sm:text-xl">
                 <span className="mr-1.5 text-madder-400">1.</span>
-                Information We Collect
+                Data We Collect
               </h2>
               <p className="mt-2.5 text-slate-300">
-                We collect information you provide directly, such as your name, email address,
-                account preferences, and optional student verification details when you sign up, use
-                our services, or contact us. We may also collect usage data, such as episodes
-                watched, manga and novel chapters read, playback quality settings, and device
-                information to improve your experience.
+                Account details (name, email, preferences, optional student verification) and usage data (watch history, reading progress, player settings, device info).
               </p>
             </section>
 
@@ -94,37 +90,28 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
             <section className="py-6 sm:py-7">
               <h2 className="font-display text-lg font-bold text-white sm:text-xl">
                 <span className="mr-1.5 text-madder-400">2.</span>
-                How We Use Your Information
+                How We Use Data
               </h2>
-              <p className="mt-2.5 text-slate-300">We use your information to:</p>
               <ul className="mt-3 space-y-2 text-slate-300">
                 <li className="flex items-start gap-3">
                   <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-madder-400" />
-                  <span>
-                    Provide and improve our anime streaming, manga reading, and novel reading services
-                  </span>
+                  <span>Deliver anime streaming, manga, and novel reading</span>
                 </li>
                 <li className="flex items-start gap-3">
                   <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-madder-400" />
-                  <span>
-                    Personalize your experience, including Continue Watching, Continue Reading, and
-                    multi-resolution playback preferences (Auto, 240p, 360p, 480p, 720p, 1080p)
-                  </span>
+                  <span>Sync Continue Watching, reading progress, and playback settings</span>
                 </li>
                 <li className="flex items-start gap-3">
                   <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-madder-400" />
-                  <span>
-                    Manage viewing preferences, fair-use limits, and verified Jaystarbliss Studios
-                    student access
-                  </span>
+                  <span>Manage fair-use limits and student access</span>
                 </li>
                 <li className="flex items-start gap-3">
                   <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-madder-400" />
-                  <span>Communicate with you about updates, features, and membership options</span>
+                  <span>Send account and platform updates</span>
                 </li>
                 <li className="flex items-start gap-3">
                   <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-madder-400" />
-                  <span>Ensure the safety, reliability, and security of our platform</span>
+                  <span>Maintain platform security and reliability</span>
                 </li>
               </ul>
             </section>
@@ -133,14 +120,10 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
             <section className="py-6 sm:py-7">
               <h2 className="font-display text-lg font-bold text-white sm:text-xl">
                 <span className="mr-1.5 text-madder-400">3.</span>
-                Sharing Your Information
+                Data Sharing
               </h2>
               <p className="mt-2.5 text-slate-300">
-                We do not sell or rent your personal information. We may share it only with trusted
-                infrastructure partners who help us operate our platform—such as Google Firebase for
-                authentication and cloud database synchronization, public anime/manga metadata APIs,
-                and Stripe for secure membership payment processing—and only for the purposes
-                described in this policy.
+                We never sell or rent your data. We share only what is needed with core providers (Firebase, metadata APIs, and Stripe).
               </p>
             </section>
 
@@ -148,13 +131,10 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
             <section className="py-6 sm:py-7">
               <h2 className="font-display text-lg font-bold text-white sm:text-xl">
                 <span className="mr-1.5 text-madder-400">4.</span>
-                Data Security
+                Security
               </h2>
               <p className="mt-2.5 text-slate-300">
-                We implement appropriate technical and organizational security measures—including
-                HTTPS/TLS encryption, strict Cloud Firestore owner-only access rules, and PCI-DSS
-                compliant payment handling via Stripe—to protect your information from unauthorized
-                access, alteration, disclosure, or destruction.
+                Protected with HTTPS/TLS encryption, Firestore owner-only access rules, and Stripe payment security.
               </p>
             </section>
 
@@ -164,40 +144,30 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
                 <span className="mr-1.5 text-madder-400">5.</span>
                 Your Rights
               </h2>
-              <p className="mt-2.5 text-slate-300">You have the right to:</p>
               <ul className="mt-3 space-y-2 text-slate-300">
                 <li className="flex items-start gap-3">
                   <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-madder-400" />
-                  <span>Access and update the personal data we hold about you in Profile &amp; Stats</span>
+                  <span>View and edit your profile data</span>
                 </li>
                 <li className="flex items-start gap-3">
                   <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-madder-400" />
-                  <span>
-                    Request corrections or deletion of your watch history, library bookmarks, or
-                    account data
-                  </span>
+                  <span>Request deletion of history, library, or account data</span>
                 </li>
                 <li className="flex items-start gap-3">
                   <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-madder-400" />
-                  <span>Opt out of non-essential communications at any time</span>
+                  <span>Opt out of non-essential messages</span>
                 </li>
               </ul>
-              <p className="mt-3 text-slate-300">
-                To exercise these rights, please contact us through our support channels below.
-              </p>
             </section>
 
             {/* 6. Cookies and Tracking */}
             <section className="py-6 sm:py-7">
               <h2 className="font-display text-lg font-bold text-white sm:text-xl">
                 <span className="mr-1.5 text-madder-400">6.</span>
-                Cookies and Tracking
+                Cookies &amp; Local Storage
               </h2>
               <p className="mt-2.5 text-slate-300">
-                We use cookies, browser local storage, and IndexedDB to enhance your browsing
-                experience, remember your authentication session, preserve your video player caption
-                and quality settings, and support offline episode caching. You can manage your
-                cookie and site storage preferences in your browser settings.
+                Used to keep you signed in, save player settings, and store offline downloads on your device.
               </p>
             </section>
 
@@ -205,11 +175,10 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
             <section className="py-6 sm:py-7">
               <h2 className="font-display text-lg font-bold text-white sm:text-xl">
                 <span className="mr-1.5 text-madder-400">7.</span>
-                Changes to This Policy
+                Updates
               </h2>
               <p className="mt-2.5 text-slate-300">
-                We may update this Privacy Policy from time to time. Any changes will be posted on
-                this page with an updated revision date.
+                Policy updates are posted here with a revised date.
               </p>
             </section>
 
@@ -217,12 +186,9 @@ export function PrivacyPolicyPage({ onNavigate }: PrivacyPolicyPageProps) {
             <section className="py-6 sm:py-7">
               <h2 className="font-display text-lg font-bold text-white sm:text-xl">
                 <span className="mr-1.5 text-madder-400">8.</span>
-                Contact Us
+                Contact
               </h2>
-              <p className="mt-2 text-slate-300">
-                If you have any questions or concerns about this Privacy Policy, please contact us
-                at:
-              </p>
+              <p className="mt-2 text-slate-300">Questions? Email us:</p>
               <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2">
                 <a
                   href="mailto:support@sora-stream.app"

@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useLibrary } from '../context/LibraryContext';
+import { useNovel } from '../context/NovelContext';
 import type { Anime } from '../types/anime';
+import type { LightNovel } from '../types/novel';
 import {
   buildHomeAllVideosList,
   getCatalogByDiscoverTab,
@@ -23,6 +25,71 @@ interface HomePageProps {
   onNavigate: (path: string) => void;
 }
 
+function NovelRailCard({
+  novel,
+  onOpen,
+}: {
+  novel: LightNovel;
+  onOpen: (novel: LightNovel) => void;
+}) {
+  const [imgError, setImgError] = useState(false);
+  const briefGenres = novel.genres.slice(0, 2).join(', ');
+  const subLabel =
+    novel.volumesCount > 0
+      ? `${novel.volumesCount} ${novel.volumesCount === 1 ? 'Vol' : 'Vols'}${briefGenres ? ` · ${briefGenres}` : ''}`
+      : `${novel.releaseYear}${briefGenres ? ` · ${briefGenres}` : ''}`;
+
+  return (
+    <article className="group flex flex-col shrink-0 w-[calc((100%-1rem)/3)] min-w-[92px] sm:w-[152px] lg:w-[172px]">
+      <div className="relative aspect-[3/4] w-full rounded-lg overflow-hidden bg-white/[0.03] border border-white/[0.04] transition-all duration-200 lg:group-hover:-translate-y-0.5 lg:group-hover:border-white/[0.14]">
+        {!imgError && novel.coverUrl ? (
+          <img
+            src={novel.coverUrl}
+            alt={novel.title}
+            referrerPolicy="no-referrer"
+            onError={() => setImgError(true)}
+            className="w-full h-full object-cover transition-transform duration-300 lg:group-hover:scale-[1.04]"
+          />
+        ) : (
+          <div className="w-full h-full bg-white/[0.04] flex flex-col items-center justify-center p-3 text-center">
+            <span className="font-display text-xs sm:text-sm font-semibold text-[#E5E7EB]">
+              {novel.title}
+            </span>
+          </div>
+        )}
+        <button
+          type="button"
+          aria-label={`Read ${novel.title}`}
+          onClick={() => onOpen(novel)}
+          className="absolute inset-0 w-full h-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-madder-500"
+        />
+        <div className="pointer-events-none absolute top-1.5 inset-x-1.5 sm:top-2.5 sm:inset-x-2.5 flex items-start justify-between gap-1 z-10">
+          <span
+            className={`p-0 bg-transparent border-0 text-[8.5px] sm:text-[10px] font-bold tracking-wider uppercase truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] ${
+              novel.status === 'Ongoing' ? 'text-madder-400' : 'text-slate-100'
+            }`}
+          >
+            {novel.status}
+          </span>
+        </div>
+      </div>
+
+      <div className="pt-1.5 sm:pt-2.5 space-y-0.5 sm:space-y-1">
+        <button
+          type="button"
+          onClick={() => onOpen(novel)}
+          className="text-left w-full font-display text-xs sm:text-[14px] font-semibold text-[#F2FAF6] hover:text-madder-300 transition-colors line-clamp-1 cursor-pointer"
+        >
+          {novel.title}
+        </button>
+        <p className="text-[10px] sm:text-xs text-[#98B5A8] font-mono tabular-nums truncate">
+          {subLabel}
+        </p>
+      </div>
+    </article>
+  );
+}
+
 export function HomePage({ onNavigate }: HomePageProps) {
   const {
     catalog,
@@ -34,6 +101,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
     fetchOrGetAnimeBySlug,
     cacheExternalAnime,
   } = useLibrary();
+  const { novelCatalog } = useNovel();
 
   const [liveDiscoverPage, setLiveDiscoverPage] = useState(1);
   const [liveDiscoverVideos, setLiveDiscoverVideos] = useState<Anime[]>([]);
@@ -136,7 +204,6 @@ export function HomePage({ onNavigate }: HomePageProps) {
   const recentlyAdded = useMemo(() => getCatalogByDiscoverTab(catalog, 'latest'), [catalog]);
   const topRatedAnime = useMemo(() => getCatalogByDiscoverTab(catalog, 'top_rated'), [catalog]);
   const mostWatchedAnime = useMemo(() => getCatalogByDiscoverTab(catalog, 'most_watched'), [catalog]);
-  const animeMovies = useMemo(() => getCatalogByDiscoverTab(catalog, 'movies'), [catalog]);
   const animeSeries = useMemo(() => getCatalogByDiscoverTab(catalog, 'series'), [catalog]);
   const currentlyAiring = useMemo(
     () => catalog.filter((a) => a.airingStatus === 'Currently Airing'),
@@ -152,18 +219,18 @@ export function HomePage({ onNavigate }: HomePageProps) {
   );
 
   return (
-    <main className="min-h-screen bg-[#050706] overflow-x-clip">
+    <main className="min-h-screen bg-transparent overflow-x-clip">
       <HeroBanner
         featured={heroFeaturedAnime}
         onWatch={handleOpenDetails}
         onDetails={handleOpenDetails}
       />
 
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 space-y-4 sm:space-y-7 pt-3 sm:pt-5 pb-20 lg:pb-10">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 space-y-4 sm:space-y-6 pt-3 sm:pt-4 pb-18 lg:pb-10">
 
         {/* 1. Trending Anime */}
         <HorizontalRail
-          title="Trending Anime"
+          title="Trending"
           items={trendingAnime}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
@@ -173,7 +240,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
         {/* 2. Popular Anime */}
         <HorizontalRail
-          title="Popular Anime"
+          title="Popular"
           items={popularAnime}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
@@ -183,7 +250,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
         {/* 3. Recently Added */}
         <HorizontalRail
-          title="Recently Added"
+          title="Latest"
           items={recentlyAdded}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
@@ -201,7 +268,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
         {/* 5. Recommended For You (Personalized from Watch History & Watchlist) */}
         <HorizontalRail
-          title="Recommended For You"
+          title="Recommended"
           items={personalizedRecs.items}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
@@ -211,7 +278,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
         {/* 6. Top Rated Anime */}
         <HorizontalRail
-          title="Top Rated Anime"
+          title="Top Rated"
           items={topRatedAnime}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
@@ -231,7 +298,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
         {/* 8. Currently Airing */}
         <HorizontalRail
-          title="Currently Airing"
+          title="Airing"
           items={currentlyAiring}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
@@ -241,7 +308,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
         {/* 9. Completed Anime */}
         <HorizontalRail
-          title="Completed Anime"
+          title="Completed"
           items={completedAnime}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
@@ -251,7 +318,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
         {/* 10. Anime Series */}
         <HorizontalRail
-          title="Anime Series"
+          title="Series"
           items={animeSeries}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
@@ -259,15 +326,34 @@ export function HomePage({ onNavigate }: HomePageProps) {
           homepageMode
         />
 
-        {/* 11. Anime Movies */}
-        <HorizontalRail
-          title="Anime Movies"
-          items={animeMovies}
-          onOpenDetails={handleOpenDetails}
-          onQuickPlay={handleQuickPlay}
-          onViewAll={() => onNavigate('/movies')}
-          homepageMode
-        />
+        {/* 11. Light Novels */}
+        {novelCatalog.length > 0 && (
+          <section className="space-y-2">
+            <div className="flex items-end justify-between gap-4">
+              <div className="min-w-0">
+                <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-[#F2FAF6] truncate">
+                  Novels
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('/novels')}
+                className="text-xs sm:text-sm font-medium text-[#98B5A8] hover:text-madder-400 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              >
+                View All
+              </button>
+            </div>
+            <div className="flex items-start gap-2 sm:gap-3 overflow-x-auto scrollbar-hide pb-1">
+              {novelCatalog.map((novel) => (
+                <NovelRailCard
+                  key={novel.id}
+                  novel={novel}
+                  onOpen={(n) => onNavigate(`/novel/${n.slug}`)}
+                />
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* 12. Most Watched */}
         <HorizontalRail
@@ -281,7 +367,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
         {/* 13. Action Anime */}
         <HorizontalRail
-          title="Action Anime"
+          title="Action"
           items={byGenres(['Action'])}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
@@ -291,7 +377,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
         {/* 14. Romance Anime */}
         <HorizontalRail
-          title="Romance Anime"
+          title="Romance"
           items={byGenres(['Romance'])}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
@@ -301,7 +387,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
         {/* 15. Adventure Anime */}
         <HorizontalRail
-          title="Adventure Anime"
+          title="Adventure"
           items={byGenres(['Adventure'])}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
@@ -311,7 +397,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
         {/* 16. Fantasy Anime */}
         <HorizontalRail
-          title="Fantasy Anime"
+          title="Fantasy"
           items={byGenres(['Fantasy', 'Supernatural'])}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
@@ -321,7 +407,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
         {/* 17. Comedy Anime */}
         <HorizontalRail
-          title="Comedy Anime"
+          title="Comedy"
           items={byGenres(['Comedy'])}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
@@ -331,7 +417,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
         {/* 18. Thriller and Mystery */}
         <HorizontalRail
-          title="Thriller and Mystery"
+          title="Mystery & Thriller"
           items={byGenres(['Thriller', 'Mystery'])}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
@@ -341,7 +427,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
         {/* 19. Classic Anime */}
         <HorizontalRail
-          title="Classic Anime"
+          title="Classics"
           items={classicAnime}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
@@ -361,7 +447,7 @@ export function HomePage({ onNavigate }: HomePageProps) {
 
         {/* 21. English Dubbed Anime */}
         <HorizontalRail
-          title="English Dubbed Anime"
+          title="Dubbed"
           items={dubbedAnime}
           onOpenDetails={handleOpenDetails}
           onQuickPlay={handleQuickPlay}
@@ -373,13 +459,13 @@ export function HomePage({ onNavigate }: HomePageProps) {
         {allVideos.length > 0 && (
           <section
             aria-label="All Videos"
-            className="pt-3 sm:pt-4 border-t border-emerald-400/15 space-y-3 sm:space-y-4"
+            className="pt-4 sm:pt-5 border-t border-white/[0.08] space-y-3"
           >
             <div className="flex items-end justify-between gap-4">
               <div className="min-w-0">
-                <h2 className="font-display text-lg sm:text-2xl font-semibold tracking-tight text-white truncate">
+                <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-[#F2FAF6] truncate">
                   All Videos{' '}
-                  <span className="text-xs sm:text-sm font-mono font-normal text-slate-400 ml-1">
+                  <span className="text-xs sm:text-sm font-mono font-normal text-[#98B5A8] tabular-nums ml-1">
                     ({allVideos.length})
                   </span>
                 </h2>
@@ -388,13 +474,13 @@ export function HomePage({ onNavigate }: HomePageProps) {
               <button
                 type="button"
                 onClick={() => onNavigate('/discover')}
-                className="text-xs sm:text-sm font-medium text-madder-400 hover:text-madder-300 whitespace-nowrap shrink-0 cursor-pointer"
+                className="text-xs sm:text-sm font-medium text-[#98B5A8] hover:text-madder-400 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
               >
                 View All
               </button>
             </div>
 
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2 sm:gap-3.5">
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 sm:gap-4">
               {allVideos.map((anime) => (
                 <AnimePosterCard
                   key={anime.id}
@@ -407,17 +493,17 @@ export function HomePage({ onNavigate }: HomePageProps) {
             </div>
 
             {hasMoreLiveVideos && (
-              <div className="flex justify-center pt-2">
+              <div className="flex justify-center pt-3">
                 <button
                   type="button"
                   disabled={loadingLiveVideos}
                   onClick={() => setLiveDiscoverPage((p) => p + 1)}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#121B16] hover:bg-emerald-500/15 border border-emerald-400/25 hover:border-emerald-400/50 text-xs sm:text-sm font-semibold text-white disabled:opacity-50 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0B1C16] hover:bg-[#0F261E] border border-white/[0.1] hover:border-white/[0.22] text-xs sm:text-sm font-semibold text-[#F2FAF6] disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   {loadingLiveVideos && (
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-madder-400" />
                   )}
-                  <span>{loadingLiveVideos ? 'Loading more...' : 'Load More Videos'}</span>
+                  <span>{loadingLiveVideos ? 'Loading...' : 'Load More Videos'}</span>
                 </button>
               </div>
             )}

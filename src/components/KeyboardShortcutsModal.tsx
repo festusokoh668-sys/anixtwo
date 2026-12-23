@@ -49,61 +49,61 @@ export function KeyboardShortcutsModal({
   if (!open) return null;
 
   const navigationShortcuts: ShortcutItem[] = [
-    { keys: ['H', 'or', 'F1'], description: 'Open Help & About Sora Two' },
-    { keys: ['?'], description: 'Open Keyboard Shortcuts cheatsheet' },
-    { keys: ['/'], description: 'Focus quick search bar' },
-    { keys: ['Esc'], description: 'Close active overlays, modals, and search' },
-    { keys: ['G', 'H'], description: 'Jump to Home' },
-    { keys: ['G', 'A'], description: 'Jump to Anime catalogue' },
-    { keys: ['G', 'M'], description: 'Jump to Manga library' },
-    { keys: ['G', 'D'], description: 'Jump to Discover catalogue' },
-    { keys: ['G', 'L'], description: 'Jump to My List & History' },
+    { keys: ['H', 'or', 'F1'], description: 'Help & About' },
+    { keys: ['?'], description: 'Shortcuts' },
+    { keys: ['/'], description: 'Search' },
+    { keys: ['Esc'], description: 'Close overlay' },
+    { keys: ['G', 'H'], description: 'Home' },
+    { keys: ['G', 'A'], description: 'Series' },
+    { keys: ['G', 'M'], description: 'Manga' },
+    { keys: ['G', 'D'], description: 'Series' },
+    { keys: ['G', 'L'], description: 'Watchlist' },
   ];
 
   const playerShortcuts: ShortcutItem[] = [
-    { keys: ['Space', 'or', 'K'], description: 'Toggle video playback (Play / Pause)' },
-    { keys: ['←', 'or', 'J'], description: 'Rewind 10 seconds (repeat to accumulate)' },
-    { keys: ['→', 'or', 'L'], description: 'Skip forward 10 seconds (repeat to accumulate)' },
-    { keys: ['↑', '/', '↓'], description: 'Increase / decrease volume by 5%' },
-    { keys: ['M'], description: 'Toggle audio mute' },
-    { keys: ['F'], description: 'Toggle player fullscreen' },
-    { keys: ['C'], description: 'Toggle subtitles / captions on or off' },
-    { keys: ['<', '/', '>'], description: 'Decrease / increase playback speed' },
-    { keys: ['0', '–', '9'], description: 'Jump to 0%–90% of the episode (Home restarts)' },
-    { keys: ['Shift', 'N'], description: 'Play next episode' },
-    { keys: ['Shift', 'P'], description: 'Play previous episode' },
-    { keys: ['S'], description: 'Skip Intro or Skip Outro when shown' },
-    { keys: ['A'], description: 'Switch Japanese Sub / English Dub' },
-    { keys: ['P'], description: 'Toggle Picture-in-Picture window' },
-    { keys: ['Hold'], description: 'Press & hold player for temporary 2x speed' },
+    { keys: ['Space', 'or', 'K'], description: 'Play / Pause' },
+    { keys: ['←', 'or', 'J'], description: 'Back 10s' },
+    { keys: ['→', 'or', 'L'], description: 'Forward 10s' },
+    { keys: ['↑', '/', '↓'], description: 'Volume ±5%' },
+    { keys: ['M'], description: 'Mute' },
+    { keys: ['F'], description: 'Fullscreen' },
+    { keys: ['C'], description: 'Captions' },
+    { keys: ['<', '/', '>'], description: 'Playback speed' },
+    { keys: ['0', '–', '9'], description: 'Seek 0%–90%' },
+    { keys: ['Shift', 'N'], description: 'Next episode' },
+    { keys: ['Shift', 'P'], description: 'Previous episode' },
+    { keys: ['S'], description: 'Skip Intro / Outro' },
+    { keys: ['A'], description: 'Sub / Dub' },
+    { keys: ['P'], description: 'Picture-in-Picture' },
+    { keys: ['Hold'], description: 'Hold for 2x speed' },
   ];
 
   const readerShortcuts: ShortcutItem[] = [
-    { keys: ['←', '→', 'or', 'J', 'L'], description: 'Turn page forward / back (RTL & LTR aware)' },
-    { keys: ['Space'], description: 'Advance to next page or smooth scroll strip' },
-    { keys: ['F'], description: 'Toggle immersive reader fullscreen' },
+    { keys: ['←', '→', 'or', 'J', 'L'], description: 'Next / previous page' },
+    { keys: ['Space'], description: 'Next page / scroll' },
+    { keys: ['F'], description: 'Fullscreen' },
   ];
 
   const appHighlights = [
     {
       icon: Film,
-      title: 'Adaptive Anime Streaming',
-      body: 'Stream series and films in 1080p–240p with instant Japanese Sub & English Dub switching, accurate intro/outro skip markers, and automatic next-episode playback.',
+      title: 'Adaptive Streaming',
+      body: '1080p–240p playback with Sub/Dub switching and intro skip.',
     },
     {
       icon: Subtitles,
-      title: 'Customizable Captions & Controls',
-      body: 'Personalize subtitle size, color, and backdrop, control speed from 0.5x to 2x, hold to 2x speed, or navigate smoothly with keyboard shortcuts.',
+      title: 'Captions & Speed',
+      body: 'Custom subtitles, 0.5x–2x speed, and keyboard shortcuts.',
     },
     {
       icon: Download,
-      title: 'Offline Library & Background Saves',
-      body: 'Download anime episodes and manga chapters straight to your device so you can keep downloading in the background and watch anytime without internet.',
+      title: 'Offline Library',
+      body: 'Save episodes, manga, and novels for offline viewing.',
     },
     {
       icon: Users,
-      title: 'Watch Parties & Cross-Device Sync',
-      body: 'Create synced Watch Party rooms with friends, track Continue Watching progress, and organize your personal Watchlist across devices.',
+      title: 'Watch Parties',
+      body: 'Synced rooms with friends and cross-device progress.',
     },
   ];
 
@@ -118,15 +118,15 @@ export function KeyboardShortcutsModal({
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl bg-[#0A0F0D] border border-emerald-400/20 shadow-2xl p-6 sm:p-8 space-y-6 text-slate-100"
+        className="relative w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl bg-[#0B1C16] border border-white/[0.08] shadow-2xl p-6 sm:p-8 space-y-6 text-slate-100"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header + Tab Switcher */}
-        <div className="space-y-4 pb-4 border-b border-emerald-400/20">
+        <div className="space-y-4 pb-4 border-b border-white/[0.08]">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               {isAbout ? (
-                <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-400/25 flex items-center justify-center">
+                <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-white/[0.1] flex items-center justify-center">
                   <BrandLogo size={26} />
                 </div>
               ) : (
@@ -140,15 +140,15 @@ export function KeyboardShortcutsModal({
                 </h2>
                 <p className="text-xs text-slate-400">
                   {isAbout
-                    ? 'Anime, manga & light novels — built for fast, focused watching'
-                    : 'Streaming, manga reader & quick navigation controls'}
+                    ? 'Anime, manga & light novels'
+                    : 'Player, reader & navigation'}
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 rounded-lg bg-[#121B16]/75 hover:bg-white/10 border border-emerald-400/20 flex items-center justify-center text-slate-300 hover:text-white transition-colors cursor-pointer"
+              className="w-9 h-9 rounded-lg bg-[#0F261E]/75 hover:bg-white/10 border border-white/[0.08] flex items-center justify-center text-slate-300 hover:text-white transition-colors cursor-pointer"
               aria-label="Close help dialog"
             >
               <X className="w-4 h-4" />
@@ -189,13 +189,13 @@ export function KeyboardShortcutsModal({
 
         {isAbout ? (
           <div className="space-y-5">
-            <div className="rounded-xl bg-[#101814] border border-emerald-400/15 p-4 sm:p-5 space-y-2">
+            <div className="rounded-xl bg-[#101814] border border-white/[0.08] p-4 sm:p-5 space-y-2">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-emerald-400">
                 <Sparkles className="w-4 h-4" />
                 <span>Welcome to Sora Two</span>
               </div>
               <p className="text-sm text-slate-200 leading-relaxed">
-                Sora Two is an all-in-one anime streaming house, manga reader, and light novel library designed for smooth playback across laptops, phones, and offline viewing.
+                Anime streaming, manga reader, and light novel library built for fast online and offline playback.
               </p>
             </div>
 
@@ -219,11 +219,11 @@ export function KeyboardShortcutsModal({
 
             <div className="rounded-xl bg-[#0F1613] border border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-0.5">
-                <p className="text-xs font-semibold text-white">Quick Help Tip</p>
+                <p className="text-xs font-semibold text-white">Shortcuts</p>
                 <p className="text-xs text-slate-400">
-                  Press <kbd className="font-mono text-emerald-300">H</kbd> or{' '}
-                  <kbd className="font-mono text-emerald-300">F1</kbd> anytime for About Sora Two, or{' '}
-                  <kbd className="font-mono text-madder-300">?</kbd> to view all player and reader shortcuts.
+                  <kbd className="font-mono text-emerald-300">H</kbd> /{' '}
+                  <kbd className="font-mono text-emerald-300">F1</kbd> About ·{' '}
+                  <kbd className="font-mono text-madder-300">?</kbd> Shortcuts
                 </p>
               </div>
               <button
@@ -231,7 +231,7 @@ export function KeyboardShortcutsModal({
                 onClick={() => onTabChange?.('shortcuts')}
                 className="shrink-0 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white transition-colors cursor-pointer"
               >
-                View Shortcuts
+                Shortcuts
               </button>
             </div>
           </div>
@@ -241,7 +241,7 @@ export function KeyboardShortcutsModal({
             <div>
               <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-madder-400 mb-3">
                 <Navigation className="w-4 h-4" />
-                <span>Global Navigation &amp; Help</span>
+                <span>Navigation</span>
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {navigationShortcuts.map((item, idx) => (
@@ -272,7 +272,7 @@ export function KeyboardShortcutsModal({
             <div>
               <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-400 mb-3">
                 <Film className="w-4 h-4" />
-                <span>Anime Video Playback</span>
+                <span>Video Player</span>
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {playerShortcuts.map((item, idx) => (
@@ -303,7 +303,7 @@ export function KeyboardShortcutsModal({
             <div>
               <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-madder-400 mb-3">
                 <BookOpen className="w-4 h-4" />
-                <span>Manga Reader Controls</span>
+                <span>Manga Reader</span>
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {readerShortcuts.map((item, idx) => (
@@ -332,12 +332,8 @@ export function KeyboardShortcutsModal({
           </div>
         )}
 
-        <div className="pt-3 border-t border-emerald-400/20 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
-          <span>
-            {isAbout
-              ? 'Shortcuts pause automatically while typing inside search or comment boxes.'
-              : 'Shortcuts are automatically paused while typing inside inputs.'}
-          </span>
+        <div className="pt-3 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
+          <span>Disabled while typing.</span>
           <div className="flex items-center gap-4">
             {isAbout && onNavigate && (
               <button

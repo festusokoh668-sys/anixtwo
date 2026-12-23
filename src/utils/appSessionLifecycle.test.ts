@@ -5,7 +5,7 @@ import {
   shouldSkipWaitingOnSwInstall,
 } from './appSessionLifecycle.ts';
 
-test('shouldShowEntranceIntro shows intro only on fresh session without autostart=1', () => {
+test('shouldShowEntranceIntro shows intro on entry/reload unless autostart=1', () => {
   assert.equal(
     shouldShowEntranceIntro({ search: '', sessionSeen: null }),
     true
@@ -15,11 +15,11 @@ test('shouldShowEntranceIntro shows intro only on fresh session without autostar
     true
   );
   assert.equal(
-    shouldShowEntranceIntro({ search: '?autostart=1', sessionSeen: null }),
-    false
+    shouldShowEntranceIntro({ search: '', sessionSeen: '1' }),
+    true
   );
   assert.equal(
-    shouldShowEntranceIntro({ search: '', sessionSeen: '1' }),
+    shouldShowEntranceIntro({ search: '?autostart=1', sessionSeen: null }),
     false
   );
 });
