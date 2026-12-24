@@ -5,8 +5,20 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
+declare global {
+  interface Window {
+    __soraDeferredInstallPrompt?: BeforeInstallPromptEvent | null;
+    __soraAppInstalled?: boolean;
+  }
+}
+
+function getEarlyCapturedPrompt(): BeforeInstallPromptEvent | null {
+  if (typeof window === 'undefined') return null;
+  return window.__soraDeferredInstallPrompt || null;
+}
+
 // Capture beforeinstallprompt early at module evaluation time so slow mobile renders never miss it
-let capturedDeferredPrompt: BeforeInstallPromptEvent | null = null;
+let capturedDeferredPrompt: BeforeInstallPromptEvent | null = getEarlyCapturedPrompt();
 let listenersInitialized = false;
 const promptSubscribers = new Set<(evt: BeforeInstallPromptEvent | null) => void>();
 const installedSubscribers = new Set<() => void>();
@@ -15,15 +27,33 @@ export function initPWAInstallListener(): void {
   if (typeof window === 'undefined' || listenersInitialized) return;
   listenersInitialized = true;
 
+  if (!capturedDeferredPrompt && window.__soraDeferredInstallPrompt) {
+    capturedDeferredPrompt = window.__soraDeferredInstallPrompt;
+  }
+
   window.addEventListener('beforeinstallprompt', (e: Event) => {
     e.preventDefault();
-    capturedDeferredPrompt = e as BeforeInstallPromptEvent;
+    const promptEvt = e as BeforeInstallPromptEvent;
+    window.__soraDeferredInstallPrompt = promptEvt;
+    capturedDeferredPrompt = promptEvt;
     for (const cb of promptSubscribers) {
       cb(capturedDeferredPrompt);
     }
   });
 
-  window.addEventListener('appinstalled', () => {
+  window.addEventListener('sora:beforeinstallprompt', () => {
+    const early = getEarlyCapturedPrompt();
+    if (early && early !== capturedDeferredPrompt) {
+      capturedDeferredPrompt = early;
+      for (const cb of promptSubscribers) {
+        cb(capturedDeferredPrompt);
+      }
+    }
+  });
+
+  const handleInstalled = () => {
+    window.__soraDeferredInstallPrompt = null;
+    window.__soraAppInstalled = true;
     capturedDeferredPrompt = null;
     for (const cb of promptSubscribers) {
       cb(null);
@@ -31,7 +61,10 @@ export function initPWAInstallListener(): void {
     for (const cb of installedSubscribers) {
       cb();
     }
-  });
+  };
+
+  window.addEventListener('appinstalled', handleInstalled);
+  window.addEventListener('sora:appinstalled', handleInstalled);
 }
 
 if (typeof window !== 'undefined') {
@@ -43,7 +76,8 @@ function detectStandaloneMode(): boolean {
   return (
     window.matchMedia('(display-mode: standalone)').matches ||
     window.matchMedia('(display-mode: fullscreen)').matches ||
-    (window.navigator as unknown as { standalone?: boolean }).standalone === true
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
+    window.__soraAppInstalled === true
   );
 }
 
@@ -66,7 +100,7 @@ function detectInAppBrowser(): boolean {
 
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
-    () => capturedDeferredPrompt
+    () => capturedDeferredPrompt || getEarlyCapturedPrompt()
   );
   const [isInstalled, setIsInstalled] = useState<boolean>(() => detectStandaloneMode());
   const [installAcceptedPending, setInstallAcceptedPending] = useState<boolean>(false);
@@ -77,8 +111,10 @@ export function usePWAInstall() {
   useEffect(() => {
     initPWAInstallListener();
     setIsInstalled(detectStandaloneMode());
-    if (capturedDeferredPrompt) {
-      setDeferredPrompt(capturedDeferredPrompt);
+    const initialPrompt = capturedDeferredPrompt || getEarlyCapturedPrompt();
+    if (initialPrompt) {
+      capturedDeferredPrompt = initialPrompt;
+      setDeferredPrompt(initialPrompt);
     }
 
     const mediaQuery = window.matchMedia('(display-mode: standalone)');
@@ -102,32 +138,36 @@ export function usePWAInstall() {
 
     promptSubscribers.add(onPromptChange);
     installedSubscribers.add(onAppInstalled);
-    mediaQuery.addEventListener?.('change', handleDisplayModeChange);
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', handleDisplayModeChange);
+    }
 
     return () => {
       promptSubscribers.delete(onPromptChange);
       installedSubscribers.delete(onAppInstalled);
-      mediaQuery.removeEventListener?.('change', handleDisplayModeChange);
+      if (typeof mediaQuery.removeEventListener === 'function') {
+        mediaQuery.removeEventListener('change', handleDisplayModeChange);
+      }
     };
   }, []);
 
   const install = useCallback(async (): Promise<boolean> => {
-    const activePrompt = deferredPrompt || capturedDeferredPrompt;
+    const activePrompt = deferredPrompt || capturedDeferredPrompt || getEarlyCapturedPrompt();
     if (!activePrompt) return false;
     try {
       await activePrompt.prompt();
       const { outcome } = await activePrompt.userChoice;
       capturedDeferredPrompt = null;
+      window.__soraDeferredInstallPrompt = null;
       setDeferredPrompt(null);
       if (outcome === 'accepted') {
-        // Wait for real appinstalled / standalone confirmation instead of claiming installed immediately
-        // (crucial on Android phones where WebAPK minting or launcher shortcut permissions can block the icon)
         setInstallAcceptedPending(true);
         return true;
       }
       return false;
     } catch {
       capturedDeferredPrompt = null;
+      window.__soraDeferredInstallPrompt = null;
       setDeferredPrompt(null);
       return false;
     }
@@ -138,7 +178,7 @@ export function usePWAInstall() {
   }, []);
 
   return {
-    isInstallable: Boolean(deferredPrompt || capturedDeferredPrompt),
+    isInstallable: Boolean(deferredPrompt || capturedDeferredPrompt || getEarlyCapturedPrompt()),
     isInstalled,
     installAcceptedPending,
     clearInstallPending,

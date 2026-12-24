@@ -11,10 +11,12 @@ import type {
   SortOption,
 } from '../types/anime';
 import {
+  appendUnseenPreservingPrefix,
   mapAniListMediaToAnime,
   mergeAnimeSearchResults,
   type AniListMediaResult,
 } from '../utils/anilistMapper';
+import { pickNonAiImageUrl } from '../utils/animeImageLogic';
 import { searchAniListWithFallback } from '../utils/anilistClientCache';
 import {
   DEFAULT_BROWSE_FILTERS,
@@ -116,6 +118,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
     }));
     setPage(1);
     setAnilistPage(1);
+    setLiveAniListItems([]);
   }, [mode, initialSearch]);
 
   // Fetch live AniList discovery / filtered results when querying or browsing categories/genres
@@ -280,17 +283,24 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
     [catalog, filters.query, liveAniListItems]
   );
 
+  const browseFilterSignature = `${filters.query.trim().toLowerCase()}|${filters.genre}|${filters.type}|${filters.airingStatus}|${filters.audioFilter}|${filters.year}|${filters.minRating}|${filters.sortBy}|${filters.categoryTab || 'all'}`;
+  const lockedBrowseRef = useRef<{ sig: string; items: Anime[] }>({ sig: '', items: [] });
+
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
-  const paginated = useMemo(
-    () => filtered.slice(0, safePage * PAGE_SIZE),
-    [filtered, safePage]
-  );
+  const paginated = useMemo(() => {
+    const prevPrefix =
+      lockedBrowseRef.current.sig === browseFilterSignature ? lockedBrowseRef.current.items : [];
+    const next = appendUnseenPreservingPrefix(prevPrefix, filtered, safePage * PAGE_SIZE);
+    lockedBrowseRef.current = { sig: browseFilterSignature, items: next };
+    return next;
+  }, [filtered, safePage, browseFilterSignature]);
 
   const updateFilter = <K extends keyof BrowseFilters>(key: K, value: BrowseFilters[K]) => {
     setFilters((prev) => ({ ...prev, [key]: value }));
     setPage(1);
     setAnilistPage(1);
+    setLiveAniListItems([]);
   };
 
   const genreFilters = useMemo(
@@ -311,6 +321,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
     }));
     setPage(1);
     setAnilistPage(1);
+    setLiveAniListItems([]);
   };
 
   const handleCategoryTabClick = (tabId: DiscoverCategoryTab) => {
@@ -321,6 +332,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
     }));
     setPage(1);
     setAnilistPage(1);
+    setLiveAniListItems([]);
   };
 
   const handleClearFilters = () => {
@@ -331,6 +343,7 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
     });
     setPage(1);
     setAnilistPage(1);
+    setLiveAniListItems([]);
   };
 
   const handleOpenDetails = (anime: Anime) => {
@@ -435,13 +448,14 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <img
-                        src={item.posterImage || item.fallbackPosterImage || ''}
+                        src={pickNonAiImageUrl(item.posterImage, item.fallbackPosterImage)}
                         alt={item.title}
                         referrerPolicy="no-referrer"
                         onError={(e) => {
                           const img = e.currentTarget;
-                          if (item.fallbackPosterImage && img.src !== item.fallbackPosterImage) {
-                            img.src = item.fallbackPosterImage;
+                          const fb = pickNonAiImageUrl(item.fallbackPosterImage);
+                          if (fb && img.src !== fb) {
+                            img.src = fb;
                           } else {
                             img.style.display = 'none';
                           }
@@ -580,13 +594,14 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
                 className="flex flex-col sm:flex-row items-start sm:items-center gap-3.5 py-3"
               >
                 <img
-                  src={anime.posterImage || anime.fallbackPosterImage || ''}
+                  src={pickNonAiImageUrl(anime.posterImage, anime.fallbackPosterImage)}
                   alt={anime.title}
                   referrerPolicy="no-referrer"
                   onError={(e) => {
                     const img = e.currentTarget;
-                    if (anime.fallbackPosterImage && img.src !== anime.fallbackPosterImage) {
-                      img.src = anime.fallbackPosterImage;
+                    const fb = pickNonAiImageUrl(anime.fallbackPosterImage);
+                    if (fb && img.src !== fb) {
+                      img.src = fb;
                     } else {
                       img.style.visibility = 'hidden';
                     }
@@ -633,31 +648,24 @@ export function BrowsePage({ mode = 'discover', initialSearch = '', onNavigate }
         )}
 
         {/* Continuous Load More Videos Footer */}
-        {filtered.length > 0 && (
-          <div className="space-y-4 pt-2">
-            <p className="text-center text-xs font-mono text-slate-400 tabular-nums">
-              {paginated.length} of {filtered.length}
-            </p>
-            {(paginated.length < filtered.length || anilistHasNext) && (
-              <div className="flex justify-center">
-                <button
-                  type="button"
-                  disabled={loadingAniList}
-                  onClick={() => {
-                    if (paginated.length < filtered.length) {
-                      setPage((p) => p + 1);
-                    }
-                    if (anilistHasNext) {
-                      setAnilistPage((p) => p + 1);
-                    }
-                  }}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0B1C16] hover:bg-[#0F261E] border border-white/[0.1] hover:border-white/[0.22] text-xs sm:text-sm font-semibold text-[#F2FAF6] disabled:opacity-50 transition-colors cursor-pointer"
-                >
-                  {loadingAniList && <Loader2 className="w-3.5 h-3.5 animate-spin text-madder-400" />}
-                  <span>{loadingAniList ? 'Loading...' : 'Load More Videos'}</span>
-                </button>
-              </div>
-            )}
+        {filtered.length > 0 && (paginated.length < filtered.length || anilistHasNext) && (
+          <div className="pt-2 flex justify-center">
+            <button
+              type="button"
+              disabled={loadingAniList}
+              onClick={() => {
+                if (paginated.length < filtered.length) {
+                  setPage((p) => p + 1);
+                }
+                if (anilistHasNext) {
+                  setAnilistPage((p) => p + 1);
+                }
+              }}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0B1C16] hover:bg-[#0F261E] border border-white/[0.1] hover:border-white/[0.22] text-xs sm:text-sm font-semibold text-[#F2FAF6] disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              {loadingAniList && <Loader2 className="w-3.5 h-3.5 animate-spin text-madder-400" />}
+              <span>{loadingAniList ? 'Loading...' : 'Load More Videos'}</span>
+            </button>
           </div>
         )}
       </div>

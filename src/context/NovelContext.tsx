@@ -20,7 +20,7 @@ import type {
   ResolvedNovelChaptersResponse,
   ScrapedNovelChapter,
 } from '../lib/novels/types';
-import { INITIAL_NOVEL_CATALOG } from '../data/novelCatalog';
+import { INITIAL_NOVEL_CATALOG, mergeNovelLists } from '../data/novelCatalog';
 import { useAuth } from './AuthContext';
 import { useLibrary } from './LibraryContext';
 
@@ -62,37 +62,13 @@ function safeWriteLocal(key: string, value: unknown) {
   }
 }
 
-function mergeNovelLists(existing: LightNovel[], incoming: LightNovel[]): LightNovel[] {
-  const byKey = new Map<string, LightNovel>();
-  const keyOf = (n: LightNovel) =>
-    n.anilistId ? `al:${n.anilistId}` : `slug:${n.slug.toLowerCase()}`;
-
-  for (const n of existing) {
-    byKey.set(keyOf(n), n);
-  }
-  for (const n of incoming) {
-    const key = keyOf(n);
-    const prev = byKey.get(key);
-    if (prev) {
-      byKey.set(key, {
-        ...n,
-        // Preserve curated friendly slugs and cross-links if present
-        slug: prev.slug.startsWith('anilist-novel-') ? n.slug : prev.slug,
-        linkedAnimeSlug: prev.linkedAnimeSlug || n.linkedAnimeSlug,
-        linkedMangaSlug: prev.linkedMangaSlug || n.linkedMangaSlug,
-        altTitles: Array.from(new Set([...(prev.altTitles || []), ...(n.altTitles || [])])),
-      });
-    } else {
-      byKey.set(key, n);
-    }
-  }
-  return Array.from(byKey.values());
-}
-
 interface NovelContextValue {
   novelCatalog: LightNovel[];
   featuredNovels: LightNovel[];
   loadingCatalog: boolean;
+  hasMoreCatalogNovels: boolean;
+  loadingMoreCatalog: boolean;
+  loadMoreCatalogNovels: () => Promise<void>;
   availableSources: NovelSourceSummary[];
   novelLibrary: Record<string, NovelLibraryEntry>;
   novelProgress: Record<string, NovelReadingProgress>;
@@ -151,6 +127,10 @@ export function NovelProvider({ children }: { children: React.ReactNode }) {
 
   const [novelCatalog, setNovelCatalog] = useState<LightNovel[]>(INITIAL_NOVEL_CATALOG);
   const [loadingCatalog, setLoadingCatalog] = useState<boolean>(false);
+  const [hasMoreCatalogNovels, setHasMoreCatalogNovels] = useState<boolean>(true);
+  const [loadingMoreCatalog, setLoadingMoreCatalog] = useState<boolean>(false);
+  const catalogPageRef = useRef<number>(1);
+  const loadingMoreRef = useRef<boolean>(false);
   const [availableSources, setAvailableSources] = useState<NovelSourceSummary[]>(
     DEFAULT_NOVEL_SOURCES
   );
@@ -189,17 +169,27 @@ export function NovelProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     setLoadingCatalog(true);
-    fetch('/api/novels?sort=popularity&perPage=30')
+    fetch('/api/novels?sort=popularity&page=1&perPage=28')
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { novels?: LightNovel[]; sources?: NovelSourceSummary[] } | null) => {
-        if (cancelled || !data) return;
-        if (Array.isArray(data.sources) && data.sources.length > 0) {
-          setAvailableSources(data.sources);
+      .then(
+        (
+          data: {
+            novels?: LightNovel[];
+            hasNextPage?: boolean;
+            sources?: NovelSourceSummary[];
+          } | null
+        ) => {
+          if (cancelled || !data) return;
+          if (Array.isArray(data.sources) && data.sources.length > 0) {
+            setAvailableSources(data.sources);
+          }
+          if (Array.isArray(data.novels) && data.novels.length > 0) {
+            setNovelCatalog((prev) => mergeNovelLists(prev, data.novels!));
+          }
+          catalogPageRef.current = 1;
+          setHasMoreCatalogNovels(Boolean(data.hasNextPage));
         }
-        if (Array.isArray(data.novels) && data.novels.length > 0) {
-          setNovelCatalog((prev) => mergeNovelLists(prev, data.novels!));
-        }
-      })
+      )
       .catch(() => {
         // Keep initial AniList seeds if offline
       })
@@ -211,6 +201,39 @@ export function NovelProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, []);
+
+  const loadMoreCatalogNovels = useCallback(async () => {
+    if (loadingMoreRef.current || !hasMoreCatalogNovels) return;
+    loadingMoreRef.current = true;
+    setLoadingMoreCatalog(true);
+    const nextPage = catalogPageRef.current + 1;
+    try {
+      const res = await fetch(`/api/novels?sort=popularity&page=${nextPage}&perPage=28`);
+      if (!res.ok) {
+        setHasMoreCatalogNovels(false);
+        return;
+      }
+      const data = (await res.json()) as {
+        novels?: LightNovel[];
+        hasNextPage?: boolean;
+        sources?: NovelSourceSummary[];
+      };
+      if (Array.isArray(data.sources) && data.sources.length > 0) {
+        setAvailableSources(data.sources);
+      }
+      const incoming = Array.isArray(data.novels) ? data.novels : [];
+      if (incoming.length > 0) {
+        setNovelCatalog((prev) => mergeNovelLists(prev, incoming));
+      }
+      catalogPageRef.current = nextPage;
+      setHasMoreCatalogNovels(Boolean(data.hasNextPage) && incoming.length > 0);
+    } catch {
+      // keep current catalog; user can retry
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMoreCatalog(false);
+    }
+  }, [hasMoreCatalogNovels]);
 
   const persistLibrary = useCallback(
     (next: Record<string, NovelLibraryEntry>) => {
@@ -662,6 +685,9 @@ export function NovelProvider({ children }: { children: React.ReactNode }) {
       novelCatalog,
       featuredNovels,
       loadingCatalog,
+      hasMoreCatalogNovels,
+      loadingMoreCatalog,
+      loadMoreCatalogNovels,
       availableSources,
       novelLibrary,
       novelProgress,
@@ -689,6 +715,9 @@ export function NovelProvider({ children }: { children: React.ReactNode }) {
       novelCatalog,
       featuredNovels,
       loadingCatalog,
+      hasMoreCatalogNovels,
+      loadingMoreCatalog,
+      loadMoreCatalogNovels,
       availableSources,
       novelLibrary,
       novelProgress,

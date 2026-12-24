@@ -52,6 +52,7 @@ import {
 } from '../utils/anilistMapper';
 import { fetchAniListJson } from '../utils/anilistClientCache';
 import { buildHeroTrendingSlides, mergeCatalogWithOverrides } from '../utils/catalogLogic';
+import { sanitizeRealImageUrl } from '../utils/animeImageLogic';
 import { CURATED_SEASON_BLUEPRINTS } from '../data/catalogSeasonBlueprints';
 import type { AnimeSeasonsResponse, ResolvedSeasonInfo } from '../utils/animeSeasonsResolver';
 import {
@@ -195,7 +196,34 @@ export function LibraryProvider({ children }: { children: React.ReactNode }) {
   const [cachedExternalAnime, setCachedExternalAnime] = useState<Record<string, Anime>>(() => {
     try {
       const raw = localStorage.getItem(CACHED_ANILIST_ANIME_KEY);
-      if (raw) return JSON.parse(raw) as Record<string, Anime>;
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, Anime>;
+        if (parsed && typeof parsed === 'object') {
+          const cleaned: Record<string, Anime> = {};
+          for (const [key, item] of Object.entries(parsed)) {
+            if (!item || typeof item !== 'object') continue;
+            cleaned[key] = {
+              ...item,
+              coverImage: sanitizeRealImageUrl(item.coverImage),
+              posterImage: sanitizeRealImageUrl(item.posterImage),
+              fallbackCoverImage: sanitizeRealImageUrl(item.fallbackCoverImage) || undefined,
+              fallbackPosterImage: sanitizeRealImageUrl(item.fallbackPosterImage) || undefined,
+              seasons: Array.isArray(item.seasons)
+                ? item.seasons.map((s) => ({
+                    ...s,
+                    episodes: Array.isArray(s.episodes)
+                      ? s.episodes.map((ep) => ({
+                          ...ep,
+                          thumbnail: sanitizeRealImageUrl(ep.thumbnail),
+                        }))
+                      : [],
+                  }))
+                : [],
+            };
+          }
+          return cleaned;
+        }
+      }
     } catch {
       // ignore
     }

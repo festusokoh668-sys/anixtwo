@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useLibrary } from '../context/LibraryContext';
 import { useNovel } from '../context/NovelContext';
@@ -11,10 +11,12 @@ import {
   getPersonalizedRecommendations,
 } from '../utils/catalogLogic';
 import {
+  appendUnseenPreservingPrefix,
   mapAniListMediaToAnime,
   mergeAnimeSearchResults,
   type AniListMediaResult,
 } from '../utils/anilistMapper';
+import { sanitizeRealImageUrl } from '../utils/animeImageLogic';
 import { fetchAniListJson } from '../utils/anilistClientCache';
 import { HeroBanner } from '../components/HeroBanner';
 import { ContinueWatchingRail } from '../components/ContinueWatchingRail';
@@ -33,6 +35,7 @@ function NovelRailCard({
   onOpen: (novel: LightNovel) => void;
 }) {
   const [imgError, setImgError] = useState(false);
+  const safeCoverUrl = sanitizeRealImageUrl(novel.coverUrl);
   const briefGenres = novel.genres.slice(0, 2).join(', ');
   const subLabel =
     novel.volumesCount > 0
@@ -42,9 +45,9 @@ function NovelRailCard({
   return (
     <article className="group flex flex-col shrink-0 w-[calc((100%-1rem)/3)] min-w-[92px] sm:w-[152px] lg:w-[172px]">
       <div className="relative aspect-[3/4] w-full rounded-lg overflow-hidden bg-white/[0.03] border border-white/[0.04] transition-all duration-200 lg:group-hover:-translate-y-0.5 lg:group-hover:border-white/[0.14]">
-        {!imgError && novel.coverUrl ? (
+        {!imgError && safeCoverUrl ? (
           <img
-            src={novel.coverUrl}
+            src={safeCoverUrl}
             alt={novel.title}
             referrerPolicy="no-referrer"
             onError={() => setImgError(true)}
@@ -63,15 +66,6 @@ function NovelRailCard({
           onClick={() => onOpen(novel)}
           className="absolute inset-0 w-full h-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-madder-500"
         />
-        <div className="pointer-events-none absolute top-1.5 inset-x-1.5 sm:top-2.5 sm:inset-x-2.5 flex items-start justify-between gap-1 z-10">
-          <span
-            className={`p-0 bg-transparent border-0 text-[8.5px] sm:text-[10px] font-bold tracking-wider uppercase truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] ${
-              novel.status === 'Ongoing' ? 'text-madder-400' : 'text-slate-100'
-            }`}
-          >
-            {novel.status}
-          </span>
-        </div>
       </div>
 
       <div className="pt-1.5 sm:pt-2.5 space-y-0.5 sm:space-y-1">
@@ -213,10 +207,13 @@ export function HomePage({ onNavigate }: HomePageProps) {
   const classicAnime = useMemo(() => getCatalogByDiscoverTab(catalog, 'classics'), [catalog]);
   const hiddenGems = useMemo(() => getCatalogByDiscoverTab(catalog, 'hidden_gems'), [catalog]);
   const dubbedAnime = useMemo(() => getCatalogByDiscoverTab(catalog, 'dubbed'), [catalog]);
-  const allVideos = useMemo(
-    () => buildHomeAllVideosList(catalog, liveDiscoverVideos),
-    [catalog, liveDiscoverVideos]
-  );
+  const lockedAllVideosRef = useRef<Anime[]>([]);
+  const allVideos = useMemo(() => {
+    const built = buildHomeAllVideosList(catalog, liveDiscoverVideos);
+    const next = appendUnseenPreservingPrefix(lockedAllVideosRef.current, built);
+    lockedAllVideosRef.current = next;
+    return next;
+  }, [catalog, liveDiscoverVideos]);
 
   return (
     <main className="min-h-screen bg-transparent overflow-x-clip">

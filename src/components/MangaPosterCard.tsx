@@ -3,6 +3,7 @@ import { BookOpen, Bookmark, Check, Info, Star } from 'lucide-react';
 import type { Manga } from '../types/manga';
 import { useManga } from '../context/MangaContext';
 import { formatReadCount } from '../utils/mangaLogic';
+import { pickNonAiImageUrl } from '../utils/animeImageLogic';
 
 interface MangaPosterCardProps {
   manga: Manga;
@@ -17,11 +18,13 @@ export function MangaPosterCard({
   onQuickRead,
   compact = false,
 }: MangaPosterCardProps) {
-  const [imgSrc, setImgSrc] = useState(manga.coverImage || manga.fallbackCoverImage || '');
+  const [imgSrc, setImgSrc] = useState(() =>
+    pickNonAiImageUrl(manga.coverImage, manga.fallbackCoverImage)
+  );
   const [imgError, setImgError] = useState(false);
 
   useEffect(() => {
-    setImgSrc(manga.coverImage || manga.fallbackCoverImage || '');
+    setImgSrc(pickNonAiImageUrl(manga.coverImage, manga.fallbackCoverImage));
     setImgError(false);
   }, [manga.id, manga.coverImage, manga.fallbackCoverImage]);
 
@@ -51,8 +54,9 @@ export function MangaPosterCard({
             alt={manga.title}
             referrerPolicy="no-referrer"
             onError={() => {
-              if (manga.fallbackCoverImage && imgSrc !== manga.fallbackCoverImage) {
-                setImgSrc(manga.fallbackCoverImage);
+              const safeFallback = pickNonAiImageUrl(manga.fallbackCoverImage);
+              if (safeFallback && imgSrc !== safeFallback) {
+                setImgSrc(safeFallback);
               } else {
                 setImgError(true);
               }
@@ -74,19 +78,8 @@ export function MangaPosterCard({
           className="absolute inset-0 w-full h-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-madder-500"
         />
 
-        {/* Top Bar Badges */}
-        <div className="pointer-events-none absolute top-2 inset-x-2.5 flex items-start justify-between gap-1.5 z-10">
-          <div className="flex flex-wrap gap-2">
-            <span className="p-0 bg-transparent border-0 text-[10px] font-bold tracking-wider uppercase text-madder-400 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-              {manga.demographic}
-            </span>
-            {manga.isTrending && (
-              <span className="p-0 bg-transparent border-0 text-[10px] font-bold tracking-wider uppercase text-emerald-400 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-                HOT
-              </span>
-            )}
-          </div>
-
+        {/* Top Bar Rating */}
+        <div className="pointer-events-none absolute top-2 inset-x-2.5 flex items-start justify-end gap-1.5 z-10">
           <span className="inline-flex items-center gap-1 p-0 bg-transparent border-0 text-[11px] font-mono tabular-nums font-semibold text-amber-300 shrink-0 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
             <Star className="w-3 h-3 fill-current" />
             {manga.communityRating.toFixed(1)}

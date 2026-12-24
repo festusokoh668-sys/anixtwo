@@ -40,14 +40,23 @@ export function AnimeBackdropImage({
 
   const candidatesKey = candidates.join('|');
   const [candidateIndex, setCandidateIndex] = useState(0);
+  const [exhausted, setExhausted] = useState(false);
   const [measuredPortraitByUrl, setMeasuredPortraitByUrl] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setCandidateIndex(0);
+    setExhausted(false);
   }, [candidatesKey]);
 
-  const activeSrc = candidates[candidateIndex] || candidates[candidates.length - 1] || '';
-  if (!activeSrc) return null;
+  const activeSrc = candidates[candidateIndex] || '';
+  if (!activeSrc || exhausted) {
+    return (
+      <div
+        aria-hidden="true"
+        className={`w-full h-full bg-gradient-to-br from-[#0E261D] via-[#07130F] to-[#040B08] ${className}`}
+      />
+    );
+  }
 
   const isPortrait =
     Object.prototype.hasOwnProperty.call(measuredPortraitByUrl, activeSrc)
@@ -63,7 +72,11 @@ export function AnimeBackdropImage({
   };
 
   const handleError = () => {
-    setCandidateIndex((prev) => (prev + 1 < candidates.length ? prev + 1 : prev));
+    if (candidateIndex + 1 < candidates.length) {
+      setCandidateIndex((prev) => prev + 1);
+    } else {
+      setExhausted(true);
+    }
   };
 
   if (disablePortraitLayer || !isPortrait) {

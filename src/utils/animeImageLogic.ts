@@ -1,45 +1,39 @@
-import { ASSETS } from '../data/animeCatalog';
 import type { Anime } from '../types/anime';
 
-export const LOCAL_HERO_BACKDROPS: readonly string[] = [
-  ASSETS.heroAstral,
-  ASSETS.heroChronicle,
-  ASSETS.heroOrbit,
-  ASSETS.heroShrine,
-  ASSETS.heroCursedDomain,
-  ASSETS.heroWalledCitadel,
-];
+export const LOCAL_HERO_BACKDROPS: readonly string[] = [];
 
-export const LOCAL_POSTER_FALLBACKS: readonly string[] = [
-  ASSETS.posterShadowMonarch,
-  ASSETS.posterDemonBlade,
-  ASSETS.posterElven,
-  ASSETS.posterStellar,
-  ASSETS.posterArcane,
-  ASSETS.posterCourier,
-];
+export const LOCAL_POSTER_FALLBACKS: readonly string[] = [];
 
-function computeSeedHash(seed?: string): number {
-  const s = (seed || 'sora-two').trim();
-  let hash = 0;
-  for (let i = 0; i < s.length; i += 1) {
-    hash = (hash * 31 + s.charCodeAt(i)) >>> 0;
+export function isLocalAiAssetUrl(url?: string | null): boolean {
+  const trimmed = typeof url === 'string' ? url.trim() : '';
+  if (!trimmed) return false;
+  let decoded = trimmed;
+  if (trimmed.startsWith('/api/proxy')) {
+    try {
+      decoded = decodeURIComponent(trimmed);
+    } catch {
+      decoded = trimmed;
+    }
   }
-  return hash;
+  return /\/src\/assets\/images\/(?:hero_|poster_)/i.test(decoded);
 }
 
-export function pickLocalHeroBackdrop(seed?: string): string {
-  const idx = computeSeedHash(seed) % LOCAL_HERO_BACKDROPS.length;
-  return LOCAL_HERO_BACKDROPS[idx] || ASSETS.heroChronicle;
+export function sanitizeRealImageUrl(url?: string | null): string {
+  const trimmed = typeof url === 'string' ? url.trim() : '';
+  if (!trimmed || isLocalAiAssetUrl(trimmed)) return '';
+  return trimmed;
 }
 
-export function pickLocalPosterFallback(seed?: string): string {
-  const idx = computeSeedHash(seed) % LOCAL_POSTER_FALLBACKS.length;
-  return LOCAL_POSTER_FALLBACKS[idx] || ASSETS.posterShadowMonarch;
+export function pickNonAiImageUrl(...candidates: Array<string | undefined | null>): string {
+  for (let i = 0; i < candidates.length; i += 1) {
+    const clean = sanitizeRealImageUrl(candidates[i]);
+    if (clean) return clean;
+  }
+  return '';
 }
 
 export function buildImageProxyFallbackUrl(rawUrl?: string | null): string | null {
-  const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  const trimmed = sanitizeRealImageUrl(rawUrl);
   if (!trimmed) return null;
   if (trimmed.startsWith('/api/proxy')) return null;
   if (/^https?:\/\//i.test(trimmed)) {
@@ -49,7 +43,7 @@ export function buildImageProxyFallbackUrl(rawUrl?: string | null): string | nul
 }
 
 function pushUniqueCandidate(list: string[], seen: Set<string>, candidate?: string | null): void {
-  const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
+  const trimmed = sanitizeRealImageUrl(candidate);
   if (!trimmed || seen.has(trimmed)) return;
   seen.add(trimmed);
   list.push(trimmed);
@@ -61,7 +55,7 @@ function pushCandidateWithProxy(
   candidate?: string | null,
   includeProxy = true
 ): void {
-  const trimmed = typeof candidate === 'string' ? candidate.trim() : '';
+  const trimmed = sanitizeRealImageUrl(candidate);
   if (!trimmed) return;
   pushUniqueCandidate(list, seen, trimmed);
   if (includeProxy) {
@@ -94,13 +88,11 @@ export function buildAnimeBackdropCandidates(
 
   if (anime) {
     pushCandidateWithProxy(list, seen, anime.coverImage, true);
-    pushCandidateWithProxy(list, seen, anime.fallbackCoverImage, false);
     pushCandidateWithProxy(list, seen, anime.posterImage, true);
+    pushCandidateWithProxy(list, seen, anime.fallbackCoverImage, false);
     pushCandidateWithProxy(list, seen, anime.fallbackPosterImage, false);
   }
 
-  const seed = anime?.id || anime?.slug || anime?.title || extraCandidates?.[0] || 'sora';
-  pushUniqueCandidate(list, seen, pickLocalHeroBackdrop(seed));
   return list;
 }
 
@@ -110,13 +102,11 @@ export function buildAnimePosterCandidates(anime?: AnimeImageFields | null): str
 
   if (anime) {
     pushCandidateWithProxy(list, seen, anime.posterImage, true);
-    pushCandidateWithProxy(list, seen, anime.fallbackPosterImage, false);
     pushCandidateWithProxy(list, seen, anime.coverImage, true);
+    pushCandidateWithProxy(list, seen, anime.fallbackPosterImage, false);
     pushCandidateWithProxy(list, seen, anime.fallbackCoverImage, false);
   }
 
-  const seed = anime?.id || anime?.slug || anime?.title || 'sora';
-  pushUniqueCandidate(list, seen, pickLocalPosterFallback(seed));
   return list;
 }
 

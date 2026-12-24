@@ -697,7 +697,7 @@ export function ProfilePage({ onNavigate, initialSection, initialSearch }: Profi
                 {isVerifiedStudent ? 'Student Active' : 'Premium'}
               </span>
             </button>
-            {firebaseUser && isPrimaryAdminEmail(firebaseUser.email) && !firebaseUser.emailVerified && canAccessAdminConsole && (
+            {firebaseUser && isPrimaryAdminEmail(firebaseUser.email) && !firebaseUser.emailVerified && (
               <button
                 type="button"
                 onClick={async () => {

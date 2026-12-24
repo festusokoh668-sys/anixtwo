@@ -53,8 +53,8 @@ export const INITIAL_NOVEL_CATALOG: LightNovel[] = [
     rating: 8.8,
     viewsCount: 112000,
     genres: ['Adventure', 'Drama', 'Fantasy'],
-    coverUrl: 'https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx85470-632227495c2d.jpg',
-    bannerUrl: 'https://s4.anilist.co/file/anilistcdn/media/anime/banner/108465-RgsMunAn0pgK.jpg',
+    coverUrl: 'https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/nx85470-jt6BF9tDWB2X.jpg',
+    bannerUrl: 'https://s4.anilist.co/file/anilistcdn/media/manga/banner/85470-akkFSKH9aacB.jpg',
     isFeatured: true,
     isTrending: true,
     linkedAnimeSlug: 'mushoku-tensei',
@@ -79,8 +79,8 @@ export const INITIAL_NOVEL_CATALOG: LightNovel[] = [
     rating: 8.7,
     viewsCount: 126000,
     genres: ['Drama', 'Psychological'],
-    coverUrl: 'https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx94970-715145.jpg',
-    bannerUrl: 'https://s4.anilist.co/file/anilistcdn/media/anime/banner/98659-u46B5RMaxll9.jpg',
+    coverUrl: 'https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx94970-q77X5sfRIKvU.jpg',
+    bannerUrl: 'https://s4.anilist.co/file/anilistcdn/media/manga/banner/94970-9PvpnfpcaaDc.jpg',
     isFeatured: true,
     isTrending: true,
     chapters: [],
@@ -104,8 +104,8 @@ export const INITIAL_NOVEL_CATALOG: LightNovel[] = [
     rating: 8.8,
     viewsCount: 98000,
     genres: ['Action', 'Adventure', 'Drama', 'Fantasy', 'Psychological'],
-    coverUrl: 'https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx85737-654231.jpg',
-    bannerUrl: 'https://s4.anilist.co/file/anilistcdn/media/anime/banner/21355-f9ZakCOF8t4A.jpg',
+    coverUrl: 'https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx85737-WkWOr5EgwPyo.jpg',
+    bannerUrl: 'https://s4.anilist.co/file/anilistcdn/media/manga/banner/85737-jCG8ine3fTDr.png',
     isFeatured: true,
     isTrending: true,
     chapters: [],
@@ -129,8 +129,8 @@ export const INITIAL_NOVEL_CATALOG: LightNovel[] = [
     rating: 8.5,
     viewsCount: 84000,
     genres: ['Action', 'Adventure', 'Comedy', 'Fantasy'],
-    coverUrl: 'https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx86355-372472.jpg',
-    bannerUrl: 'https://s4.anilist.co/file/anilistcdn/media/anime/banner/101280-c7730c023a1d.jpg',
+    coverUrl: 'https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/bx86355-pGwmLqVTwwE4.jpg',
+    bannerUrl: 'https://s4.anilist.co/file/anilistcdn/media/manga/banner/86355-f0kILfzr9zZA.jpg',
     isFeatured: true,
     isTrending: true,
     chapters: [],
@@ -152,6 +152,162 @@ export const ALL_NOVEL_GENRES: string[] = [
   'Supernatural',
   'Thriller',
 ];
+
+function normalizeNovelTitleKey(raw?: string | null): string {
+  return String(raw || '')
+    .replace(/\u00D7/g, 'x')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function parseNovelAniListId(novel: Pick<LightNovel, 'id' | 'slug' | 'anilistId'>): number | null {
+  if (typeof novel.anilistId === 'number' && Number.isInteger(novel.anilistId) && novel.anilistId > 0) {
+    return novel.anilistId;
+  }
+  const match =
+    String(novel.id || '').match(/^anilist-(?:novel-)?(\d+)$/i) ||
+    String(novel.slug || '').match(/^anilist-(?:novel-)?(\d+)$/i);
+  if (!match) return null;
+  const parsed = Number(match[1]);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+export function getNovelIdentityKeys(
+  novel: Pick<LightNovel, 'id' | 'slug' | 'anilistId' | 'title' | 'altTitles'>
+): string[] {
+  const keys: string[] = [];
+  const idClean = String(novel.id || '').trim().toLowerCase();
+  if (idClean) keys.push(`id:${idClean}`);
+  const slugClean = String(novel.slug || '').trim().toLowerCase();
+  if (slugClean) keys.push(`slug:${slugClean}`);
+  const alId = parseNovelAniListId(novel);
+  if (alId !== null) keys.push(`al:${alId}`);
+  const titleKey = normalizeNovelTitleKey(novel.title);
+  if (titleKey) keys.push(`title:${titleKey}`);
+  if (Array.isArray(novel.altTitles)) {
+    for (let i = 0; i < novel.altTitles.length; i += 1) {
+      const altKey = normalizeNovelTitleKey(novel.altTitles[i]);
+      if (altKey && altKey.length >= 4 && altKey !== titleKey) {
+        keys.push(`title:${altKey}`);
+      }
+    }
+  }
+  return keys;
+}
+
+export function mergeNovelLists(existing: LightNovel[], incoming: LightNovel[]): LightNovel[] {
+  const result: LightNovel[] = [];
+  const indexByKey = new Map<string, number>();
+
+  const registerKeys = (novel: LightNovel, idx: number) => {
+    const keys = getNovelIdentityKeys(novel);
+    for (let i = 0; i < keys.length; i += 1) {
+      if (!indexByKey.has(keys[i])) {
+        indexByKey.set(keys[i], idx);
+      }
+    }
+  };
+
+  const findExistingIndex = (novel: LightNovel): number => {
+    const keys = getNovelIdentityKeys(novel);
+    for (let i = 0; i < keys.length; i += 1) {
+      const hit = indexByKey.get(keys[i]);
+      if (hit !== undefined) return hit;
+    }
+    return -1;
+  };
+
+  for (let i = 0; i < existing.length; i += 1) {
+    const item = existing[i];
+    if (!item?.id) continue;
+    const dupIdx = findExistingIndex(item);
+    if (dupIdx >= 0) continue;
+    const nextIdx = result.length;
+    result.push(item);
+    registerKeys(item, nextIdx);
+  }
+
+  for (let i = 0; i < incoming.length; i += 1) {
+    const item = incoming[i];
+    if (!item?.id) continue;
+    const dupIdx = findExistingIndex(item);
+    if (dupIdx >= 0) {
+      const prev = result[dupIdx];
+      const mergedItem: LightNovel = {
+        ...item,
+        id: prev.id,
+        slug: prev.slug.startsWith('anilist-novel-') ? item.slug : prev.slug,
+        viewsCount: Math.max(prev.viewsCount || 0, item.viewsCount || 0),
+        linkedAnimeSlug: prev.linkedAnimeSlug || item.linkedAnimeSlug,
+        linkedMangaSlug: prev.linkedMangaSlug || item.linkedMangaSlug,
+        coverUrl: item.coverUrl || prev.coverUrl,
+        bannerUrl: item.bannerUrl || prev.bannerUrl,
+        altTitles: Array.from(new Set([...(prev.altTitles || []), ...(item.altTitles || [])])),
+      };
+      result[dupIdx] = mergedItem;
+      registerKeys(mergedItem, dupIdx);
+    } else {
+      const nextIdx = result.length;
+      result.push(item);
+      registerKeys(item, nextIdx);
+    }
+  }
+
+  return result;
+}
+
+export function appendUnseenNovelsPreservingPrefix(
+  lockedPrefix: LightNovel[],
+  fullPool: LightNovel[],
+  targetCount: number
+): LightNovel[] {
+  const byIdentity = new Map<string, LightNovel>();
+  for (let i = 0; i < fullPool.length; i += 1) {
+    const item = fullPool[i];
+    const keys = getNovelIdentityKeys(item);
+    for (let k = 0; k < keys.length; k += 1) {
+      if (!byIdentity.has(keys[k])) {
+        byIdentity.set(keys[k], item);
+      }
+    }
+  }
+
+  const output: LightNovel[] = [];
+  const seenKeys = new Set<string>();
+
+  const tryAdd = (novel: LightNovel, refreshFromPool: boolean) => {
+    const keys = getNovelIdentityKeys(novel);
+    for (let k = 0; k < keys.length; k += 1) {
+      if (seenKeys.has(keys[k])) return false;
+    }
+    let resolved = novel;
+    if (refreshFromPool) {
+      for (let k = 0; k < keys.length; k += 1) {
+        const fresh = byIdentity.get(keys[k]);
+        if (fresh) {
+          resolved = fresh;
+          break;
+        }
+      }
+    }
+    const resolvedKeys = getNovelIdentityKeys(resolved);
+    for (let k = 0; k < resolvedKeys.length; k += 1) {
+      seenKeys.add(resolvedKeys[k]);
+    }
+    output.push(resolved);
+    return true;
+  };
+
+  for (let i = 0; i < lockedPrefix.length && output.length < targetCount; i += 1) {
+    tryAdd(lockedPrefix[i], true);
+  }
+
+  for (let i = 0; i < fullPool.length && output.length < targetCount; i += 1) {
+    tryAdd(fullPool[i], false);
+  }
+
+  return output;
+}
 
 export function getRelatedNovelsForAnime(
   catalog: LightNovel[],

@@ -2812,6 +2812,20 @@ for (const animeItem of ANIME_CATALOGUE) {
   if (verifiedTrailer && !animeItem.trailerYoutubeId) {
     animeItem.trailerYoutubeId = verifiedTrailer;
   }
+  const realFallback = animeItem.coverImage || animeItem.posterImage || '';
+  if (animeItem.fallbackPosterImage && /\/src\/assets\/images\/(?:hero_|poster_)/i.test(animeItem.fallbackPosterImage)) {
+    animeItem.fallbackPosterImage = animeItem.posterImage || undefined;
+  }
+  if (animeItem.fallbackCoverImage && /\/src\/assets\/images\/(?:hero_|poster_)/i.test(animeItem.fallbackCoverImage)) {
+    animeItem.fallbackCoverImage = animeItem.posterImage || animeItem.coverImage || undefined;
+  }
+  for (const season of animeItem.seasons) {
+    for (const ep of season.episodes) {
+      if (!ep.thumbnail || /\/src\/assets\/images\/(?:hero_|poster_)/i.test(ep.thumbnail)) {
+        ep.thumbnail = realFallback;
+      }
+    }
+  }
 }
 
 export const DAYS_OF_WEEK = [

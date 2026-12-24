@@ -23,29 +23,12 @@ export interface AdminConsoleEnvironment {
 }
 
 /**
- * Exposes the Admin Console UI strictly to the single verified owner account
- * inside Google AI Studio / local workspace browser previews — never inside the
- * installed Sora PWA ("the real sora app") or shared/external viewer apps.
+ * Exposes the Admin Console UI anywhere (Netlify, Shared App URL, Dev URL,
+ * localhost, installed standalone PWA, mobile & desktop) strictly when signed
+ * in with the verified owner Gmail account — and never for any other email.
  */
 export function shouldExposeAdminConsole(env: AdminConsoleEnvironment): boolean {
-  if (!env.isOwnerAdmin) return false;
-  if (env.isStandalonePwa) return false;
-
-  const host = String(env.hostname || '').trim().toLowerCase();
-  if (!host) return false;
-
-  if (host.startsWith('ais-pre-')) return false;
-
-  if (
-    env.isEmbeddedIframe ||
-    host.startsWith('ais-dev-') ||
-    host === 'localhost' ||
-    host === '127.0.0.1'
-  ) {
-    return true;
-  }
-
-  return false;
+  return Boolean(env.isOwnerAdmin);
 }
 
 export function detectAdminConsoleClientEnvironment(isOwnerAdmin: boolean): boolean {

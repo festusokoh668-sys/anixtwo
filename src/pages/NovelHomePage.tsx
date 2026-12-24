@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookText,
   Clock,
@@ -8,7 +8,13 @@ import {
 } from 'lucide-react';
 import { useNovel } from '../context/NovelContext';
 import { MediaHeroSlideshow, type MediaSlideItem } from '../components/MediaHeroSlideshow';
-import { ALL_NOVEL_GENRES, filterAndSortNovels } from '../data/novelCatalog';
+import {
+  ALL_NOVEL_GENRES,
+  appendUnseenNovelsPreservingPrefix,
+  filterAndSortNovels,
+  mergeNovelLists,
+} from '../data/novelCatalog';
+import { sanitizeRealImageUrl } from '../utils/animeImageLogic';
 import type {
   LightNovel,
   NovelBrowseFilters,
@@ -30,6 +36,7 @@ function NovelPosterTile({
   onOpen: (novel: LightNovel) => void;
 }) {
   const [imgError, setImgError] = useState(false);
+  const safeCoverUrl = sanitizeRealImageUrl(novel.coverUrl);
 
   const briefGenres = novel.genres.slice(0, 2).join(', ');
   const metaLine = resumeChapterNumber
@@ -41,9 +48,9 @@ function NovelPosterTile({
   return (
     <article className="group flex flex-col w-full">
       <div className="relative aspect-[3/4] w-full rounded-lg overflow-hidden bg-white/[0.03] border border-white/[0.04] transition-all duration-200 lg:group-hover:-translate-y-0.5 lg:group-hover:border-white/[0.14]">
-        {!imgError && novel.coverUrl ? (
+        {!imgError && safeCoverUrl ? (
           <img
-            src={novel.coverUrl}
+            src={safeCoverUrl}
             alt={novel.title}
             loading="lazy"
             referrerPolicy="no-referrer"
@@ -64,16 +71,6 @@ function NovelPosterTile({
           onClick={() => onOpen(novel)}
           className="absolute inset-0 w-full h-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-madder-500"
         />
-
-        <div className="pointer-events-none absolute top-1.5 inset-x-1.5 sm:top-2.5 sm:inset-x-2.5 flex items-start justify-between gap-1 z-10">
-          <span
-            className={`p-0 bg-transparent border-0 text-[8.5px] sm:text-[10px] font-bold tracking-wider uppercase truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] ${
-              novel.status === 'Ongoing' ? 'text-madder-400' : 'text-slate-100'
-            }`}
-          >
-            {novel.status}
-          </span>
-        </div>
       </div>
 
       <div className="pt-1.5 sm:pt-2.5 space-y-0.5 sm:space-y-1">
@@ -92,10 +89,15 @@ function NovelPosterTile({
   );
 }
 
+const NOVELS_BATCH_SIZE = 28;
+
 export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
   const {
     novelCatalog,
     loadingCatalog,
+    hasMoreCatalogNovels,
+    loadingMoreCatalog,
+    loadMoreCatalogNovels,
     novelProgress,
     searchRemoteNovels,
   } = useNovel();
@@ -106,8 +108,12 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
     status: 'All',
     sortBy: 'popularity',
   });
+  const [visibleNovelCount, setVisibleNovelCount] = useState(NOVELS_BATCH_SIZE);
   const [remoteResults, setRemoteResults] = useState<LightNovel[] | null>(null);
+  const [remotePage, setRemotePage] = useState(1);
+  const [remoteHasNext, setRemoteHasNext] = useState(false);
   const [searchingRemote, setSearchingRemote] = useState(false);
+  const [loadingMoreRemote, setLoadingMoreRemote] = useState(false);
 
   const hasActiveRemoteQuery = Boolean(
     filters.query.trim() ||
@@ -117,6 +123,9 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
   );
 
   useEffect(() => {
+    setVisibleNovelCount(NOVELS_BATCH_SIZE);
+    setRemotePage(1);
+    setRemoteHasNext(false);
     if (!hasActiveRemoteQuery) {
       setRemoteResults(null);
       setSearchingRemote(false);
@@ -136,10 +145,14 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
         .then((res) => {
           if (!cancelled) {
             setRemoteResults(res.novels);
+            setRemoteHasNext(Boolean(res.hasNextPage));
           }
         })
         .catch(() => {
-          if (!cancelled) setRemoteResults(null);
+          if (!cancelled) {
+            setRemoteResults(null);
+            setRemoteHasNext(false);
+          }
         })
         .finally(() => {
           if (!cancelled) setSearchingRemote(false);
@@ -198,6 +211,61 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
     return filterAndSortNovels(novelCatalog, filters);
   }, [novelCatalog, filters, hasActiveRemoteQuery, remoteResults]);
 
+  const filterSignature = `${filters.query.trim().toLowerCase()}|${filters.genre}|${filters.status}|${filters.sortBy}`;
+  const lockedNovelsRef = useRef<{ sig: string; items: LightNovel[] }>({ sig: '', items: [] });
+
+  const displayedNovels = useMemo(() => {
+    const prevPrefix =
+      lockedNovelsRef.current.sig === filterSignature ? lockedNovelsRef.current.items : [];
+    const next = appendUnseenNovelsPreservingPrefix(
+      prevPrefix,
+      filteredNovels,
+      visibleNovelCount
+    );
+    lockedNovelsRef.current = { sig: filterSignature, items: next };
+    return next;
+  }, [filteredNovels, visibleNovelCount, filterSignature]);
+
+  const canLoadMoreNovels =
+    visibleNovelCount < filteredNovels.length ||
+    (hasActiveRemoteQuery ? remoteHasNext : hasMoreCatalogNovels);
+
+  const isLoadingMore = hasActiveRemoteQuery ? loadingMoreRemote : loadingMoreCatalog;
+
+  const handleLoadMoreNovels = async () => {
+    const nextVisible = visibleNovelCount + NOVELS_BATCH_SIZE;
+    setVisibleNovelCount(nextVisible);
+
+    if (hasActiveRemoteQuery) {
+      if (nextVisible >= filteredNovels.length && remoteHasNext && !loadingMoreRemote) {
+        setLoadingMoreRemote(true);
+        const nextPage = remotePage + 1;
+        try {
+          const res = await searchRemoteNovels({
+            q: filters.query.trim() || undefined,
+            genre: filters.genre !== 'All' ? filters.genre : undefined,
+            status:
+              filters.status !== 'All' && filters.status !== 'all' ? filters.status : undefined,
+            sort: filters.sortBy,
+            page: nextPage,
+          });
+          setRemotePage(nextPage);
+          setRemoteHasNext(Boolean(res.hasNextPage));
+          setRemoteResults((prev) => mergeNovelLists(prev || [], res.novels));
+        } catch {
+          // keep current results
+        } finally {
+          setLoadingMoreRemote(false);
+        }
+      }
+      return;
+    }
+
+    if (nextVisible >= filteredNovels.length && hasMoreCatalogNovels && !loadingMoreCatalog) {
+      await loadMoreCatalogNovels();
+    }
+  };
+
   return (
     <main className="min-h-screen bg-transparent text-white pb-20 lg:pb-10 overflow-x-clip">
       {/* Featured Light Novels Slideshow matching Home Hero style */}
@@ -244,12 +312,20 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
                   onClick={() => onNavigate(`/read-novel/${novel.slug}/${progress.chapterId}`)}
                   className="group w-64 sm:w-72 shrink-0 text-left bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.06] rounded-lg p-2.5 flex items-center gap-3 transition-colors cursor-pointer"
                 >
-                  <img
-                    src={novel.coverUrl}
-                    alt={novel.title}
-                    referrerPolicy="no-referrer"
-                    className="w-12 h-16 rounded object-cover shrink-0 bg-white/[0.04]"
-                  />
+                  {sanitizeRealImageUrl(novel.coverUrl) ? (
+                    <img
+                      src={sanitizeRealImageUrl(novel.coverUrl)}
+                      alt={novel.title}
+                      referrerPolicy="no-referrer"
+                      className="w-12 h-16 rounded object-cover shrink-0 bg-white/[0.04]"
+                    />
+                  ) : (
+                    <div className="w-12 h-16 rounded shrink-0 bg-white/[0.04] flex items-center justify-center p-1 text-center">
+                      <span className="text-[10px] font-semibold text-[#98B5A8] line-clamp-2">
+                        {novel.title}
+                      </span>
+                    </div>
+                  )}
                   <div className="min-w-0 flex-1 space-y-1">
                     <p className="text-xs sm:text-sm font-semibold text-white truncate group-hover:text-madder-300 transition-colors">
                       {novel.title}
@@ -357,10 +433,7 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-[#F2FAF6]">
-              Novels{' '}
-              <span className="text-xs font-mono font-normal text-[#98B5A8] tabular-nums ml-1">
-                ({filteredNovels.length})
-              </span>
+              All Novels
             </h2>
           </div>
 
@@ -379,19 +452,39 @@ export function NovelHomePage({ onNavigate }: NovelHomePageProps) {
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 sm:gap-3.5">
-              {filteredNovels.map((novel) => {
-                const prog = novelProgress[novel.id];
-                return (
-                  <NovelPosterTile
-                    key={novel.id}
-                    novel={novel}
-                    resumeChapterNumber={prog?.chapterNumber}
-                    onOpen={(n) => onNavigate(`/novel/${n.slug}`)}
-                  />
-                );
-              })}
-            </div>
+            <>
+              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 sm:gap-3.5">
+                {displayedNovels.map((novel) => {
+                  const prog = novelProgress[novel.id];
+                  return (
+                    <NovelPosterTile
+                      key={novel.id}
+                      novel={novel}
+                      resumeChapterNumber={prog?.chapterNumber}
+                      onOpen={(n) => onNavigate(`/novel/${n.slug}`)}
+                    />
+                  );
+                })}
+              </div>
+
+              {canLoadMoreNovels && (
+                <div className="flex justify-center pt-3">
+                  <button
+                    type="button"
+                    disabled={isLoadingMore}
+                    onClick={() => {
+                      void handleLoadMoreNovels();
+                    }}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0B1C16] hover:bg-[#0F261E] border border-white/[0.1] hover:border-white/[0.22] text-xs sm:text-sm font-semibold text-[#F2FAF6] disabled:opacity-50 transition-colors cursor-pointer"
+                  >
+                    {isLoadingMore && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-madder-400" />
+                    )}
+                    <span>{isLoadingMore ? 'Loading...' : 'Load More Novels'}</span>
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </section>
       </div>

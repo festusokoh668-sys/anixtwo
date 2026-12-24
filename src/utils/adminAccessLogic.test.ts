@@ -31,7 +31,7 @@ test('isOwnerAdminUser requires verified email matching owner account', () => {
   );
 });
 
-test('shouldExposeAdminConsole allows verified owner inside AI Studio / localhost non-PWA', () => {
+test('shouldExposeAdminConsole allows verified owner Gmail anywhere (Netlify, Shared URL, Dev URL, localhost, PWA)', () => {
   assert.equal(
     shouldExposeAdminConsole({
       isOwnerAdmin: true,
@@ -45,7 +45,16 @@ test('shouldExposeAdminConsole allows verified owner inside AI Studio / localhos
     shouldExposeAdminConsole({
       isOwnerAdmin: true,
       isStandalonePwa: false,
-      hostname: 'ais-dev-jlbv6npqffdmxqevqz2eba-993777217031.europe-west2.run.app',
+      hostname: 'ais-pre-jlbv6npqffdmxqevqz2eba-993777217031.europe-west2.run.app',
+      isEmbeddedIframe: false,
+    }),
+    true
+  );
+  assert.equal(
+    shouldExposeAdminConsole({
+      isOwnerAdmin: true,
+      isStandalonePwa: true,
+      hostname: 'anixtwo.netlify.app',
       isEmbeddedIframe: false,
     }),
     true
@@ -61,25 +70,7 @@ test('shouldExposeAdminConsole allows verified owner inside AI Studio / localhos
   );
 });
 
-test('shouldExposeAdminConsole hides admin panel in installed standalone Sora PWA and shared viewer apps', () => {
-  assert.equal(
-    shouldExposeAdminConsole({
-      isOwnerAdmin: true,
-      isStandalonePwa: true,
-      hostname: 'ais-dev-jlbv6npqffdmxqevqz2eba-993777217031.europe-west2.run.app',
-      isEmbeddedIframe: false,
-    }),
-    false
-  );
-  assert.equal(
-    shouldExposeAdminConsole({
-      isOwnerAdmin: true,
-      isStandalonePwa: false,
-      hostname: 'ais-pre-jlbv6npqffdmxqevqz2eba-993777217031.europe-west2.run.app',
-      isEmbeddedIframe: false,
-    }),
-    false
-  );
+test('shouldExposeAdminConsole strictly denies non-owner or unverified accounts anywhere', () => {
   assert.equal(
     shouldExposeAdminConsole({
       isOwnerAdmin: false,
@@ -91,9 +82,18 @@ test('shouldExposeAdminConsole hides admin panel in installed standalone Sora PW
   );
   assert.equal(
     shouldExposeAdminConsole({
-      isOwnerAdmin: true,
+      isOwnerAdmin: false,
+      isStandalonePwa: true,
+      hostname: 'anixtwo.netlify.app',
+      isEmbeddedIframe: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldExposeAdminConsole({
+      isOwnerAdmin: false,
       isStandalonePwa: false,
-      hostname: 'sora-anime.vercel.app',
+      hostname: 'localhost',
       isEmbeddedIframe: false,
     }),
     false

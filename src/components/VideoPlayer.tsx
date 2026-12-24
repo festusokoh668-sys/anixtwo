@@ -62,6 +62,7 @@ import {
   parseSubtitleCues,
   type ParsedSubtitleCue,
 } from '../utils/subtitleLogic';
+import { sanitizeRealImageUrl } from '../utils/animeImageLogic';
 
 export interface VideoSourceOption {
   url: string;
@@ -1874,7 +1875,7 @@ export function VideoPlayer({
       >
       <video
         ref={setCombinedVideoRef}
-        poster={poster}
+        poster={sanitizeRealImageUrl(poster) || undefined}
         preload="auto"
         playsInline
         crossOrigin="anonymous"

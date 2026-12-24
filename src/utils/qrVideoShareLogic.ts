@@ -25,10 +25,31 @@ export interface ShareBinaryFrame {
 }
 
 export function generateQrShareCode(length = QR_SHARE_CODE_LENGTH): string {
+  const alphabetLen = QR_SHARE_CODE_ALPHABET.length;
+  const maxUnbiased = Math.floor(256 / alphabetLen) * alphabetLen;
   let out = '';
+  const hasCrypto =
+    typeof globalThis !== 'undefined' &&
+    typeof globalThis.crypto !== 'undefined' &&
+    typeof globalThis.crypto.getRandomValues === 'function';
+
+  if (hasCrypto) {
+    const buf = new Uint8Array(Math.max(16, length * 3));
+    while (out.length < length) {
+      globalThis.crypto.getRandomValues(buf);
+      for (let i = 0; i < buf.length && out.length < length; i += 1) {
+        const byteVal = buf[i];
+        if (byteVal < maxUnbiased) {
+          out += QR_SHARE_CODE_ALPHABET.charAt(byteVal % alphabetLen);
+        }
+      }
+    }
+    return out;
+  }
+
   for (let i = 0; i < length; i += 1) {
-    const idx = Math.floor(Math.random() * QR_SHARE_CODE_ALPHABET.length);
-    out += QR_SHARE_CODE_ALPHABET[idx];
+    const idx = Math.floor(Math.random() * alphabetLen);
+    out += QR_SHARE_CODE_ALPHABET.charAt(idx);
   }
   return out;
 }

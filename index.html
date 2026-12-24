@@ -15,6 +15,24 @@
     <meta name="apple-mobile-web-app-title" content="Sora Two" />
     <link rel="apple-touch-startup-image" href="/apple-splash-dark.png?v=5" />
     <style>html,body,#root{background-color:#07130F!important;color-scheme:dark;margin:0;padding:0;min-height:100%;}</style>
+    <script>
+      window.__soraDeferredInstallPrompt = null;
+      window.__soraAppInstalled = false;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__soraDeferredInstallPrompt = e;
+        try {
+          window.dispatchEvent(new CustomEvent('sora:beforeinstallprompt'));
+        } catch (_) {}
+      });
+      window.addEventListener('appinstalled', function () {
+        window.__soraDeferredInstallPrompt = null;
+        window.__soraAppInstalled = true;
+        try {
+          window.dispatchEvent(new CustomEvent('sora:appinstalled'));
+        } catch (_) {}
+      });
+    </script>
 
     <!-- Favicons -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=5" />

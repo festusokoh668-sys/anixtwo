@@ -36,6 +36,7 @@ import {
   buildOfflineChapterKey,
   isGuestChapterAllowedOnline,
 } from '../utils/offlineManifestLogic';
+import { pickNonAiImageUrl } from '../utils/animeImageLogic';
 
 interface MangaDetailPageProps {
   slug: string;
@@ -151,8 +152,12 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
 
   const loadingChapters = manga && isOnline ? isLoadingLiveChapters(manga.id) : false;
 
-  const [coverSrc, setCoverSrc] = useState(manga?.coverImage || '');
-  const [bannerSrc, setBannerSrc] = useState(manga?.bannerImage || '');
+  const [coverSrc, setCoverSrc] = useState(() =>
+    pickNonAiImageUrl(manga?.coverImage, manga?.fallbackCoverImage)
+  );
+  const [bannerSrc, setBannerSrc] = useState(() =>
+    pickNonAiImageUrl(manga?.bannerImage, manga?.coverImage, manga?.fallbackBannerImage)
+  );
   const [chapterOrder, setChapterOrder] = useState<'desc' | 'asc'>('asc');
   const [chapterQuery, setChapterQuery] = useState('');
   const [reviews, setReviews] = useState<MangaReview[]>([]);
@@ -163,11 +168,17 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
 
   useEffect(() => {
-    if (manga?.coverImage || manga?.bannerImage) {
-      setCoverSrc(manga.coverImage);
-      setBannerSrc(manga.bannerImage || manga.coverImage);
-    }
-  }, [manga?.id, manga?.coverImage, manga?.bannerImage]);
+    setCoverSrc(pickNonAiImageUrl(manga?.coverImage, manga?.fallbackCoverImage));
+    setBannerSrc(
+      pickNonAiImageUrl(manga?.bannerImage, manga?.coverImage, manga?.fallbackBannerImage)
+    );
+  }, [
+    manga?.id,
+    manga?.coverImage,
+    manga?.bannerImage,
+    manga?.fallbackCoverImage,
+    manga?.fallbackBannerImage,
+  ]);
 
   useEffect(() => {
     if (!showReviewModal) return;
@@ -370,17 +381,24 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
     <div className="min-h-screen bg-transparent text-slate-100 pb-24">
       {/* Cinematic Widescreen Banner Backdrop */}
       <div className="relative w-full h-[200px] sm:h-[440px] lg:h-[520px] overflow-hidden bg-[#0B1C16]">
-        <img
-          src={bannerSrc}
-          alt={manga.title}
-          referrerPolicy="no-referrer"
-          onError={() => {
-            if (manga.fallbackBannerImage && bannerSrc !== manga.fallbackBannerImage) {
-              setBannerSrc(manga.fallbackBannerImage);
-            }
-          }}
-          className="w-full h-full object-cover object-top filter brightness-[0.65] blur-sm scale-105"
-        />
+        {bannerSrc ? (
+          <img
+            src={bannerSrc}
+            alt={manga.title}
+            referrerPolicy="no-referrer"
+            onError={() => {
+              const fb = pickNonAiImageUrl(manga.fallbackBannerImage, manga.coverImage);
+              if (fb && bannerSrc !== fb) {
+                setBannerSrc(fb);
+              } else {
+                setBannerSrc('');
+              }
+            }}
+            className="w-full h-full object-cover object-top filter brightness-[0.65] blur-sm scale-105"
+          />
+        ) : (
+          <div className="w-full h-full bg-gradient-to-br from-[#0F261E] via-[#0A1A14] to-[#07130F]" />
+        )}
         <div className="absolute inset-0 bg-gradient-to-t from-[#07130F] via-black/25 to-transparent" />
         <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/25 to-transparent" />
 
@@ -402,17 +420,28 @@ export function MangaDetailPage({ slug, onNavigate }: MangaDetailPageProps) {
           {/* Cover Poster */}
           <div className="w-28 sm:w-56 lg:w-64 shrink-0 mx-auto md:mx-0">
             <div className="aspect-[3/4] w-full rounded-2xl overflow-hidden bg-[#0F261E] border-2 border-white/[0.08] shadow-2xl relative">
-              <img
-                src={coverSrc}
-                alt={manga.title}
-                referrerPolicy="no-referrer"
-                onError={() => {
-                  if (manga.fallbackCoverImage && coverSrc !== manga.fallbackCoverImage) {
-                    setCoverSrc(manga.fallbackCoverImage);
-                  }
-                }}
-                className="w-full h-full object-cover"
-              />
+              {coverSrc ? (
+                <img
+                  src={coverSrc}
+                  alt={manga.title}
+                  referrerPolicy="no-referrer"
+                  onError={() => {
+                    const fb = pickNonAiImageUrl(manga.fallbackCoverImage);
+                    if (fb && coverSrc !== fb) {
+                      setCoverSrc(fb);
+                    } else {
+                      setCoverSrc('');
+                    }
+                  }}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full bg-gradient-to-br from-[#122D23] to-[#0A1A14] flex items-center justify-center p-4 text-center">
+                  <span className="font-display text-sm font-semibold text-[#F2FAF6]">
+                    {manga.title}
+                  </span>
+                </div>
+              )}
               <div className="absolute top-3 left-3 flex flex-col gap-0.5 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
                 <span className="p-0 bg-transparent border-0 font-bold text-[11px] text-madder-300 tracking-wider uppercase">
                   {manga.demographic}

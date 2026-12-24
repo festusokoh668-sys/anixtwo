@@ -148,8 +148,8 @@ function createEmptyEpisode(seasonNumber: number, episodeNumber: number, fallbac
 
 function createEmptyAnime(): Anime {
   const stamp = Date.now().toString(36);
-  const defaultCover = '/src/assets/images/hero_cursed_domain_1795466326662.jpg';
-  const defaultPoster = '/src/assets/images/poster_shadow_monarch_1795466325331.jpg';
+  const defaultCover = '';
+  const defaultPoster = '';
   return {
     id: `new-anime-${stamp}`,
     slug: `new-anime-${stamp}`,
@@ -213,8 +213,8 @@ function createEmptyManga(): Manga {
     ratingCount: 120,
     popularityScore: 85,
     readCount: 1000,
-    coverImage: '/src/assets/images/poster_grand_voyage_1795466327160.jpg',
-    bannerImage: '/src/assets/images/hero_chronicle_glass_1795464065655.jpg',
+    coverImage: '',
+    bannerImage: '',
     collections: ['popular'],
     chapters: [],
     similarMangaIds: [],

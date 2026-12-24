@@ -570,82 +570,81 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="batch-download-title"
-      onClick={minimizeBatchDownloader}
-      className="fixed inset-0 z-[95] flex items-start sm:items-center justify-center overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] bg-[#020303]/85 backdrop-blur-sm p-2.5 sm:p-4"
+      className="fixed inset-0 z-[95] flex flex-col w-full h-[100dvh] bg-[#07130F] overflow-hidden"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="my-auto w-full max-w-2xl rounded-2xl border border-white/[0.08] bg-[#0B1C16] shadow-2xl flex flex-col max-h-[calc(100dvh-1.25rem)] sm:max-h-[88dvh]"
-      >
-        {/* Pinned Header */}
-        <div className="shrink-0 px-3.5 sm:px-4 pt-3 pb-2.5 border-b border-white/[0.08] flex items-start justify-between gap-2.5">
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={minimizeBatchDownloader}
-              aria-label="Minimize download popup"
-              title="Back / Minimize"
-              className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center bg-transparent border-0 text-slate-300 hover:text-white cursor-pointer shrink-0 -ml-1.5"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            <div className="w-10 h-14 rounded-lg overflow-hidden bg-[#0F261E] border border-white/[0.08] shrink-0">
-              {anime.posterImage || anime.coverImage ? (
-                <img
-                  src={anime.posterImage || anime.coverImage}
-                  alt={anime.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-slate-500">
-                  <Film className="w-5 h-5" />
-                </div>
-              )}
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2
-                  id="batch-download-title"
-                  className="font-display text-base sm:text-lg font-bold text-white truncate"
-                >
-                  {anime.title}
-                </h2>
-                {loadingSeasons && (
-                  <Loader2 className="w-3.5 h-3.5 text-madder-400 animate-spin shrink-0" aria-label="Loading episodes" />
+      <div className="flex flex-col flex-1 min-h-0 w-full h-full">
+        {/* Pinned Full-Screen Header */}
+        <div className="shrink-0 bg-[#0B1C16] border-b border-white/[0.08]">
+          <div className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-3 pb-2.5 flex items-start justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={minimizeBatchDownloader}
+                aria-label="Minimize download popup"
+                title="Back / Minimize"
+                className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center bg-transparent border-0 text-slate-300 hover:text-white cursor-pointer shrink-0 -ml-1.5"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+              <div className="w-10 h-14 rounded-lg overflow-hidden bg-[#0F261E] border border-white/[0.08] shrink-0">
+                {anime.posterImage || anime.coverImage ? (
+                  <img
+                    src={anime.posterImage || anime.coverImage}
+                    alt={anime.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-slate-500">
+                    <Film className="w-5 h-5" />
+                  </div>
                 )}
               </div>
-              <p className="text-xs text-slate-400 font-mono">
-                {seasonEpisodes.length} {seasonEpisodes.length === 1 ? 'Episode' : 'Episodes'}
-              </p>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h2
+                    id="batch-download-title"
+                    className="font-display text-base sm:text-lg font-bold text-white truncate"
+                  >
+                    {anime.title}
+                  </h2>
+                  {loadingSeasons && (
+                    <Loader2 className="w-3.5 h-3.5 text-madder-400 animate-spin shrink-0" aria-label="Loading episodes" />
+                  )}
+                </div>
+                <p className="text-xs text-slate-400 font-mono">
+                  {seasonEpisodes.length} {seasonEpisodes.length === 1 ? 'Episode' : 'Episodes'}
+                </p>
+              </div>
             </div>
-          </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                closeBatchDownloader();
-                onNavigate('/downloads');
-              }}
-              aria-label="Open Downloads manager"
-              className="p-0 bg-transparent border-0 text-xs font-semibold text-emerald-300 hover:text-white transition-colors cursor-pointer"
-            >
-              Downloads
-            </button>
-            <button
-              type="button"
-              onClick={closeBatchDownloader}
-              aria-label="Close batch download dialog"
-              className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center bg-transparent border-0 text-slate-400 hover:text-white cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  closeBatchDownloader();
+                  onNavigate('/downloads');
+                }}
+                aria-label="Open Downloads manager"
+                className="p-0 bg-transparent border-0 text-xs font-semibold text-emerald-300 hover:text-white transition-colors cursor-pointer"
+              >
+                Downloads
+              </button>
+              <button
+                type="button"
+                onClick={closeBatchDownloader}
+                aria-label="Close batch download dialog"
+                className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center bg-transparent border-0 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Scrollable Selection Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] p-3 sm:p-4 space-y-3">
+        {/* Scrollable Full-Screen Selection Body */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch]">
+          <div className="max-w-[1440px] mx-auto p-3 sm:p-6 space-y-4">
           {/* Season Tabs (when multiple seasons exist) */}
           {anime.seasons.length > 1 && (
             <div className="flex items-center gap-4 overflow-x-auto pb-1 border-b border-white/[0.08] no-scrollbar">
@@ -824,7 +823,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
           {/* Episode Tiles (MovieBox Grid or Title List — clean numbers, no MB clutter) */}
           {activeRange ? (
             viewMode === 'grid' ? (
-              <div className="grid grid-cols-5 sm:grid-cols-6 gap-2">
+              <div className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-2 sm:gap-2.5">
                 {activeRange.episodes.map((ep) => {
                   const saved = isEpisodeSaved(ep);
                   const active = getEpisodeActiveState(ep);
@@ -919,10 +918,12 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
               No episodes available.
             </p>
           )}
+          </div>
         </div>
 
-        {/* Pinned Download Area & Device Storage Remaining */}
-        <div className="shrink-0 px-3.5 sm:px-4 py-2.5 border-t border-white/[0.08] bg-[#061A12] space-y-2">
+        {/* Pinned Full-Screen Download Area & Device Storage Remaining */}
+        <div className="shrink-0 border-t border-white/[0.08] bg-[#061A12]">
+          <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-3 space-y-2">
           {/* Device Storage Remaining Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
             <span className="inline-flex items-center gap-1.5 text-slate-300">
@@ -1010,6 +1011,7 @@ export function BatchDownloadModal({ onNavigate }: BatchDownloadModalProps) {
                 </button>
               )}
             </div>
+          </div>
           </div>
         </div>
       </div>

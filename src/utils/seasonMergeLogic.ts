@@ -1,6 +1,7 @@
 import type { Anime, Episode, Season } from '../types/anime';
 import type { ResolvedSeasonInfo } from './animeSeasonsResolver';
 import { createUnavailableSources } from './anilistMapper';
+import { isLocalAiAssetUrl, sanitizeRealImageUrl } from './animeImageLogic';
 
 /**
  * Ensures every season in an anime contains a complete, contiguous 1..N episode list
@@ -32,7 +33,10 @@ export function fillContiguousEpisodesForSeason(
     season.episodes[0]?.durationSeconds ||
     (anime.type === 'Movie' ? 6600 : 1440);
   const fallbackThumb =
-    options?.defaultThumbnail || anime.coverImage || anime.posterImage || '';
+    sanitizeRealImageUrl(options?.defaultThumbnail) ||
+    sanitizeRealImageUrl(anime.coverImage) ||
+    sanitizeRealImageUrl(anime.posterImage) ||
+    '';
   const fallbackYear = options?.releaseYear || season.releaseYear || anime.releaseYear;
   const metaMap = options?.episodeMeta || {};
 
@@ -40,14 +44,25 @@ export function fillContiguousEpisodesForSeason(
   for (let epNum = 1; epNum <= finalCount; epNum += 1) {
     const existing = existingByNumber.get(epNum);
     const liveMeta = metaMap[epNum];
+    const cleanLiveThumb = sanitizeRealImageUrl(liveMeta?.thumbnail);
 
     if (existing) {
       const hasGenericTitle = /^episode\s+\d+$/i.test(existing.title.trim());
+      const cleanExistingThumb = isLocalAiAssetUrl(existing.thumbnail)
+        ? ''
+        : sanitizeRealImageUrl(existing.thumbnail);
+      const isSeriesFallbackThumb =
+        !cleanExistingThumb ||
+        cleanExistingThumb === anime.coverImage ||
+        cleanExistingThumb === anime.posterImage;
       episodes.push({
         ...existing,
         seasonNumber: season.seasonNumber,
         title: hasGenericTitle && liveMeta?.title ? liveMeta.title : existing.title,
-        thumbnail: existing.thumbnail || liveMeta?.thumbnail || fallbackThumb,
+        thumbnail:
+          isSeriesFallbackThumb && cleanLiveThumb
+            ? cleanLiveThumb
+            : cleanExistingThumb || cleanLiveThumb || fallbackThumb,
       });
     } else {
       const epTitle =
@@ -64,7 +79,7 @@ export function fillContiguousEpisodesForSeason(
             ? `Feature presentation of ${anime.title}.`
             : `${anime.title} — ${season.title}, Episode ${epNum}.`,
         durationSeconds: fallbackDuration,
-        thumbnail: liveMeta?.thumbnail || fallbackThumb,
+        thumbnail: cleanLiveThumb || fallbackThumb,
         airedDate: `${fallbackYear}`,
         sources: createUnavailableSources(),
         subtitles: [],

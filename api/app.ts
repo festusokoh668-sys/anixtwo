@@ -18,14 +18,12 @@ import {
   resolveRequestOrigin,
 } from '../src/utils/ogMetadata.ts';
 import {
-  canRelaySharePayload,
+  appendShareMessages,
   createShareRoom,
-  deleteShareRoom,
-  drainShareInbox,
-  getShareRoom,
+  drainShareInboxForPeer,
+  getSharePersistenceInfo,
   joinShareRoom,
-  pushToShareInbox,
-  verifyRoomParticipant,
+  leaveShareRoom,
   type SharePeerRole,
 } from '../src/utils/qrShareServerStore.ts';
 import { normalizeQrShareCode } from '../src/utils/qrVideoShareLogic.ts';
@@ -36,6 +34,17 @@ const SHARE_CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
 };
+
+const ALLOWED_SHARE_CONTROL_TYPES = new Set([
+  'share:meta',
+  'share:ack',
+  'share:complete',
+  'share:signal',
+  'share:error',
+]);
+const MAX_SHARE_BATCH_ITEMS = 24;
+const MAX_SHARE_BIN_B64_LEN = 260_000;
+const MAX_SHARE_JSON_LEN = 64_000;
 
 const serverAllowanceLedger = new Map<string, Set<string>>();
 
@@ -343,7 +352,11 @@ function handleSocialPreviewHtml(request: Request, searchParams: URLSearchParams
     host: request.headers.get('host'),
     forwardedProto: request.headers.get('x-forwarded-proto'),
     requestUrl: request.url,
-    envOrigin: process.env.APP_URL || process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    envOrigin:
+      process.env.APP_URL ||
+      process.env.URL ||
+      process.env.DEPLOY_PRIME_URL ||
+      process.env.VERCEL_PROJECT_PRODUCTION_URL,
   });
   const rawPath = (searchParams.get('path') || '/').trim();
   const safePath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
@@ -358,6 +371,38 @@ function handleSocialPreviewHtml(request: Request, searchParams: URLSearchParams
       'Cache-Control': 'public, max-age=300, s-maxage=600',
     },
   });
+}
+
+async function handleShareCreateResponse() {
+  try {
+    const room = await createShareRoom();
+    const persistence = getSharePersistenceInfo();
+    return Response.json(
+      {
+        ok: true,
+        code: room.code,
+        token: room.senderToken,
+        ephemeral: !persistence.persistent,
+        persistence: persistence.backend,
+        supportsWebSocket: false,
+      },
+      {
+        status: 200,
+        headers: {
+          ...SHARE_CORS_HEADERS,
+          'X-Sora-Share-Persistence': persistence.persistent ? 'persistent' : 'ephemeral',
+        },
+      }
+    );
+  } catch (err) {
+    return Response.json(
+      {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to create QR share session.',
+      },
+      { status: 503, headers: SHARE_CORS_HEADERS }
+    );
+  }
 }
 
 export async function GET(request: Request) {
@@ -377,50 +422,51 @@ export async function GET(request: Request) {
     return handleSkipTimesGet(searchParams);
   }
   if (route === 'share-create' || pathname.endsWith('/share/create')) {
-    const room = createShareRoom();
-    return Response.json(
-      { ok: true, code: room.code, token: room.senderToken, ephemeral: true },
-      {
-        status: 200,
-        headers: {
-          ...SHARE_CORS_HEADERS,
-          'X-Sora-Share-Persistence': 'ephemeral',
-        },
-      }
-    );
+    return handleShareCreateResponse();
   }
   if (route === 'share-poll' || pathname.endsWith('/share/poll')) {
     const code = normalizeQrShareCode(searchParams.get('code') || '');
     const roleRaw = searchParams.get('role') || '';
     const role: SharePeerRole | null =
       roleRaw === 'sender' ? 'sender' : roleRaw === 'receiver' ? 'receiver' : null;
-    const token = searchParams.get('token') || '';
+    const token = (searchParams.get('token') || '').trim();
     const afterSeq = Math.max(0, Math.floor(Number(searchParams.get('after') || 0) || 0));
-    const room = getShareRoom(code);
-    if (!room || !role) {
+    if (!code || !role) {
       return Response.json(
         { ok: false, error: 'Share session expired or was closed.' },
         { status: 404, headers: SHARE_CORS_HEADERS }
       );
     }
-    if (!verifyRoomParticipant(room, role, token)) {
+    const drained = await drainShareInboxForPeer({ code, role, token, afterSeq });
+    if (!drained.ok) {
       return Response.json(
-        { ok: false, error: 'Unauthorized share participant.' },
-        { status: 403, headers: SHARE_CORS_HEADERS }
+        { ok: false, error: drained.error },
+        { status: drained.status, headers: SHARE_CORS_HEADERS }
       );
     }
-    const { items, latestSeq } = drainShareInbox(room, role, afterSeq);
-    return Response.json({ ok: true, items, latestSeq }, { status: 200, headers: SHARE_CORS_HEADERS });
+    return Response.json(
+      { ok: true, items: drained.items, latestSeq: drained.latestSeq },
+      { status: 200, headers: SHARE_CORS_HEADERS }
+    );
   }
   if (route === 'app-version' || pathname.endsWith('/app-version')) {
-    const buildId =
-      (process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || 'serverless').trim();
+    const buildId = (
+      process.env.COMMIT_REF ||
+      process.env.DEPLOY_ID ||
+      process.env.VERCEL_GIT_COMMIT_SHA ||
+      process.env.VERCEL_DEPLOYMENT_ID ||
+      'serverless'
+    ).trim();
     const origin = resolveRequestOrigin({
       forwardedHost: request.headers.get('x-forwarded-host'),
       host: request.headers.get('host'),
       forwardedProto: request.headers.get('x-forwarded-proto'),
       requestUrl: request.url,
-      envOrigin: process.env.APP_URL || process.env.VERCEL_PROJECT_PRODUCTION_URL,
+      envOrigin:
+        process.env.APP_URL ||
+        process.env.URL ||
+        process.env.DEPLOY_PRIME_URL ||
+        process.env.VERCEL_PROJECT_PRODUCTION_URL,
     });
     return Response.json(
       {
@@ -440,17 +486,7 @@ export async function POST(request: Request) {
   const route = searchParams.get('__route') || '';
 
   if (route === 'share-create' || pathname.endsWith('/share/create')) {
-    const room = createShareRoom();
-    return Response.json(
-      { ok: true, code: room.code, token: room.senderToken, ephemeral: true },
-      {
-        status: 200,
-        headers: {
-          ...SHARE_CORS_HEADERS,
-          'X-Sora-Share-Persistence': 'ephemeral',
-        },
-      }
-    );
+    return handleShareCreateResponse();
   }
   if (route === 'share-join' || pathname.endsWith('/share/join')) {
     let body: Record<string, unknown> = {};
@@ -463,7 +499,7 @@ export async function POST(request: Request) {
         { status: 400, headers: SHARE_CORS_HEADERS }
       );
     }
-    const joined = joinShareRoom(String(body.code || ''), {
+    const joined = await joinShareRoom(String(body.code || ''), {
       allowReclaimIfReceiverSocketClosed: true,
       previousToken: typeof body.previousToken === 'string' ? body.previousToken : null,
     });
@@ -473,9 +509,23 @@ export async function POST(request: Request) {
         { status: joined.status, headers: SHARE_CORS_HEADERS }
       );
     }
+    const persistence = getSharePersistenceInfo();
     return Response.json(
-      { ok: true, code: joined.room.code, token: joined.receiverToken },
-      { status: 200, headers: SHARE_CORS_HEADERS }
+      {
+        ok: true,
+        code: joined.room.code,
+        token: joined.receiverToken,
+        ephemeral: !persistence.persistent,
+        persistence: persistence.backend,
+        supportsWebSocket: false,
+      },
+      {
+        status: 200,
+        headers: {
+          ...SHARE_CORS_HEADERS,
+          'X-Sora-Share-Persistence': persistence.persistent ? 'persistent' : 'ephemeral',
+        },
+      }
     );
   }
   if (route === 'share-send' || pathname.endsWith('/share/send')) {
@@ -490,59 +540,79 @@ export async function POST(request: Request) {
       );
     }
     const code = normalizeQrShareCode(String(body.code || ''));
-    const role = body.role === 'receiver' ? 'receiver' : body.role === 'sender' ? 'sender' : null;
-    const token = String(body.token || '');
-    const room = getShareRoom(code);
-    if (!room || !role) {
+    const role: SharePeerRole | null =
+      body.role === 'receiver' ? 'receiver' : body.role === 'sender' ? 'sender' : null;
+    const token = String(body.token || '').trim();
+    if (!code || !role) {
       return Response.json(
         { ok: false, error: 'Share session expired or was closed.' },
         { status: 404, headers: SHARE_CORS_HEADERS }
       );
     }
-    if (!verifyRoomParticipant(room, role, token)) {
+    if (!Array.isArray(body.messages) || body.messages.length > MAX_SHARE_BATCH_ITEMS) {
       return Response.json(
-        { ok: false, error: 'Unauthorized share participant.' },
-        { status: 403, headers: SHARE_CORS_HEADERS }
+        { ok: false, error: 'Invalid share message batch.' },
+        { status: 400, headers: SHARE_CORS_HEADERS }
       );
     }
-    const activeNow = Date.now();
-    room.lastActiveAt = activeNow;
-    if (role === 'sender') room.senderLastActiveAt = activeNow;
-    else room.receiverLastActiveAt = activeNow;
-    const targetRole: SharePeerRole = role === 'sender' ? 'receiver' : 'sender';
-    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
-    for (let i = 0; i < rawMessages.length; i += 1) {
-      const item = rawMessages[i] as Record<string, unknown> | null;
+
+    const validatedMessages: Array<{ kind: 'json' | 'bin'; data: unknown }> = [];
+    for (let i = 0; i < body.messages.length; i += 1) {
+      const item = body.messages[i] as Record<string, unknown> | null;
       if (!item || typeof item !== 'object') continue;
-      if (item.kind === 'bin' && typeof item.data === 'string') {
-        const guard = canRelaySharePayload(room, role, 'bin');
-        if (!guard.ok) {
+      if (item.kind === 'bin') {
+        if (typeof item.data !== 'string' || item.data.length === 0 || item.data.length > MAX_SHARE_BIN_B64_LEN) {
           return Response.json(
-            { ok: false, error: guard.error },
-            { status: guard.status, headers: SHARE_CORS_HEADERS }
+            { ok: false, error: 'Invalid or oversized binary share chunk.' },
+            { status: 400, headers: SHARE_CORS_HEADERS }
           );
         }
-        const pushed = pushToShareInbox(room, targetRole, 'bin', item.data);
-        if (!pushed) {
+        validatedMessages.push({ kind: 'bin', data: item.data });
+      } else if (item.kind === 'json') {
+        if (!item.data || typeof item.data !== 'object' || Array.isArray(item.data)) {
           return Response.json(
-            { ok: false, queueFull: true, acceptedCount: i },
-            { status: 200, headers: SHARE_CORS_HEADERS }
+            { ok: false, error: 'Invalid control share message.' },
+            { status: 400, headers: SHARE_CORS_HEADERS }
           );
         }
-      } else if (item.kind === 'json' && item.data && typeof item.data === 'object') {
-        const payloadData = item.data as Record<string, unknown>;
-        const guard = canRelaySharePayload(room, role, 'json', String(payloadData.type || ''));
-        if (!guard.ok) {
+        const payloadObj = item.data as Record<string, unknown>;
+        const msgType = String(payloadObj.type || '');
+        if (!ALLOWED_SHARE_CONTROL_TYPES.has(msgType)) {
           return Response.json(
-            { ok: false, error: guard.error },
-            { status: guard.status, headers: SHARE_CORS_HEADERS }
+            { ok: false, error: 'Unsupported share control message type.' },
+            { status: 400, headers: SHARE_CORS_HEADERS }
           );
         }
-        pushToShareInbox(room, targetRole, 'json', payloadData);
+        if (JSON.stringify(payloadObj).length > MAX_SHARE_JSON_LEN) {
+          return Response.json(
+            { ok: false, error: 'Oversized share control message.' },
+            { status: 400, headers: SHARE_CORS_HEADERS }
+          );
+        }
+        validatedMessages.push({ kind: 'json', data: payloadObj });
       }
     }
+
+    const relayed = await appendShareMessages({
+      code,
+      role,
+      token,
+      messages: validatedMessages,
+    });
+    if (!relayed.ok) {
+      if (relayed.queueFull) {
+        return Response.json(
+          { ok: false, queueFull: true, acceptedCount: relayed.acceptedCount || 0 },
+          { status: 200, headers: SHARE_CORS_HEADERS }
+        );
+      }
+      return Response.json(
+        { ok: false, error: relayed.error || 'Share transfer failed.' },
+        { status: relayed.status, headers: SHARE_CORS_HEADERS }
+      );
+    }
     return Response.json(
-      { ok: true, acceptedCount: rawMessages.length },
+      { ok: true, acceptedCount: relayed.acceptedCount },
       { status: 200, headers: SHARE_CORS_HEADERS }
     );
   }
@@ -555,19 +625,11 @@ export async function POST(request: Request) {
       body = {};
     }
     const code = normalizeQrShareCode(String(body.code || ''));
-    const role = body.role === 'receiver' ? 'receiver' : body.role === 'sender' ? 'sender' : null;
-    const token = String(body.token || '');
-    const room = getShareRoom(code);
-    if (room && role && verifyRoomParticipant(room, role, token)) {
-      if (role === 'sender') {
-        room.senderOnline = false;
-        pushToShareInbox(room, 'receiver', 'json', { type: 'share:peer_left', role: 'sender' });
-        deleteShareRoom(room.code);
-      } else {
-        room.receiverJoined = false;
-        room.receiverToken = null;
-        pushToShareInbox(room, 'sender', 'json', { type: 'share:peer_left', role: 'receiver' });
-      }
+    const role: SharePeerRole | null =
+      body.role === 'receiver' ? 'receiver' : body.role === 'sender' ? 'sender' : null;
+    const token = String(body.token || '').trim();
+    if (code && role && token) {
+      await leaveShareRoom({ code, role, token });
     }
     return Response.json({ ok: true }, { status: 200, headers: SHARE_CORS_HEADERS });
   }

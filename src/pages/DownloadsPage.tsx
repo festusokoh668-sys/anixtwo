@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   BookOpen,
   BookText,
   ChevronDown,
@@ -40,7 +41,7 @@ import {
 import { formatOfflineBytes } from '../utils/offlineManifestLogic';
 import { formatEtaDuration } from '../utils/adaptiveNetworkDownloader';
 import { buildQrShareUrl, parseQrShareCode } from '../utils/qrVideoShareLogic';
-import { buildImageProxyFallbackUrl } from '../utils/animeImageLogic';
+import { buildImageProxyFallbackUrl, pickNonAiImageUrl } from '../utils/animeImageLogic';
 import {
   mapAniListMediaToAnime,
   mergeAnimeSearchResults,
@@ -51,6 +52,7 @@ import { fetchAniListJson } from '../utils/anilistClientCache';
 interface DownloadsPageProps {
   onNavigate: (path: string) => void;
   initialSearch?: string;
+  onBack?: () => void;
 }
 
 interface GroupedOfflineNovel {
@@ -113,11 +115,20 @@ function resolveEpisodeIdFromQueueItem(id: string, explicitEpisodeId?: string): 
   return '';
 }
 
-export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps) {
+export function DownloadsPage({ onNavigate, initialSearch, onBack }: DownloadsPageProps) {
+  const handleBack = () => {
+    if (onBack) {
+      onBack();
+    } else {
+      onNavigate('/');
+    }
+  };
   const { catalog, liveSyncState, cacheExternalAnime } = useLibrary();
   const {
     isOnline,
     isInstalled,
+    isInstallable,
+    installPWA,
     openPWAGate,
     offlineEpisodes,
     offlineChapters,
@@ -461,30 +472,42 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
   };
 
   return (
-    <main className="min-h-screen bg-transparent text-slate-100 pt-16 sm:pt-18 pb-20 lg:pb-12 px-3 sm:px-6">
-      <div className="max-w-5xl mx-auto space-y-3.5">
-        {/* Header & Storage Summary */}
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-white/[0.08] pb-3.5">
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-2">
-              <h1 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight">
-                Downloads
-              </h1>
-              {!isOnline && (
-                <span className="inline-flex items-center gap-1 text-xs font-mono text-amber-300">
-                  <WifiOff className="w-3.5 h-3.5" />
-                  <span>Offline</span>
-                </span>
-              )}
+    <main className="min-h-screen w-full bg-transparent text-slate-100 pb-12">
+      {/* Full-Width Sticky Header matching SearchPage */}
+      <header className="sticky top-0 z-30 w-full bg-[#071510]/86 backdrop-blur-xl border-b border-emerald-400/[0.14] pt-[max(0.6rem,env(safe-area-inset-top))] pb-2.5">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 flex items-center justify-between gap-2.5 sm:gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              aria-label="Go back"
+              onClick={handleBack}
+              className="inline-flex h-10 w-10 sm:w-auto sm:px-3 items-center justify-center gap-1.5 rounded-lg bg-[#0D211A]/85 border border-emerald-400/[0.16] text-sm font-medium text-[#F2FAF6] hover:bg-[#133025] hover:border-emerald-400/30 transition-colors cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span className="hidden sm:inline">Back</span>
+            </button>
+
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-2">
+                <h1 className="font-display text-lg sm:text-2xl font-bold text-white tracking-tight truncate">
+                  Downloads
+                </h1>
+                {!isOnline && (
+                  <span className="inline-flex items-center gap-1 text-xs font-mono text-amber-300 shrink-0">
+                    <WifiOff className="w-3.5 h-3.5" />
+                    <span>Offline</span>
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] sm:text-xs text-slate-400 font-mono truncate">
+                {formatOfflineBytes(storageSummary.totalOfflineBytes)} · {storageSummary.episodeCount}{' '}
+                ep · {storageSummary.mangaChapterCount} manga · {storageSummary.novelChapterCount}{' '}
+                novel
+              </p>
             </div>
-            <p className="text-xs sm:text-sm text-slate-400">
-              {formatOfflineBytes(storageSummary.totalOfflineBytes)} · {storageSummary.episodeCount}{' '}
-              ep · {storageSummary.mangaChapterCount} manga · {storageSummary.novelChapterCount}{' '}
-              novel
-            </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={() =>
@@ -497,9 +520,9 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
               }
               aria-label="Send episode via QR code"
               title="Send video via QR"
-              className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center p-1 bg-transparent border-0 text-slate-200 hover:text-emerald-300 transition-colors cursor-pointer"
+              className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center p-1 bg-transparent border-0 text-slate-200 hover:text-emerald-300 transition-colors cursor-pointer"
             >
-              <SendQrGlyph className="w-7 h-7" />
+              <SendQrGlyph className="w-6 h-6 sm:w-7 sm:h-7" />
             </button>
 
             <button
@@ -514,9 +537,9 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
               }
               aria-label="Receive episode via QR code"
               title="Receive video via QR"
-              className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center p-1 bg-transparent border-0 text-slate-200 hover:text-madder-300 transition-colors cursor-pointer"
+              className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center p-1 bg-transparent border-0 text-slate-200 hover:text-madder-300 transition-colors cursor-pointer"
             >
-              <ReceiveQrGlyph className="w-7 h-7" />
+              <ReceiveQrGlyph className="w-6 h-6 sm:w-7 sm:h-7" />
             </button>
 
             {totalSaved > 0 && (
@@ -529,14 +552,14 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                         setConfirmClearAll(false);
                         await clearAllOfflineDownloads();
                       }}
-                      className="min-h-[44px] px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 text-xs font-semibold text-white cursor-pointer"
+                      className="min-h-[40px] px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-500 text-xs font-semibold text-white cursor-pointer"
                     >
                       Confirm
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmClearAll(false)}
-                      className="min-h-[44px] px-2 py-1.5 bg-transparent border-0 text-xs text-slate-300 hover:text-white cursor-pointer"
+                      className="min-h-[40px] px-2 py-1.5 bg-transparent border-0 text-xs text-slate-300 hover:text-white cursor-pointer"
                     >
                       Cancel
                     </button>
@@ -545,16 +568,19 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                   <button
                     type="button"
                     onClick={() => setConfirmClearAll(true)}
-                    className="min-h-[44px] inline-flex items-center gap-1.5 px-1 py-1.5 bg-transparent border-0 text-xs text-slate-400 hover:text-amber-300 transition-colors cursor-pointer"
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-1 py-1.5 bg-transparent border-0 text-xs text-slate-400 hover:text-amber-300 transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>Clear All</span>
+                    <span className="hidden sm:inline">Clear All</span>
                   </button>
                 )}
               </div>
             )}
           </div>
         </div>
+      </header>
+
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-3.5 sm:pt-4 space-y-4">
 
         {/* App & Device Storage Remaining Card */}
         {(() => {
@@ -626,11 +652,13 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
             </div>
             <button
               type="button"
-              onClick={() =>
-                openPWAGate(
-                  'Install Sora Two to watch offline.'
-                )
-              }
+              onClick={() => {
+                if (isInstallable) {
+                  void installPWA();
+                  return;
+                }
+                openPWAGate('Install Sora Two to watch offline.');
+              }}
               className="inline-flex items-center justify-center gap-2 rounded-lg bg-madder-600 hover:bg-madder-500 px-4 py-2 text-xs font-semibold text-white transition-colors shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
@@ -1413,7 +1441,10 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
             </div>
 
             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5 sm:gap-4">
-              {otherAnimeToDownload.map((anime) => (
+              {otherAnimeToDownload.map((anime) => {
+                const posterSrc = pickNonAiImageUrl(anime.posterImage, anime.fallbackPosterImage);
+                const safeFallbackPoster = pickNonAiImageUrl(anime.fallbackPosterImage);
+                return (
                 <article
                   key={anime.id}
                   className="flex flex-col"
@@ -1425,29 +1456,39 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                       aria-label={`Open ${anime.title}`}
                       className="w-full h-full block p-0 border-0 bg-transparent cursor-pointer"
                     >
-                      <img
-                        src={anime.posterImage || anime.fallbackPosterImage || ''}
-                        alt={anime.title}
-                        referrerPolicy="no-referrer"
-                        onError={(e) => {
-                          const img = e.currentTarget;
-                          const triedProxy = img.getAttribute('data-proxy-tried') === '1';
-                          const proxied = !triedProxy
-                            ? buildImageProxyFallbackUrl(anime.posterImage)
-                            : null;
-                          if (proxied) {
-                            img.setAttribute('data-proxy-tried', '1');
-                            img.src = proxied;
-                          } else if (
-                            anime.fallbackPosterImage &&
-                            img.getAttribute('data-fallback-tried') !== '1'
-                          ) {
-                            img.setAttribute('data-fallback-tried', '1');
-                            img.src = anime.fallbackPosterImage;
-                          }
-                        }}
-                        className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
-                      />
+                      {posterSrc ? (
+                        <img
+                          src={posterSrc}
+                          alt={anime.title}
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            const img = e.currentTarget;
+                            const triedProxy = img.getAttribute('data-proxy-tried') === '1';
+                            const proxied = !triedProxy
+                              ? buildImageProxyFallbackUrl(posterSrc)
+                              : null;
+                            if (proxied) {
+                              img.setAttribute('data-proxy-tried', '1');
+                              img.src = proxied;
+                            } else if (
+                              safeFallbackPoster &&
+                              img.getAttribute('data-fallback-tried') !== '1'
+                            ) {
+                              img.setAttribute('data-fallback-tried', '1');
+                              img.src = safeFallbackPoster;
+                            } else {
+                              img.style.display = 'none';
+                            }
+                          }}
+                          className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-gradient-to-br from-[#122D23] to-[#0A1A14] flex items-center justify-center p-2 text-center">
+                          <span className="font-display text-xs font-semibold text-[#F2FAF6] line-clamp-3">
+                            {anime.title}
+                          </span>
+                        </div>
+                      )}
                     </button>
 
                     <div className="pointer-events-none absolute top-1.5 right-1.5 flex items-center gap-1.5 z-10">
@@ -1493,7 +1534,8 @@ export function DownloadsPage({ onNavigate, initialSearch }: DownloadsPageProps)
                     </button>
                   </div>
                 </article>
-              ))}
+                );
+              })}
             </div>
           </section>
         )}

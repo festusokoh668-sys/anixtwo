@@ -26,19 +26,17 @@ import {
   uint8ToBase64,
 } from './src/utils/qrVideoShareLogic.ts';
 import {
+  appendShareMessages,
   canRelaySharePayload,
   createShareRoom,
-  deleteShareRoom,
-  drainShareInbox,
-  exportShareRoomsSnapshot,
+  drainShareInboxForPeer,
+  getSharePersistenceInfo,
   getShareRoom,
   joinShareRoom,
-  pushToShareInbox,
-  restoreShareRoomsSnapshot,
+  leaveShareRoom,
   verifyRoomParticipant,
   type SharePeerRole,
 } from './src/utils/qrShareServerStore.ts';
-import os from 'os';
 import {
   buildMangaSpreadSvg,
   fetchAniListMediaById,
@@ -235,46 +233,10 @@ interface ShareRoomSockets {
   receiverGraceTimer: ReturnType<typeof setTimeout> | null;
 }
 
-const SHARE_ROOMS_SNAPSHOT_PATH = path.join(os.tmpdir(), 'sora-qr-share-rooms.json');
-let shareRoomsSaveTimer: ReturnType<typeof setTimeout> | null = null;
-
-function restoreShareRoomsFromDisk(): void {
-  try {
-    if (fs.existsSync(SHARE_ROOMS_SNAPSHOT_PATH)) {
-      const raw = fs.readFileSync(SHARE_ROOMS_SNAPSHOT_PATH, 'utf8');
-      if (raw.trim()) {
-        restoreShareRoomsSnapshot(JSON.parse(raw));
-      }
-    }
-  } catch {
-    // Non-fatal; fresh store starts cleanly
-  }
-}
-
-function scheduleShareRoomsSnapshotSave(): void {
-  if (shareRoomsSaveTimer) return;
-  shareRoomsSaveTimer = setTimeout(() => {
-    shareRoomsSaveTimer = null;
-    try {
-      const snap = exportShareRoomsSnapshot();
-      const tmpPath = `${SHARE_ROOMS_SNAPSHOT_PATH}.${process.pid}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(snap), 'utf8');
-      fs.renameSync(tmpPath, SHARE_ROOMS_SNAPSHOT_PATH);
-    } catch {
-      // Non-fatal snapshot persistence
-    }
-  }, 150);
-  if (typeof shareRoomsSaveTimer.unref === 'function') {
-    shareRoomsSaveTimer.unref();
-  }
-}
-
-restoreShareRoomsFromDisk();
-
 const shareSocketsByCode = new Map<string, ShareRoomSockets>();
 const shareSocketMeta = new WeakMap<
   WebSocket,
-  { code: string; role: SharePeerRole; alive: boolean; missedPongs: number }
+  { code: string; role: SharePeerRole; token: string; alive: boolean; missedPongs: number }
 >();
 
 function getOrCreateRoomSockets(code: string): ShareRoomSockets {
@@ -303,30 +265,37 @@ function clearShareGraceTimer(code: string, role: SharePeerRole): void {
   }
 }
 
-function deliverShareJson(
+async function deliverShareJson(
   code: string,
-  targetRole: SharePeerRole,
+  fromRole: SharePeerRole,
+  token: string,
   payload: Record<string, unknown>
-): boolean {
-  const room = getShareRoom(code);
-  if (!room) return false;
+): Promise<{ ok: boolean; status: number; error?: string }> {
+  const targetRole: SharePeerRole = fromRole === 'sender' ? 'receiver' : 'sender';
   const sockets = shareSocketsByCode.get(code);
   const targetWs = targetRole === 'sender' ? sockets?.senderWs : sockets?.receiverWs;
   if (targetWs && targetWs.readyState === WebSocket.OPEN) {
     sendJson(targetWs, payload);
-    room.lastActiveAt = Date.now();
-    return true;
+    return { ok: true, status: 200 };
   }
-  return pushToShareInbox(room, targetRole, 'json', payload);
+  const appended = await appendShareMessages({
+    code,
+    role: fromRole,
+    token,
+    messages: [{ kind: 'json', data: payload }],
+  });
+  return appended.ok
+    ? { ok: true, status: 200 }
+    : { ok: false, status: appended.status, error: appended.error };
 }
 
-function deliverShareBinary(
+async function deliverShareBinary(
   code: string,
-  targetRole: SharePeerRole,
+  fromRole: SharePeerRole,
+  token: string,
   rawBufferOrBase64: Buffer | Uint8Array | ArrayBuffer | string
-): boolean {
-  const room = getShareRoom(code);
-  if (!room) return false;
+): Promise<{ ok: boolean; status: number; queueFull?: boolean; error?: string }> {
+  const targetRole: SharePeerRole = fromRole === 'sender' ? 'receiver' : 'sender';
   const sockets = shareSocketsByCode.get(code);
   const targetWs = targetRole === 'sender' ? sockets?.senderWs : sockets?.receiverWs;
   if (targetWs && targetWs.readyState === WebSocket.OPEN) {
@@ -340,8 +309,7 @@ function deliverShareBinary(
     } else {
       targetWs.send(rawBufferOrBase64, { binary: true });
     }
-    room.lastActiveAt = Date.now();
-    return true;
+    return { ok: true, status: 200 };
   }
   let b64: string;
   if (typeof rawBufferOrBase64 === 'string') {
@@ -357,15 +325,27 @@ function deliverShareBinary(
       )
     );
   }
-  return pushToShareInbox(room, targetRole, 'bin', b64);
+  const appended = await appendShareMessages({
+    code,
+    role: fromRole,
+    token,
+    messages: [{ kind: 'bin', data: b64 }],
+  });
+  return appended.ok
+    ? { ok: true, status: 200 }
+    : {
+        ok: false,
+        status: appended.status,
+        queueFull: appended.queueFull,
+        error: appended.error,
+      };
 }
 
-function handleShareLeave(code: string, role: SharePeerRole): void {
+async function handleShareLeave(code: string, role: SharePeerRole, token: string): Promise<void> {
   const cleanCode = normalizeQrShareCode(code);
   if (!cleanCode) return;
   clearShareGraceTimer(cleanCode, role);
   const sockets = shareSocketsByCode.get(cleanCode);
-  const room = getShareRoom(cleanCode);
 
   if (role === 'sender') {
     if (sockets?.senderWs) {
@@ -373,13 +353,11 @@ function handleShareLeave(code: string, role: SharePeerRole): void {
       sockets.senderWs = null;
     }
     if (sockets?.receiverGraceTimer) clearTimeout(sockets.receiverGraceTimer);
-    if (room) {
-      room.senderOnline = false;
-      deliverShareJson(cleanCode, 'receiver', { type: 'share:peer_left', role: 'sender' });
+    if (sockets?.receiverWs && sockets.receiverWs.readyState === WebSocket.OPEN) {
+      sendJson(sockets.receiverWs, { type: 'share:peer_left', role: 'sender' });
     }
-    deleteShareRoom(cleanCode);
+    await leaveShareRoom({ code: cleanCode, role: 'sender', token });
     shareSocketsByCode.delete(cleanCode);
-    scheduleShareRoomsSnapshotSave();
     return;
   }
 
@@ -387,12 +365,10 @@ function handleShareLeave(code: string, role: SharePeerRole): void {
     shareSocketMeta.delete(sockets.receiverWs);
     sockets.receiverWs = null;
   }
-  if (room) {
-    room.receiverJoined = false;
-    room.receiverToken = null;
-    deliverShareJson(cleanCode, 'sender', { type: 'share:peer_left', role: 'receiver' });
-    scheduleShareRoomsSnapshotSave();
+  if (sockets?.senderWs && sockets.senderWs.readyState === WebSocket.OPEN) {
+    sendJson(sockets.senderWs, { type: 'share:peer_left', role: 'receiver' });
   }
+  await leaveShareRoom({ code: cleanCode, role: 'receiver', token });
 }
 
 function detachShareSocket(ws: WebSocket, explicitLeave: boolean): void {
@@ -400,9 +376,9 @@ function detachShareSocket(ws: WebSocket, explicitLeave: boolean): void {
   if (!meta) return;
   shareSocketMeta.delete(ws);
 
-  const { code, role } = meta;
+  const { code, role, token } = meta;
   if (explicitLeave) {
-    handleShareLeave(code, role);
+    void handleShareLeave(code, role, token).catch(() => {});
     return;
   }
 
@@ -424,7 +400,13 @@ async function startServer() {
   app.use(express.json({ limit: '4mb' }));
 
   const resolveServerBuildId = (): string => {
-    const envBuild = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.BUILD_ID || '').trim();
+    const envBuild = (
+      process.env.COMMIT_REF ||
+      process.env.DEPLOY_ID ||
+      process.env.VERCEL_GIT_COMMIT_SHA ||
+      process.env.BUILD_ID ||
+      ''
+    ).trim();
     if (envBuild) return envBuild;
     try {
       const distIndex = path.resolve(__dirname, 'dist', 'index.html');
@@ -1213,18 +1195,33 @@ async function startServer() {
     next();
   });
 
-  const handleShareCreateRequest = (_req: express.Request, res: express.Response) => {
-    const room = createShareRoom();
-    getOrCreateRoomSockets(room.code);
-    scheduleShareRoomsSnapshotSave();
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ ok: true, code: room.code, token: room.senderToken });
+  const handleShareCreateRequest = async (_req: express.Request, res: express.Response) => {
+    try {
+      const room = await createShareRoom();
+      const persistence = getSharePersistenceInfo();
+      getOrCreateRoomSockets(room.code);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Sora-Share-Persistence', persistence.persistent ? 'persistent' : 'ephemeral');
+      res.json({
+        ok: true,
+        code: room.code,
+        token: room.senderToken,
+        ephemeral: !persistence.persistent,
+        persistence: persistence.backend,
+        supportsWebSocket: true,
+      });
+    } catch (err) {
+      res.status(503).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to create QR share session.',
+      });
+    }
   };
 
   app.post('/api/share/create', handleShareCreateRequest);
   app.get('/api/share/create', handleShareCreateRequest);
 
-  app.post('/api/share/join', (req, res) => {
+  app.post('/api/share/join', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const body = (req.body || {}) as Record<string, unknown>;
     const cleanCode = normalizeQrShareCode(String(body.code || ''));
@@ -1232,7 +1229,7 @@ async function startServer() {
     const allowReclaim = Boolean(
       !existingSockets?.receiverWs || existingSockets.receiverWs.readyState !== WebSocket.OPEN
     );
-    const joined = joinShareRoom(String(body.code || ''), {
+    const joined = await joinShareRoom(String(body.code || ''), {
       allowReclaimIfReceiverSocketClosed: allowReclaim,
       previousToken: typeof body.previousToken === 'string' ? body.previousToken : null,
     });
@@ -1241,77 +1238,103 @@ async function startServer() {
       return;
     }
     const sockets = getOrCreateRoomSockets(joined.room.code);
-    scheduleShareRoomsSnapshotSave();
-    // If sender has an open WS, push share:peer_joined immediately & trim duplicate inbox item
     if (sockets.senderWs && sockets.senderWs.readyState === WebSocket.OPEN) {
-      joined.room.senderInbox = joined.room.senderInbox.filter(
-        (item) =>
-          !(
-            item.kind === 'json' &&
-            item.data &&
-            typeof item.data === 'object' &&
-            (item.data as Record<string, unknown>).type === 'share:peer_joined'
-          )
-      );
       sendJson(sockets.senderWs, { type: 'share:peer_joined', code: joined.room.code });
     }
-    res.json({ ok: true, code: joined.room.code, token: joined.receiverToken });
+    const persistence = getSharePersistenceInfo();
+    res.setHeader('X-Sora-Share-Persistence', persistence.persistent ? 'persistent' : 'ephemeral');
+    res.json({
+      ok: true,
+      code: joined.room.code,
+      token: joined.receiverToken,
+      ephemeral: !persistence.persistent,
+      persistence: persistence.backend,
+      supportsWebSocket: true,
+    });
   });
 
-  app.post('/api/share/send', (req, res) => {
+  app.post('/api/share/send', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const body = (req.body || {}) as Record<string, unknown>;
     const code = normalizeQrShareCode(String(body.code || ''));
     const role = body.role === 'receiver' ? 'receiver' : body.role === 'sender' ? 'sender' : null;
     const token = String(body.token || '');
-    const room = getShareRoom(code);
 
-    if (!room || !role) {
+    if (!code || !role) {
       res.status(404).json({ ok: false, error: 'Share session expired or was closed.' });
       return;
     }
-    if (!verifyRoomParticipant(room, role, token)) {
-      res.status(403).json({ ok: false, error: 'Unauthorized share participant.' });
+
+    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+    const targetRole: SharePeerRole = role === 'sender' ? 'receiver' : 'sender';
+    const sockets = shareSocketsByCode.get(code);
+    const targetWs = targetRole === 'sender' ? sockets?.senderWs : sockets?.receiverWs;
+
+    if (targetWs && targetWs.readyState === WebSocket.OPEN) {
+      const room = await getShareRoom(code);
+      if (!room) {
+        res.status(404).json({ ok: false, error: 'Share session expired or was closed.' });
+        return;
+      }
+      if (!verifyRoomParticipant(room, role, token)) {
+        res.status(403).json({ ok: false, error: 'Unauthorized share participant.' });
+        return;
+      }
+      clearShareGraceTimer(room.code, role);
+      for (let i = 0; i < rawMessages.length; i += 1) {
+        const item = rawMessages[i] as Record<string, unknown> | null;
+        if (!item || typeof item !== 'object') continue;
+        if (item.kind === 'bin' && typeof item.data === 'string') {
+          const guard = canRelaySharePayload(room, role, 'bin');
+          if (!guard.ok) {
+            res.status(guard.status).json({ ok: false, error: guard.error });
+            return;
+          }
+          await deliverShareBinary(room.code, role, token, item.data);
+        } else if (item.kind === 'json' && item.data && typeof item.data === 'object') {
+          const payloadData = item.data as Record<string, unknown>;
+          const guard = canRelaySharePayload(room, role, 'json', String(payloadData.type || ''));
+          if (!guard.ok) {
+            res.status(guard.status).json({ ok: false, error: guard.error });
+            return;
+          }
+          await deliverShareJson(room.code, role, token, payloadData);
+        }
+      }
+      res.json({ ok: true, acceptedCount: rawMessages.length });
       return;
     }
 
-    clearShareGraceTimer(room.code, role);
-    const activeNow = Date.now();
-    room.lastActiveAt = activeNow;
-    if (role === 'sender') room.senderLastActiveAt = activeNow;
-    else room.receiverLastActiveAt = activeNow;
-    const targetRole: SharePeerRole = role === 'sender' ? 'receiver' : 'sender';
-    const rawMessages = Array.isArray(body.messages) ? body.messages : [];
-
+    const sanitizedMessages: Array<{ kind: 'json' | 'bin'; data: unknown }> = [];
     for (let i = 0; i < rawMessages.length; i += 1) {
       const item = rawMessages[i] as Record<string, unknown> | null;
       if (!item || typeof item !== 'object') continue;
       if (item.kind === 'bin' && typeof item.data === 'string') {
-        const guard = canRelaySharePayload(room, role, 'bin');
-        if (!guard.ok) {
-          res.status(guard.status).json({ ok: false, error: guard.error });
-          return;
-        }
-        const pushed = deliverShareBinary(room.code, targetRole, item.data);
-        if (!pushed) {
-          res.json({ ok: false, queueFull: true, acceptedCount: i });
-          return;
-        }
+        sanitizedMessages.push({ kind: 'bin', data: item.data });
       } else if (item.kind === 'json' && item.data && typeof item.data === 'object') {
-        const payloadData = item.data as Record<string, unknown>;
-        const guard = canRelaySharePayload(room, role, 'json', String(payloadData.type || ''));
-        if (!guard.ok) {
-          res.status(guard.status).json({ ok: false, error: guard.error });
-          return;
-        }
-        deliverShareJson(room.code, targetRole, payloadData);
+        sanitizedMessages.push({ kind: 'json', data: item.data });
       }
     }
 
-    res.json({ ok: true, acceptedCount: rawMessages.length });
+    const relayed = await appendShareMessages({
+      code,
+      role,
+      token,
+      messages: sanitizedMessages,
+    });
+    if (!relayed.ok) {
+      if (relayed.queueFull) {
+        res.json({ ok: false, queueFull: true, acceptedCount: relayed.acceptedCount || 0 });
+        return;
+      }
+      res.status(relayed.status).json({ ok: false, error: relayed.error || 'Share transfer failed.' });
+      return;
+    }
+    clearShareGraceTimer(code, role);
+    res.json({ ok: true, acceptedCount: relayed.acceptedCount });
   });
 
-  app.get('/api/share/poll', (req, res) => {
+  app.get('/api/share/poll', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const code = normalizeQrShareCode(String(req.query.code || ''));
     const roleRaw = String(req.query.role || '');
@@ -1320,30 +1343,30 @@ async function startServer() {
     const token = String(req.query.token || '');
     const afterSeq = Math.max(0, Math.floor(Number(req.query.after || 0) || 0));
 
-    const room = getShareRoom(code);
-    if (!room || !role) {
+    if (!code || !role) {
       res.status(404).json({ ok: false, error: 'Share session expired or was closed.' });
       return;
     }
-    if (!verifyRoomParticipant(room, role, token)) {
-      res.status(403).json({ ok: false, error: 'Unauthorized share participant.' });
+    const drained = await drainShareInboxForPeer({ code, role, token, afterSeq });
+    if (!drained.ok) {
+      res.status(drained.status).json({ ok: false, error: drained.error });
       return;
     }
-
-    clearShareGraceTimer(room.code, role);
-    const { items, latestSeq } = drainShareInbox(room, role, afterSeq);
-    res.json({ ok: true, items, latestSeq });
+    clearShareGraceTimer(code, role);
+    res.json({ ok: true, items: drained.items, latestSeq: drained.latestSeq });
   });
 
-  app.post('/api/share/leave', (req, res) => {
+  app.post('/api/share/leave', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const body = (req.body || {}) as Record<string, unknown>;
     const code = normalizeQrShareCode(String(body.code || ''));
     const role = body.role === 'receiver' ? 'receiver' : body.role === 'sender' ? 'sender' : null;
     const token = String(body.token || '');
-    const room = getShareRoom(code);
-    if (room && role && verifyRoomParticipant(room, role, token)) {
-      handleShareLeave(room.code, role);
+    if (code && role && token) {
+      const room = await getShareRoom(code);
+      if (room && verifyRoomParticipant(room, role, token)) {
+        await handleShareLeave(room.code, role, token);
+      }
     }
     res.json({ ok: true });
   });
@@ -1410,156 +1433,172 @@ async function startServer() {
     });
 
     ws.on('message', (raw, isBinary) => {
-      const activeMeta = shareSocketMeta.get(ws);
-      if (activeMeta) {
-        activeMeta.alive = true;
-        activeMeta.missedPongs = 0;
-      }
-
-      if (isBinary) {
-        if (!activeMeta) return;
-        const activeRoom = getShareRoom(activeMeta.code);
-        if (!activeRoom) return;
-        const guard = canRelaySharePayload(activeRoom, activeMeta.role, 'bin');
-        if (!guard.ok) {
-          sendJson(ws, { type: 'share:error', message: guard.error });
-          return;
+      void (async () => {
+        const activeMeta = shareSocketMeta.get(ws);
+        if (activeMeta) {
+          activeMeta.alive = true;
+          activeMeta.missedPongs = 0;
         }
-        const targetRole: SharePeerRole = activeMeta.role === 'sender' ? 'receiver' : 'sender';
-        const payloadBuf = Array.isArray(raw) ? Buffer.concat(raw) : raw;
-        deliverShareBinary(
-          activeMeta.code,
-          targetRole,
-          payloadBuf instanceof ArrayBuffer ? Buffer.from(payloadBuf) : payloadBuf
-        );
-        return;
-      }
 
-      let msg: Record<string, unknown>;
-      try {
-        msg = JSON.parse(raw.toString()) as Record<string, unknown>;
-      } catch {
-        sendJson(ws, { type: 'share:error', message: 'Malformed share packet.' });
-        return;
-      }
-
-      const type = String(msg.type || '');
-
-      if (type === 'share:ping') {
-        sendJson(ws, { type: 'share:pong', serverNowMs: Date.now() });
-        return;
-      }
-
-      if (type === 'share:create') {
-        detachShareSocket(ws, true);
-        const room = createShareRoom();
-        const sockets = getOrCreateRoomSockets(room.code);
-        sockets.senderWs = ws;
-        shareSocketMeta.set(ws, { code: room.code, role: 'sender', alive: true, missedPongs: 0 });
-        scheduleShareRoomsSnapshotSave();
-        sendJson(ws, { type: 'share:created', code: room.code, token: room.senderToken });
-        return;
-      }
-
-      if (type === 'share:join') {
-        detachShareSocket(ws, true);
-        const cleanCode = normalizeQrShareCode(String(msg.code || ''));
-        const existingSockets = cleanCode ? shareSocketsByCode.get(cleanCode) : undefined;
-        const allowReclaim = Boolean(
-          !existingSockets?.receiverWs || existingSockets.receiverWs.readyState !== WebSocket.OPEN
-        );
-        const joined = joinShareRoom(String(msg.code || ''), {
-          allowReclaimIfReceiverSocketClosed: allowReclaim,
-          previousToken: typeof msg.previousToken === 'string' ? msg.previousToken : null,
-        });
-        if (!joined.ok) {
-          sendJson(ws, { type: 'share:error', message: joined.error });
-          return;
-        }
-        const sockets = getOrCreateRoomSockets(joined.room.code);
-        sockets.receiverWs = ws;
-        clearShareGraceTimer(joined.room.code, 'receiver');
-        shareSocketMeta.set(ws, { code: joined.room.code, role: 'receiver', alive: true, missedPongs: 0 });
-        scheduleShareRoomsSnapshotSave();
-        sendJson(ws, {
-          type: 'share:joined',
-          code: joined.room.code,
-          token: joined.receiverToken,
-        });
-        if (sockets.senderWs && sockets.senderWs.readyState === WebSocket.OPEN) {
-          joined.room.senderInbox = joined.room.senderInbox.filter(
-            (item) =>
-              !(
-                item.kind === 'json' &&
-                item.data &&
-                typeof item.data === 'object' &&
-                (item.data as Record<string, unknown>).type === 'share:peer_joined'
-              )
-          );
-          sendJson(sockets.senderWs, { type: 'share:peer_joined', code: joined.room.code });
-        }
-        return;
-      }
-
-      if (type === 'share:resume') {
-        const code = normalizeQrShareCode(String(msg.code || ''));
-        const role: SharePeerRole | null =
-          msg.role === 'sender' ? 'sender' : msg.role === 'receiver' ? 'receiver' : null;
-        const token = String(msg.token || '');
-        const afterSeq = Math.max(0, Math.floor(Number(msg.after || 0) || 0));
-        const room = getShareRoom(code);
-        if (!room || !role || !verifyRoomParticipant(room, role, token)) {
-          sendJson(ws, {
-            type: 'share:resume_failed',
-            message: 'WebSocket resume unavailable; continuing over HTTP relay.',
-          });
-          return;
-        }
-        const sockets = getOrCreateRoomSockets(room.code);
-        clearShareGraceTimer(room.code, role);
-        if (role === 'sender') sockets.senderWs = ws;
-        else sockets.receiverWs = ws;
-        shareSocketMeta.set(ws, { code: room.code, role, alive: true, missedPongs: 0 });
-
-        const { items } = drainShareInbox(room, role, afterSeq);
-        sendJson(ws, { type: 'share:resumed', code: room.code, role });
-        for (const item of items) {
-          if (item.kind === 'json') {
-            sendJson(ws, item.data);
-          } else if (item.kind === 'bin' && typeof item.data === 'string') {
-            const bytes = base64ToUint8(item.data);
-            ws.send(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
-              binary: true,
-            });
+        if (isBinary) {
+          if (!activeMeta) return;
+          const activeRoom = await getShareRoom(activeMeta.code);
+          if (!activeRoom) return;
+          const guard = canRelaySharePayload(activeRoom, activeMeta.role, 'bin');
+          if (!guard.ok) {
+            sendJson(ws, { type: 'share:error', message: guard.error });
+            return;
           }
-        }
-        return;
-      }
-
-      if (!activeMeta) return;
-      const targetRole: SharePeerRole = activeMeta.role === 'sender' ? 'receiver' : 'sender';
-
-      if (
-        type === 'share:signal' ||
-        type === 'share:meta' ||
-        type === 'share:ack' ||
-        type === 'share:complete' ||
-        type === 'share:error'
-      ) {
-        const activeRoom = getShareRoom(activeMeta.code);
-        if (!activeRoom) return;
-        const guard = canRelaySharePayload(activeRoom, activeMeta.role, 'json', type);
-        if (!guard.ok) {
-          sendJson(ws, { type: 'share:error', message: guard.error });
+          const payloadBuf = Array.isArray(raw) ? Buffer.concat(raw) : raw;
+          await deliverShareBinary(
+            activeMeta.code,
+            activeMeta.role,
+            activeMeta.token,
+            payloadBuf instanceof ArrayBuffer ? Buffer.from(payloadBuf) : payloadBuf
+          );
           return;
         }
-        deliverShareJson(activeMeta.code, targetRole, msg);
-        return;
-      }
 
-      if (type === 'share:leave') {
-        detachShareSocket(ws, true);
-      }
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(raw.toString()) as Record<string, unknown>;
+        } catch {
+          sendJson(ws, { type: 'share:error', message: 'Malformed share packet.' });
+          return;
+        }
+
+        const type = String(msg.type || '');
+
+        if (type === 'share:ping') {
+          sendJson(ws, { type: 'share:pong', serverNowMs: Date.now() });
+          return;
+        }
+
+        if (type === 'share:create') {
+          detachShareSocket(ws, true);
+          const room = await createShareRoom();
+          const sockets = getOrCreateRoomSockets(room.code);
+          sockets.senderWs = ws;
+          shareSocketMeta.set(ws, {
+            code: room.code,
+            role: 'sender',
+            token: room.senderToken,
+            alive: true,
+            missedPongs: 0,
+          });
+          sendJson(ws, { type: 'share:created', code: room.code, token: room.senderToken });
+          return;
+        }
+
+        if (type === 'share:join') {
+          detachShareSocket(ws, true);
+          const cleanCode = normalizeQrShareCode(String(msg.code || ''));
+          const existingSockets = cleanCode ? shareSocketsByCode.get(cleanCode) : undefined;
+          const allowReclaim = Boolean(
+            !existingSockets?.receiverWs || existingSockets.receiverWs.readyState !== WebSocket.OPEN
+          );
+          const joined = await joinShareRoom(String(msg.code || ''), {
+            allowReclaimIfReceiverSocketClosed: allowReclaim,
+            previousToken: typeof msg.previousToken === 'string' ? msg.previousToken : null,
+          });
+          if (!joined.ok) {
+            sendJson(ws, { type: 'share:error', message: joined.error });
+            return;
+          }
+          const sockets = getOrCreateRoomSockets(joined.room.code);
+          sockets.receiverWs = ws;
+          clearShareGraceTimer(joined.room.code, 'receiver');
+          shareSocketMeta.set(ws, {
+            code: joined.room.code,
+            role: 'receiver',
+            token: joined.receiverToken,
+            alive: true,
+            missedPongs: 0,
+          });
+          sendJson(ws, {
+            type: 'share:joined',
+            code: joined.room.code,
+            token: joined.receiverToken,
+          });
+          if (sockets.senderWs && sockets.senderWs.readyState === WebSocket.OPEN) {
+            sendJson(sockets.senderWs, { type: 'share:peer_joined', code: joined.room.code });
+          }
+          return;
+        }
+
+        if (type === 'share:resume') {
+          const code = normalizeQrShareCode(String(msg.code || ''));
+          const role: SharePeerRole | null =
+            msg.role === 'sender' ? 'sender' : msg.role === 'receiver' ? 'receiver' : null;
+          const token = String(msg.token || '');
+          const afterSeq = Math.max(0, Math.floor(Number(msg.after || 0) || 0));
+          if (!code || !role) {
+            sendJson(ws, {
+              type: 'share:resume_failed',
+              message: 'WebSocket resume unavailable; continuing over HTTP relay.',
+            });
+            return;
+          }
+          const drained = await drainShareInboxForPeer({ code, role, token, afterSeq });
+          if (!drained.ok) {
+            sendJson(ws, {
+              type: 'share:resume_failed',
+              message: 'WebSocket resume unavailable; continuing over HTTP relay.',
+            });
+            return;
+          }
+          const sockets = getOrCreateRoomSockets(drained.room.code);
+          clearShareGraceTimer(drained.room.code, role);
+          if (role === 'sender') sockets.senderWs = ws;
+          else sockets.receiverWs = ws;
+          shareSocketMeta.set(ws, {
+            code: drained.room.code,
+            role,
+            token,
+            alive: true,
+            missedPongs: 0,
+          });
+
+          sendJson(ws, { type: 'share:resumed', code: drained.room.code, role });
+          for (const item of drained.items) {
+            if (item.kind === 'json') {
+              sendJson(ws, item.data);
+            } else if (item.kind === 'bin' && typeof item.data === 'string') {
+              const bytes = base64ToUint8(item.data);
+              ws.send(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), {
+                binary: true,
+              });
+            }
+          }
+          return;
+        }
+
+        if (!activeMeta) return;
+
+        if (
+          type === 'share:signal' ||
+          type === 'share:meta' ||
+          type === 'share:ack' ||
+          type === 'share:complete' ||
+          type === 'share:error'
+        ) {
+          const activeRoom = await getShareRoom(activeMeta.code);
+          if (!activeRoom) return;
+          const guard = canRelaySharePayload(activeRoom, activeMeta.role, 'json', type);
+          if (!guard.ok) {
+            sendJson(ws, { type: 'share:error', message: guard.error });
+            return;
+          }
+          await deliverShareJson(activeMeta.code, activeMeta.role, activeMeta.token, msg);
+          return;
+        }
+
+        if (type === 'share:leave') {
+          detachShareSocket(ws, true);
+        }
+      })().catch(() => {
+        sendJson(ws, { type: 'share:error', message: 'Share relay error.' });
+      });
     });
 
     ws.on('close', () => {

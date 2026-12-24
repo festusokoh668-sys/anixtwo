@@ -100,6 +100,9 @@ export function QrVideoShareModal({
 
   const hasAvailableEpisodes = availableEpisodes.length > 0;
   const effectiveInitialCode = autoInitialDismissed ? null : initialCode;
+  const isTransferring = Boolean(
+    progress && (progress.stage === 'transferring' || progress.stage === 'saving')
+  );
 
   const sortedAvailableEpisodes = useMemo(() => {
     if (!episode) return availableEpisodes;
@@ -264,9 +267,9 @@ export function QrVideoShareModal({
     };
   }, [stopCamera, stopControllers]);
 
-  // Close cleanly on Escape
+  // Close cleanly on Escape when not actively transferring
   useEffect(() => {
-    if (!open) return;
+    if (!open || isTransferring) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         handleClose();
@@ -274,7 +277,7 @@ export function QrVideoShareModal({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, handleClose]);
+  }, [open, isTransferring, handleClose]);
 
   // Scan-first Sender session: ALWAYS start pairing room & show QR FIRST before displaying videos
   useEffect(() => {
@@ -519,9 +522,6 @@ export function QrVideoShareModal({
 
   if (!open) return null;
 
-  const isTransferring = Boolean(
-    progress && (progress.stage === 'transferring' || progress.stage === 'saving')
-  );
   const speedText = progress?.speedBytesPerSec
     ? formatDownloadSpeed(progress.speedBytesPerSec)
     : '';
@@ -538,15 +538,6 @@ export function QrVideoShareModal({
   };
 
   const allowBackdropClose = !isTransferring;
-
-  useEffect(() => {
-    if (!open || !allowBackdropClose) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, allowBackdropClose, handleClose]);
 
   return (
     <div

@@ -1,15 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  appendUnseenPreservingPrefix,
   extractLinkedSlugFromRelations,
   mapAniListMediaToAnime,
   mapAniListMediaToManga,
   mergeAnimeSearchResults,
   mergeMangaSearchResults,
+  normalizeTitleKey,
   parseAniListRouteId,
   stripHtmlTags,
   type AniListMediaResult,
 } from './anilistMapper';
+import {
+  appendUnseenNovelsPreservingPrefix,
+  INITIAL_NOVEL_CATALOG,
+  mergeNovelLists,
+} from '../data/novelCatalog';
 import type { Anime } from '../types/anime';
 import type { Manga } from '../types/manga';
 
@@ -172,4 +179,81 @@ test('mergeAnimeSearchResults & mergeMangaSearchResults deduplicate curated and 
   const mergedManga = mergeMangaSearchResults(curatedManga, [extMangaDup, extMangaNew]);
   assert.equal(mergedManga.length, 2);
   assert.equal(mergedManga[1].id, 'anilist-30013');
+});
+
+test('normalizeTitleKey normalizes multiplication sign and appendUnseenPreservingPrefix keeps Load More stable without duplicates', () => {
+  assert.equal(normalizeTitleKey('HUNTER×HUNTER'), normalizeTitleKey('Hunter x Hunter'));
+
+  const hxhCurated: Anime = {
+    ...mapAniListMediaToAnime({ ...sampleAniListAnime, id: 11061, title: { english: 'Hunter x Hunter' } }),
+    id: 'hunter-x-hunter',
+    slug: 'hunter-x-hunter',
+    anilistId: 11061,
+  };
+  const bleach: Anime = {
+    ...mapAniListMediaToAnime({ ...sampleAniListAnime, id: 269, title: { english: 'Bleach' } }),
+    id: 'bleach',
+    slug: 'bleach',
+    anilistId: 269,
+    alternativeTitle: 'BLEACH / BLEACH: Thousand-Year Blood War',
+  };
+  const bleachTybw: Anime = {
+    ...mapAniListMediaToAnime({
+      ...sampleAniListAnime,
+      id: 116674,
+      title: { english: 'BLEACH: Thousand-Year Blood War' },
+    }),
+    id: 'anilist-116674',
+    slug: 'anilist-116674',
+    anilistId: 116674,
+  };
+  const hxhDuplicateAltId = mapAniListMediaToAnime({
+    ...sampleAniListAnime,
+    id: 888888,
+    title: { english: 'HUNTER×HUNTER' },
+  });
+
+  // Initial batch locked at [hxhCurated, bleach]
+  const page1 = appendUnseenPreservingPrefix([], [hxhCurated, bleach], 2);
+  assert.deepEqual(
+    page1.map((a) => a.id),
+    ['hunter-x-hunter', 'bleach']
+  );
+
+  // Page 2 loads: even if fullPool puts bleachTybw at index 0 before existing items,
+  // locked prefix [hunter-x-hunter, bleach] stays first and duplicates like HUNTER×HUNTER are skipped,
+  // while distinct sequel BLEACH: Thousand-Year Blood War is preserved.
+  const page2 = appendUnseenPreservingPrefix(
+    page1,
+    [bleachTybw, hxhDuplicateAltId, hxhCurated, bleach],
+    4
+  );
+  assert.deepEqual(
+    page2.map((a) => a.id),
+    ['hunter-x-hunter', 'bleach', 'anilist-116674']
+  );
+});
+
+test('mergeNovelLists and appendUnseenNovelsPreservingPrefix deduplicate novels across Load More batches', () => {
+  const seed = INITIAL_NOVEL_CATALOG[0];
+  const duplicateByTitle = {
+    ...seed,
+    id: 'anilist-novel-999999',
+    anilistId: 999999,
+    slug: 'solo-leveling-dup',
+    title: 'Solo Leveling!',
+  };
+  const distinctNovel = INITIAL_NOVEL_CATALOG[1];
+
+  const merged = mergeNovelLists([seed], [duplicateByTitle, distinctNovel]);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].id, seed.id);
+  assert.equal(merged[1].id, distinctNovel.id);
+
+  const page1 = appendUnseenNovelsPreservingPrefix([], [seed], 1);
+  const page2 = appendUnseenNovelsPreservingPrefix(page1, [distinctNovel, duplicateByTitle, seed], 3);
+  assert.deepEqual(
+    page2.map((n) => n.id),
+    [seed.id, distinctNovel.id]
+  );
 });

@@ -21,6 +21,7 @@ import {
 } from '../lib/firebase';
 import {
   detectAdminConsoleClientEnvironment,
+  isOwnerAdminEmail,
   isOwnerAdminUser,
 } from '../utils/adminAccessLogic';
 import {
@@ -566,7 +567,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         } catch {
           setProfile(buildFallbackProfile(cred.user, fallbackName));
         }
-      } catch {
+      } catch (fallbackErr) {
+        if (isOwnerAdminEmail(cleanEmail)) {
+          throw fallbackErr;
+        }
         const fallbackUid = `local-${btoa(cleanEmail).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16) || 'member'}`;
         const localProfile: UserProfile = {
           uid: fallbackUid,
@@ -584,7 +588,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           email: cleanEmail,
           displayName: fallbackName,
           photoURL: '',
-          emailVerified: true,
+          emailVerified: false,
           isLocalFallback: true,
           profile: localProfile,
           signedInAt: Date.now(),
@@ -616,7 +620,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         setProfile(buildFallbackProfile(cred.user, cleanName));
       }
-    } catch {
+    } catch (fallbackErr) {
+      if (isOwnerAdminEmail(cleanEmail)) {
+        throw fallbackErr;
+      }
       const fallbackUid = `local-${btoa(cleanEmail).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16) || 'member'}`;
       const localProfile: UserProfile = {
         uid: fallbackUid,
@@ -634,7 +641,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         email: cleanEmail,
         displayName: cleanName,
         photoURL: '',
-        emailVerified: true,
+        emailVerified: false,
         isLocalFallback: true,
         profile: localProfile,
         signedInAt: Date.now(),
@@ -760,6 +767,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const isAdmin = Boolean(
     firebaseUser &&
+      !(firebaseUser as User & { isLocalFallback?: boolean }).isLocalFallback &&
       isOwnerAdminUser({
         email: firebaseUser.email,
         emailVerified: firebaseUser.emailVerified,

@@ -127,6 +127,7 @@ export function buildRestoredSessionUser<TUser>(session: PersistedAuthSession): 
     displayName: session.displayName || session.email.split('@')[0] || 'Sora Member',
     photoURL: session.photoURL || null,
     emailVerified: Boolean(session.emailVerified),
+    isLocalFallback: Boolean(session.isLocalFallback),
     isAnonymous: false,
     providerData: [],
     metadata: {},

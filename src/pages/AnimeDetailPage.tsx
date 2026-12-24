@@ -388,18 +388,24 @@ export function AnimeDetailPage({ slug, onNavigate }: AnimeDetailPageProps) {
         {/* Header Split: Poster + Details */}
         <section className="flex flex-col md:flex-row gap-5 sm:gap-8 items-start">
           <div className="w-24 sm:w-44 shrink-0 rounded-xl overflow-hidden border border-white/[0.06] bg-white/[0.03]">
-            {posterImgSrc && (
+            {posterImgSrc ? (
               <img
                 src={posterImgSrc}
                 alt={`${anime.title} poster`}
                 referrerPolicy="no-referrer"
                 onError={() => {
                   setPosterIdx((prev) =>
-                    prev + 1 < posterCandidates.length ? prev + 1 : prev
+                    prev + 1 < posterCandidates.length ? prev + 1 : posterCandidates.length
                   );
                 }}
                 className="w-full aspect-[3/4] object-cover"
               />
+            ) : (
+              <div className="w-full aspect-[3/4] bg-gradient-to-br from-[#0F261E] via-[#0B1C16] to-[#07130F] flex items-center justify-center p-3 text-center">
+                <span className="font-display text-xs sm:text-sm font-semibold text-[#F2FAF6]">
+                  {anime.title}
+                </span>
+              </div>
             )}
           </div>
 

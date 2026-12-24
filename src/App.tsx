@@ -38,7 +38,11 @@ import {
   computeHorizontalWheelScroll,
   findHorizontalScrollContainer,
 } from './utils/horizontalWheelScroll';
-import { resolveSearchReturnPath, shouldHideNavChrome } from './utils/routeChromeLogic';
+import {
+  resolveDownloadsReturnPath,
+  resolveSearchReturnPath,
+  shouldHideNavChrome,
+} from './utils/routeChromeLogic';
 import {
   shouldShowEntranceIntro,
   SORA_INTRO_SESSION_KEY,
@@ -119,6 +123,11 @@ function AppShell() {
       ? `${window.location.pathname || '/'}${window.location.search || ''}`
       : '/'
   );
+  const downloadsReturnPathRef = useRef<string>(
+    typeof window !== 'undefined' && !window.location.pathname.startsWith('/downloads')
+      ? `${window.location.pathname || '/'}${window.location.search || ''}`
+      : '/'
+  );
 
   useEffect(() => {
     const onPopState = () => {
@@ -179,6 +188,9 @@ function AppShell() {
       if (!window.location.pathname.startsWith('/search') && url.pathname.startsWith('/search')) {
         searchReturnPathRef.current = currentFull;
       }
+      if (!window.location.pathname.startsWith('/downloads') && url.pathname.startsWith('/downloads')) {
+        downloadsReturnPathRef.current = currentFull;
+      }
 
       // Remember the exact origin page & scroll position whenever starting playback from outside /watch/
       if (!window.location.pathname.startsWith('/watch/') && url.pathname.startsWith('/watch/')) {
@@ -226,6 +238,11 @@ function AppShell() {
 
   const handleReturnFromSearch = useCallback(() => {
     const target = resolveSearchReturnPath(searchReturnPathRef.current, '/');
+    navigate(target);
+  }, [navigate]);
+
+  const handleReturnFromDownloads = useCallback(() => {
+    const target = resolveDownloadsReturnPath(downloadsReturnPathRef.current, '/');
     navigate(target);
   }, [navigate]);
 
@@ -301,7 +318,13 @@ function AppShell() {
       return <ProfilePage onNavigate={navigate} initialSection="watchlist" initialSearch={search} />;
     }
     if (pathname === '/downloads') {
-      return <DownloadsPage onNavigate={navigate} initialSearch={search} />;
+      return (
+        <DownloadsPage
+          onNavigate={navigate}
+          initialSearch={search}
+          onBack={handleReturnFromDownloads}
+        />
+      );
     }
     if (pathname === '/login') {
       return <AuthPage mode="login" onNavigate={navigate} />;

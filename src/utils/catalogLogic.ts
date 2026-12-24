@@ -7,6 +7,8 @@ import type {
   WatchHistoryEntry,
   WatchlistEntry,
 } from '../types/anime';
+import { mergeAnimeSearchResults } from './anilistMapper';
+import { sanitizeRealImageUrl } from './animeImageLogic';
 
 export const COMPLETION_THRESHOLD_RATIO = 0.85;
 
@@ -23,6 +25,33 @@ export const DEFAULT_BROWSE_FILTERS: BrowseFilters = {
   categoryTab: 'all',
 };
 
+function sanitizeAnimeSeasons(
+  seasons: Anime['seasons'],
+  fallbackThumb: string,
+  baseSeasons?: Anime['seasons']
+): Anime['seasons'] {
+  if (!Array.isArray(seasons)) return [];
+  const baseThumbById = new Map<string, string>();
+  if (Array.isArray(baseSeasons)) {
+    for (const bs of baseSeasons) {
+      for (const ep of bs.episodes || []) {
+        const clean = sanitizeRealImageUrl(ep.thumbnail);
+        if (clean) baseThumbById.set(ep.id, clean);
+      }
+    }
+  }
+  return seasons.map((season) => ({
+    ...season,
+    episodes: (season.episodes || []).map((ep) => ({
+      ...ep,
+      thumbnail:
+        sanitizeRealImageUrl(ep.thumbnail) ||
+        baseThumbById.get(ep.id) ||
+        fallbackThumb,
+    })),
+  }));
+}
+
 export function mergeCatalogWithOverrides(
   baseCatalog: Anime[],
   overrides: Anime[]
@@ -34,12 +63,20 @@ export function mergeCatalogWithOverrides(
     const ov = overrideMap.get(base.id);
     if (ov) {
       if (ov.deleted) continue;
+      const coverImage = sanitizeRealImageUrl(ov.coverImage) || base.coverImage;
+      const posterImage = sanitizeRealImageUrl(ov.posterImage) || base.posterImage;
+      const fallbackThumb = coverImage || posterImage || '';
+      const rawSeasons = ov.seasons && ov.seasons.length > 0 ? ov.seasons : base.seasons;
       merged.push({
         ...base,
         ...ov,
+        coverImage,
+        posterImage,
+        fallbackCoverImage: sanitizeRealImageUrl(ov.fallbackCoverImage) || base.fallbackCoverImage,
+        fallbackPosterImage: sanitizeRealImageUrl(ov.fallbackPosterImage) || base.fallbackPosterImage,
         genres: ov.genres && ov.genres.length > 0 ? ov.genres : base.genres,
         collections: ov.collections ? ov.collections : base.collections,
-        seasons: ov.seasons && ov.seasons.length > 0 ? ov.seasons : base.seasons,
+        seasons: sanitizeAnimeSeasons(rawSeasons, fallbackThumb, base.seasons),
         similarIds: ov.similarIds ? ov.similarIds : base.similarIds,
       });
       overrideMap.delete(base.id);
@@ -50,7 +87,16 @@ export function mergeCatalogWithOverrides(
 
   for (const extra of overrideMap.values()) {
     if (!extra.deleted) {
-      merged.push(extra);
+      const coverImage = sanitizeRealImageUrl(extra.coverImage);
+      const posterImage = sanitizeRealImageUrl(extra.posterImage);
+      merged.push({
+        ...extra,
+        coverImage,
+        posterImage,
+        fallbackCoverImage: sanitizeRealImageUrl(extra.fallbackCoverImage) || undefined,
+        fallbackPosterImage: sanitizeRealImageUrl(extra.fallbackPosterImage) || undefined,
+        seasons: sanitizeAnimeSeasons(extra.seasons, coverImage || posterImage || ''),
+      });
     }
   }
 
@@ -1082,39 +1128,5 @@ export function buildHomeAllVideosList(
   liveExtras: Anime[] = []
 ): Anime[] {
   const sortedBase = filterAndSortAnime(catalogue, DEFAULT_BROWSE_FILTERS);
-  if (!liveExtras || liveExtras.length === 0) {
-    return sortedBase;
-  }
-
-  const seenIds = new Set<string>();
-  const seenAnilistIds = new Set<number>();
-  const seenTitles = new Set<string>();
-  const normalizeKey = (title: string) =>
-    String(title || '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, '');
-
-  const combined: Anime[] = [];
-  for (const item of sortedBase) {
-    seenIds.add(item.id);
-    if (item.anilistId) seenAnilistIds.add(item.anilistId);
-    const key = normalizeKey(item.title);
-    if (key) seenTitles.add(key);
-    combined.push(item);
-  }
-
-  for (const extra of liveExtras) {
-    if (!extra?.id) continue;
-    if (seenIds.has(extra.id)) continue;
-    if (extra.anilistId && seenAnilistIds.has(extra.anilistId)) continue;
-    const key = normalizeKey(extra.title);
-    if (key && seenTitles.has(key)) continue;
-
-    seenIds.add(extra.id);
-    if (extra.anilistId) seenAnilistIds.add(extra.anilistId);
-    if (key) seenTitles.add(key);
-    combined.push(extra);
-  }
-
-  return combined;
+  return mergeAnimeSearchResults(sortedBase, liveExtras || []);
 }

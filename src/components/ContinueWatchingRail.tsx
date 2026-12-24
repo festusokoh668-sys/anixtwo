@@ -3,7 +3,7 @@ import { Loader2, Trash2 } from 'lucide-react';
 import type { ContinueWatchingItem } from '../utils/catalogLogic';
 import { formatRemainingTime } from '../utils/catalogLogic';
 import { AnimeBackdropImage } from './AnimeBackdropImage';
-import { buildImageProxyFallbackUrl } from '../utils/animeImageLogic';
+import { buildImageProxyFallbackUrl, pickNonAiImageUrl } from '../utils/animeImageLogic';
 
 interface ContinueWatchingRailProps {
   items: ContinueWatchingItem[];
@@ -99,6 +99,8 @@ export function ContinueWatchingRail({
       <div className="flex items-stretch gap-2 sm:gap-3 overflow-x-auto scrollbar-hide pb-2">
         {items.map(({ anime, episode, history, progressPercent }) => {
           const isRemoving = removingAnimeId === anime.id;
+          const posterSrc = pickNonAiImageUrl(anime.posterImage, anime.fallbackPosterImage);
+          const safeFallbackPoster = pickNonAiImageUrl(anime.fallbackPosterImage);
           return (
             <article
               key={`${anime.id}-${episode.id}`}
@@ -114,26 +116,26 @@ export function ContinueWatchingRail({
                 />
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent" />
 
-                {!directWatchOnly && (anime.posterImage || anime.fallbackPosterImage) && (
+                {!directWatchOnly && posterSrc && (
                   <img
-                    src={anime.posterImage || anime.fallbackPosterImage || ''}
+                    src={posterSrc}
                     alt=""
                     referrerPolicy="no-referrer"
                     onError={(e) => {
                       const img = e.currentTarget;
                       const triedProxy = img.getAttribute('data-proxy-tried') === '1';
                       const proxied = !triedProxy
-                        ? buildImageProxyFallbackUrl(anime.posterImage)
+                        ? buildImageProxyFallbackUrl(posterSrc)
                         : null;
                       if (proxied) {
                         img.setAttribute('data-proxy-tried', '1');
                         img.src = proxied;
                       } else if (
-                        anime.fallbackPosterImage &&
+                        safeFallbackPoster &&
                         img.getAttribute('data-fallback-tried') !== '1'
                       ) {
                         img.setAttribute('data-fallback-tried', '1');
-                        img.src = anime.fallbackPosterImage;
+                        img.src = safeFallbackPoster;
                       } else {
                         img.style.display = 'none';
                       }

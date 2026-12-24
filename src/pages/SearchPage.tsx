@@ -5,10 +5,12 @@ import { useLibrary } from '../context/LibraryContext';
 import { useOffline } from '../context/OfflineContext';
 import type { Anime } from '../types/anime';
 import {
+  appendUnseenPreservingPrefix,
   mapAniListMediaToAnime,
   mergeAnimeSearchResults,
   type AniListMediaResult,
 } from '../utils/anilistMapper';
+import { pickNonAiImageUrl } from '../utils/animeImageLogic';
 import { searchAniListWithFallback } from '../utils/anilistClientCache';
 import {
   buildHomeAllVideosList,
@@ -64,6 +66,7 @@ export function SearchPage({ initialSearch = '', onNavigate, onBack }: SearchPag
   useEffect(() => {
     setSearchPage(1);
     setSearchHasNext(false);
+    setLiveResults([]);
   }, [trimmedQuery, retryToken]);
 
   useEffect(() => {
@@ -197,15 +200,23 @@ export function SearchPage({ initialSearch = '', onNavigate, onBack }: SearchPag
     });
   }, [catalog, trimmedQuery]);
 
-  const results = useMemo(
-    () => mergeAnimeSearchResults(curatedResults, activeLiveResults),
-    [curatedResults, activeLiveResults]
-  );
+  const lockedSearchResultsRef = useRef<{ q: string; items: Anime[] }>({ q: '', items: [] });
+  const results = useMemo(() => {
+    const merged = mergeAnimeSearchResults(curatedResults, activeLiveResults);
+    const prevPrefix =
+      lockedSearchResultsRef.current.q === trimmedQuery ? lockedSearchResultsRef.current.items : [];
+    const next = appendUnseenPreservingPrefix(prevPrefix, merged);
+    lockedSearchResultsRef.current = { q: trimmedQuery, items: next };
+    return next;
+  }, [curatedResults, activeLiveResults, trimmedQuery]);
 
-  const initialBrowseVideos = useMemo(
-    () => buildHomeAllVideosList(catalog, discoverVideos),
-    [catalog, discoverVideos]
-  );
+  const lockedBrowseVideosRef = useRef<Anime[]>([]);
+  const initialBrowseVideos = useMemo(() => {
+    const built = buildHomeAllVideosList(catalog, discoverVideos);
+    const next = appendUnseenPreservingPrefix(lockedBrowseVideosRef.current, built);
+    lockedBrowseVideosRef.current = next;
+    return next;
+  }, [catalog, discoverVideos]);
 
   const suggestions = useMemo(() => {
     const localSugs = getSearchSuggestions(catalog, trimmedQuery, 5);
@@ -434,13 +445,14 @@ export function SearchPage({ initialSearch = '', onNavigate, onBack }: SearchPag
                       className="flex items-center gap-3 min-w-0 flex-1 bg-transparent border-0 p-0 text-left cursor-pointer"
                     >
                       <img
-                        src={item.posterImage || item.fallbackPosterImage || ''}
+                        src={pickNonAiImageUrl(item.posterImage, item.fallbackPosterImage)}
                         alt={item.title}
                         referrerPolicy="no-referrer"
                         onError={(e) => {
                           const img = e.currentTarget;
-                          if (item.fallbackPosterImage && img.src !== item.fallbackPosterImage) {
-                            img.src = item.fallbackPosterImage;
+                          const fb = pickNonAiImageUrl(item.fallbackPosterImage);
+                          if (fb && img.src !== fb) {
+                            img.src = fb;
                           } else {
                             img.style.display = 'none';
                           }

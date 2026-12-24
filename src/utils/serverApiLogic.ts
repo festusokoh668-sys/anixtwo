@@ -330,6 +330,7 @@ export async function searchAniListCatalog(params: {
   }
 
   const countryFilterClause = q ? '' : 'countryOfOrigin: JP,';
+  const excludeNovelClause = type === 'MANGA' && !format ? 'format_not: NOVEL,' : '';
   const query = `
     query (
       $page: Int,
@@ -353,6 +354,7 @@ export async function searchAniListCatalog(params: {
           type: $type,
           genre: $genre,
           format: $format,
+          ${excludeNovelClause}
           status: $status,
           seasonYear: $seasonYear,
           sort: $sort,

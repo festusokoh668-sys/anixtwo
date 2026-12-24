@@ -25,6 +25,7 @@ import {
   validateAuthCredentials,
   validateReviewInput,
 } from './catalogLogic';
+import { fillContiguousEpisodesForSeason } from './seasonMergeLogic';
 import { CURATED_TRAILER_YOUTUBE_IDS } from '../data/animeCatalog';
 import type { Anime, AnimeReview, WatchHistoryEntry, WatchlistEntry } from '../types/anime';
 
@@ -659,6 +660,7 @@ test('filtering watch history by animeId removes Continue Watching entry even af
 test('buildHomeAllVideosList returns all catalog videos sorted and deduplicates live discovery additions', () => {
   const makeItem = (overrides: Partial<Anime>): Anime => ({
     ...sampleCatalog[0],
+    slug: overrides.slug || overrides.id || sampleCatalog[0].slug,
     ...overrides,
   });
   const baseA = makeItem({
@@ -752,4 +754,56 @@ test('filterAndSortAnime and getSearchSuggestions handle mobile smart quotes, NB
     getSearchSuggestions(mobileCatalog, 'rezero').map((a) => a.id),
     ['re-zero']
   );
+});
+
+test('mergeCatalogWithOverrides strips legacy AI artwork from overrides and episode thumbnails', () => {
+  const overrideWithLegacyAi: Anime = {
+    ...sampleCatalog[0],
+    coverImage: '/src/assets/images/hero_astral_eclipse_1795464066188.jpg',
+    posterImage: '/src/assets/images/poster_ninja_village_1795466324051.jpg',
+    fallbackCoverImage: '/src/assets/images/hero_shrine_rain_1795464066647.jpg',
+    seasons: [
+      {
+        ...sampleCatalog[0].seasons[0],
+        episodes: sampleCatalog[0].seasons[0].episodes.map((ep) => ({
+          ...ep,
+          thumbnail: '/src/assets/images/hero_cursed_domain_1795466326662.jpg',
+        })),
+      },
+    ],
+  };
+
+  const merged = mergeCatalogWithOverrides(sampleCatalog, [overrideWithLegacyAi]);
+  assert.equal(merged[0].coverImage, '/a-cover.jpg');
+  assert.equal(merged[0].posterImage, '/a.jpg');
+  assert.equal(merged[0].fallbackCoverImage, undefined);
+  assert.equal(merged[0].seasons[0].episodes[0].thumbnail, '/t1.jpg');
+});
+
+test('fillContiguousEpisodesForSeason replaces AI or generic episode thumbnails with live AniList metadata', () => {
+  const baseWithAiThumb: Anime = {
+    ...sampleCatalog[0],
+    seasons: [
+      {
+        seasonNumber: 1,
+        title: 'Season 1',
+        episodes: [
+          {
+            ...sampleCatalog[0].seasons[0].episodes[0],
+            thumbnail: '/src/assets/images/hero_shrine_rain_1795464066647.jpg',
+          },
+        ],
+      },
+    ],
+  };
+
+  const filled = fillContiguousEpisodesForSeason(baseWithAiThumb, baseWithAiThumb.seasons[0], 2, {
+    episodeMeta: {
+      1: { title: 'Real Ep 1', thumbnail: 'https://img1.ak.crunchyroll.com/ep1.jpg' },
+      2: { title: 'Real Ep 2', thumbnail: 'https://img1.ak.crunchyroll.com/ep2.jpg' },
+    },
+  });
+
+  assert.equal(filled[0].thumbnail, 'https://img1.ak.crunchyroll.com/ep1.jpg');
+  assert.equal(filled[1].thumbnail, 'https://img1.ak.crunchyroll.com/ep2.jpg');
 });

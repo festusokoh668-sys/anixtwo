@@ -252,7 +252,7 @@ function clearRememberedReceiverToken(code: string): void {
 async function createRoomOnRelayBase(
   relayBase: string
 ): Promise<
-  | { ok: true; code: string; token: string; ephemeral?: boolean }
+  | { ok: true; code: string; token: string; ephemeral?: boolean; supportsWebSocket: boolean }
   | { ok: false; status: number; paused?: boolean; message: string }
 > {
   const url = buildApiUrl(relayBase, '/api/share/create');
@@ -260,7 +260,7 @@ async function createRoomOnRelayBase(
   let lastPaused = false;
   let lastMessage = 'Unable to reach share relay.';
 
-  // Try POST first, then GET in case a proxy blocks POST bodies with 402/403/405
+  // Try POST first, then GET in case a proxy blocks POST bodies with 403/405
   const attempts: Array<() => Promise<Response>> = [
     () =>
       fetch(url, {
@@ -285,17 +285,19 @@ async function createRoomOnRelayBase(
       if (paused) lastPaused = true;
       if (!res.ok) {
         lastMessage = paused
-          ? 'App hosting is paused (HTTP 402).'
+          ? 'App hosting is temporarily paused (HTTP 402).'
           : (data?.error ? String(data.error) : `HTTP ${res.status}`);
         continue;
       }
       if (data && data.ok && data.code && data.token) {
         const isEphemeral = Boolean(data.ephemeral) || persistenceHeader === 'ephemeral';
+        const supportsWebSocket = data.supportsWebSocket !== false;
         return {
           ok: true,
           code: String(data.code),
           token: String(data.token),
           ephemeral: isEphemeral,
+          supportsWebSocket,
         };
       }
       lastMessage = data?.error ? String(data.error) : 'Could not create QR share room.';
@@ -312,7 +314,7 @@ async function joinRoomOnRelayBase(
   code: string,
   previousToken?: string | null
 ): Promise<
-  | { ok: true; token: string }
+  | { ok: true; token: string; supportsWebSocket: boolean }
   | { ok: false; status: number; paused?: boolean; notFound?: boolean; conflict?: boolean; error: string }
 > {
   const url = buildApiUrl(relayBase, '/api/share/join');
@@ -329,7 +331,11 @@ async function joinRoomOnRelayBase(
     });
     const { paused, data } = await safeParseJsonResponse(res);
     if (res.ok && data && data.ok && data.token) {
-      return { ok: true, token: String(data.token) };
+      return {
+        ok: true,
+        token: String(data.token),
+        supportsWebSocket: data.supportsWebSocket !== false,
+      };
     }
     if (paused) {
       return {
@@ -1468,7 +1474,7 @@ export function startQrPairSenderSession(
         qrPayload = buildQrShareUrl(getPublicPageOrigin(), shareCode, activeRelayBase || null);
         emit({ stage: 'waiting_peer', peerConnected: false, percent: 0 });
         startHttpPolling();
-        if (!ephemeralRelay) {
+        if (!ephemeralRelay && result.supportsWebSocket) {
           attachRelayWebSocketUpgrade(activeRelayBase);
         }
         if (signedInUid) {
@@ -1479,7 +1485,7 @@ export function startQrPairSenderSession(
       lastError = result.message;
     }
 
-    // All HTTP relays failed (e.g., Vercel HTTP 402 or offline):
+    // All HTTP relays failed (e.g., serverless host unavailable or offline):
     // Try cloud Firestore signaling first so a single scan works without manual 2-way QR exchange.
     if (signedInUid) {
       const fsCode = generateQrShareCode(6);
@@ -2722,7 +2728,9 @@ export function startQrEpisodeReceiver(
             percent: 0,
           });
           startHttpPolling();
-          attachRelayWebSocketUpgrade(activeRelayBase);
+          if (joined.supportsWebSocket) {
+            attachRelayWebSocketUpgrade(activeRelayBase);
+          }
           return;
         }
         if (joined.paused) sawPausedHost = true;

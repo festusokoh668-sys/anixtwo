@@ -13,6 +13,7 @@ import { searchAniListWithFallback } from '../utils/anilistClientCache';
 import { filterAndSortAnime, getSearchSuggestions } from '../utils/catalogLogic';
 import { AnimePosterCard } from './AnimePosterCard';
 import { AmbientLogoBackdrop } from './AmbientLogoBackdrop';
+import { pickNonAiImageUrl } from '../utils/animeImageLogic';
 
 interface SearchOverlayProps {
   open: boolean;
@@ -389,7 +390,10 @@ export function SearchOverlay({ open, onClose, onNavigate }: SearchOverlayProps)
             <div className="space-y-6">
               {suggestions.length > 0 && (
                 <div className="rounded-xl bg-[#0B1C16] border border-white/[0.08] divide-y divide-white/[0.06] overflow-hidden">
-                  {suggestions.map((item) => (
+                  {suggestions.map((item) => {
+                    const thumbSrc = pickNonAiImageUrl(item.posterImage, item.fallbackPosterImage);
+                    const safeFallback = pickNonAiImageUrl(item.fallbackPosterImage);
+                    return (
                     <div
                       key={item.id}
                       className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-[#0F261E] transition-colors"
@@ -399,20 +403,24 @@ export function SearchOverlay({ open, onClose, onNavigate }: SearchOverlayProps)
                         onClick={() => openDetails(item)}
                         className="flex items-center gap-3 min-w-0 flex-1 bg-transparent border-0 p-0 text-left cursor-pointer"
                       >
-                        <img
-                          src={item.posterImage || item.fallbackPosterImage || ''}
-                          alt={item.title}
-                          referrerPolicy="no-referrer"
-                          onError={(e) => {
-                            const img = e.currentTarget;
-                            if (item.fallbackPosterImage && img.src !== item.fallbackPosterImage) {
-                              img.src = item.fallbackPosterImage;
-                            } else {
-                              img.style.display = 'none';
-                            }
-                          }}
-                          className="w-9 h-12 rounded-md object-cover shrink-0 bg-[#0F261E]"
-                        />
+                        {thumbSrc ? (
+                          <img
+                            src={thumbSrc}
+                            alt={item.title}
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              const img = e.currentTarget;
+                              if (safeFallback && img.src !== safeFallback) {
+                                img.src = safeFallback;
+                              } else {
+                                img.style.display = 'none';
+                              }
+                            }}
+                            className="w-9 h-12 rounded-md object-cover shrink-0 bg-[#0F261E]"
+                          />
+                        ) : (
+                          <div className="w-9 h-12 rounded-md shrink-0 bg-[#0F261E]" />
+                        )}
                         <div className="min-w-0">
                           <p className="text-sm font-semibold text-[#F2FAF6] truncate">{item.title}</p>
                           <p className="text-xs text-[#98B5A8] truncate">
@@ -438,7 +446,8 @@ export function SearchOverlay({ open, onClose, onNavigate }: SearchOverlayProps)
                         </span>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 

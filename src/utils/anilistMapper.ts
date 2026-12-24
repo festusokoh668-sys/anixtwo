@@ -81,9 +81,166 @@ export function stripHtmlTags(raw?: string | null): string {
 }
 
 export function normalizeTitleKey(title: string): string {
-  return title
+  return String(title || '')
+    .replace(/\u00D7/g, 'x')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
+}
+
+function extractNumericMediaId(raw?: string | null): number | null {
+  const match = String(raw || '').trim().match(/^anilist-(?:manga-|novel-)?(\d+)$/i);
+  if (!match) return null;
+  const parsed = Number(match[1]);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+function getSplitMediaIdentityKeys(item: {
+  id: string;
+  slug?: string;
+  anilistId?: number;
+  title: string;
+  alternativeTitle?: string;
+}): { strictKeys: string[]; titleKey: string; altKeys: string[] } {
+  const strictKeys: string[] = [];
+  const idClean = String(item.id || '').trim().toLowerCase();
+  if (idClean) strictKeys.push(`id:${idClean}`);
+
+  const slugClean = String(item.slug || '').trim().toLowerCase();
+  if (slugClean) strictKeys.push(`slug:${slugClean}`);
+
+  const alId =
+    typeof item.anilistId === 'number' && Number.isInteger(item.anilistId) && item.anilistId > 0
+      ? item.anilistId
+      : extractNumericMediaId(item.id) ?? extractNumericMediaId(item.slug);
+  if (alId !== null) strictKeys.push(`al:${alId}`);
+
+  const titleKey = normalizeTitleKey(item.title);
+  if (titleKey) strictKeys.push(`title:${titleKey}`);
+
+  const altKeys: string[] = [];
+  // Split alternativeTitle on '·' (manga/multilang separator), never on '/' (which separates distinct sequels like Bleach / TYBW)
+  const altRaw = String(item.alternativeTitle || '').trim();
+  if (altRaw && altRaw.indexOf('/') === -1) {
+    const parts = altRaw.split('\u00B7');
+    for (let i = 0; i < parts.length; i += 1) {
+      const partKey = normalizeTitleKey(parts[i]);
+      if (partKey && partKey.length >= 4 && partKey !== titleKey) {
+        altKeys.push(partKey);
+      }
+    }
+  }
+
+  return { strictKeys, titleKey, altKeys };
+}
+
+export function getMediaIdentityKeys(item: {
+  id: string;
+  slug?: string;
+  anilistId?: number;
+  title: string;
+  alternativeTitle?: string;
+}): string[] {
+  const { strictKeys, altKeys } = getSplitMediaIdentityKeys(item);
+  const all = [...strictKeys];
+  for (let i = 0; i < altKeys.length; i += 1) {
+    all.push(`title:${altKeys[i]}`);
+  }
+  return all;
+}
+
+function createIdentityTracker() {
+  const seenKeys = new Set<string>();
+  const seenTitleKeys = new Set<string>();
+  const seenAltKeys = new Set<string>();
+
+  return {
+    tryMark(item: {
+      id: string;
+      slug?: string;
+      anilistId?: number;
+      title: string;
+      alternativeTitle?: string;
+    }): boolean {
+      if (!item?.id) return false;
+      const { strictKeys, titleKey, altKeys } = getSplitMediaIdentityKeys(item);
+      for (let i = 0; i < strictKeys.length; i += 1) {
+        if (seenKeys.has(strictKeys[i])) return false;
+      }
+      if (titleKey && seenAltKeys.has(titleKey)) return false;
+      for (let i = 0; i < altKeys.length; i += 1) {
+        if (seenTitleKeys.has(altKeys[i])) return false;
+      }
+
+      for (let i = 0; i < strictKeys.length; i += 1) {
+        seenKeys.add(strictKeys[i]);
+      }
+      if (titleKey) seenTitleKeys.add(titleKey);
+      for (let i = 0; i < altKeys.length; i += 1) {
+        seenAltKeys.add(altKeys[i]);
+      }
+      return true;
+    },
+  };
+}
+
+function dedupeMediaArrays<
+  T extends {
+    id: string;
+    slug?: string;
+    anilistId?: number;
+    title: string;
+    alternativeTitle?: string;
+  },
+>(curated: T[], external: T[]): T[] {
+  const tracker = createIdentityTracker();
+  const result: T[] = [];
+
+  for (let i = 0; i < curated.length; i += 1) {
+    if (tracker.tryMark(curated[i])) result.push(curated[i]);
+  }
+  for (let i = 0; i < external.length; i += 1) {
+    if (tracker.tryMark(external[i])) result.push(external[i]);
+  }
+
+  return result;
+}
+
+export function appendUnseenPreservingPrefix<
+  T extends {
+    id: string;
+    slug?: string;
+    anilistId?: number;
+    title: string;
+    alternativeTitle?: string;
+  },
+>(lockedPrefix: T[], fullPool: T[], targetCount?: number): T[] {
+  const limit =
+    typeof targetCount === 'number' && Number.isFinite(targetCount)
+      ? Math.max(0, targetCount)
+      : Number.POSITIVE_INFINITY;
+
+  const byId = new Map<string, T>();
+  for (let i = 0; i < fullPool.length; i += 1) {
+    const item = fullPool[i];
+    if (item?.id && !byId.has(item.id)) {
+      byId.set(item.id, item);
+    }
+  }
+
+  const tracker = createIdentityTracker();
+  const result: T[] = [];
+
+  for (let i = 0; i < lockedPrefix.length && result.length < limit; i += 1) {
+    const prev = lockedPrefix[i];
+    const fresh = prev?.id ? byId.get(prev.id) || prev : prev;
+    if (fresh && tracker.tryMark(fresh)) result.push(fresh);
+  }
+
+  for (let i = 0; i < fullPool.length && result.length < limit; i += 1) {
+    if (tracker.tryMark(fullPool[i])) result.push(fullPool[i]);
+  }
+
+  return result;
 }
 
 export function mapAniListStatusToAnime(status?: string): AiringStatus {
@@ -360,53 +517,9 @@ export function mapAniListMediaToManga(media: AniListMediaResult): Manga {
 }
 
 export function mergeAnimeSearchResults(curated: Anime[], external: Anime[]): Anime[] {
-  const seenAnilistIds = new Set<number>();
-  const seenTitles = new Set<string>();
-  const seenIds = new Set<string>();
-  const result: Anime[] = [];
-
-  for (const item of curated) {
-    seenIds.add(item.id);
-    if (item.anilistId) seenAnilistIds.add(item.anilistId);
-    seenTitles.add(normalizeTitleKey(item.title));
-    result.push(item);
-  }
-
-  for (const ext of external) {
-    if (seenIds.has(ext.id)) continue;
-    if (ext.anilistId && seenAnilistIds.has(ext.anilistId)) continue;
-    if (seenTitles.has(normalizeTitleKey(ext.title))) continue;
-    seenIds.add(ext.id);
-    if (ext.anilistId) seenAnilistIds.add(ext.anilistId);
-    seenTitles.add(normalizeTitleKey(ext.title));
-    result.push(ext);
-  }
-
-  return result;
+  return dedupeMediaArrays(curated, external);
 }
 
 export function mergeMangaSearchResults(curated: Manga[], external: Manga[]): Manga[] {
-  const seenAnilistIds = new Set<number>();
-  const seenTitles = new Set<string>();
-  const seenIds = new Set<string>();
-  const result: Manga[] = [];
-
-  for (const item of curated) {
-    seenIds.add(item.id);
-    if (item.anilistId) seenAnilistIds.add(item.anilistId);
-    seenTitles.add(normalizeTitleKey(item.title));
-    result.push(item);
-  }
-
-  for (const ext of external) {
-    if (seenIds.has(ext.id)) continue;
-    if (ext.anilistId && seenAnilistIds.has(ext.anilistId)) continue;
-    if (seenTitles.has(normalizeTitleKey(ext.title))) continue;
-    seenIds.add(ext.id);
-    if (ext.anilistId) seenAnilistIds.add(ext.anilistId);
-    seenTitles.add(normalizeTitleKey(ext.title));
-    result.push(ext);
-  }
-
-  return result;
+  return dedupeMediaArrays(curated, external);
 }

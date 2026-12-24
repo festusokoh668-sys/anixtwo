@@ -42,6 +42,7 @@ import { WatchPartyPanel, type PartyConnectionStatus } from '../components/Watch
 import { HorizontalRail } from '../components/HorizontalRail';
 import { AnimeCastSection } from '../components/AnimeCastSection';
 import { AnimeBackdropImage } from '../components/AnimeBackdropImage';
+import { pickNonAiImageUrl, sanitizeRealImageUrl } from '../utils/animeImageLogic';
 import { useRelatedAnime } from '../hooks/useRelatedAnime';
 import { downloadEpisodeVideo } from '../utils/episodeDownloader';
 import { resolveNetworkAdaptiveQuality } from '../utils/adaptiveNetworkDownloader';
@@ -221,7 +222,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
         title: rec.episodeTitle || `Episode ${rec.episodeNumber}`,
         description: 'Saved locally on this device for offline viewing.',
         durationSeconds: 1440,
-        thumbnail: rec.posterImage,
+        thumbnail: sanitizeRealImageUrl(rec.posterImage),
         airedDate: '',
         sources: {
           sourceType: 'unavailable',
@@ -275,10 +276,10 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       type: 'TV Series',
       airingStatus: 'Finished Airing',
       contentRating: 'PG-13',
-      posterImage: primary.posterImage,
-      coverImage: primary.posterImage,
-      fallbackPosterImage: primary.posterImage,
-      fallbackCoverImage: primary.posterImage,
+      posterImage: sanitizeRealImageUrl(primary.posterImage),
+      coverImage: sanitizeRealImageUrl(primary.posterImage),
+      fallbackPosterImage: sanitizeRealImageUrl(primary.posterImage) || undefined,
+      fallbackCoverImage: sanitizeRealImageUrl(primary.posterImage) || undefined,
       collections: [],
       seasons,
       similarIds: [],
@@ -3356,7 +3357,7 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
       animeSlug: anime.slug,
       animeTitle: activeSeasonObj?.streamTitle || anime.title,
       anilistId: activeSeasonObj?.anilistId || anime.anilistId,
-      posterImage: anime.posterImage || anime.coverImage,
+      posterImage: pickNonAiImageUrl(anime.posterImage, anime.coverImage),
       episodeId: episode.id,
       seasonNumber: episode.seasonNumber,
       streamSeasonNumber: activeSeasonObj?.anilistId ? 1 : episode.seasonNumber,
@@ -3618,7 +3619,14 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       seasonNumber={activeSeasonObj?.anilistId ? 1 : episode.seasonNumber}
                       episodeNumber={episode.episodeNumber}
                       episodeId={episode.id}
-                      poster={episode.thumbnail || anime.coverImage || anime.fallbackCoverImage || anime.posterImage}
+                      poster={
+                        pickNonAiImageUrl(
+                          episode.thumbnail,
+                          anime.coverImage,
+                          anime.fallbackCoverImage,
+                          anime.posterImage
+                        ) || undefined
+                      }
                       audioTrack={resolvedAudioTrack}
                       preferredQuality={streamQuality}
                       subtitleLang={subtitleLang}
@@ -3782,7 +3790,14 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
                       key={`${episode.id}::${resolvedAudioTrack}`}
                       ref={videoRef}
                       src={activeVideoUrl}
-                      poster={episode.thumbnail || anime.coverImage || anime.fallbackCoverImage || anime.posterImage}
+                      poster={
+                        pickNonAiImageUrl(
+                          episode.thumbnail,
+                          anime.coverImage,
+                          anime.fallbackCoverImage,
+                          anime.posterImage
+                        ) || undefined
+                      }
                       playsInline
                       preload="auto"
                       style={

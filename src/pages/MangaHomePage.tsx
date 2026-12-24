@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Flame,
@@ -14,10 +14,12 @@ import { MediaHeroSlideshow, type MediaSlideItem } from '../components/MediaHero
 import { MANGA_GENRES } from '../data/mangaCatalog';
 import type { Manga, MangaBrowseFilters, MangaDemographic, MangaPublicationStatus } from '../types/manga';
 import {
+  appendUnseenPreservingPrefix,
   mapAniListMediaToManga,
   mergeMangaSearchResults,
   type AniListMediaResult,
 } from '../utils/anilistMapper';
+import { pickNonAiImageUrl } from '../utils/animeImageLogic';
 import { fetchAniListJson } from '../utils/anilistClientCache';
 import {
   DEFAULT_MANGA_FILTERS,
@@ -29,12 +31,23 @@ interface MangaHomePageProps {
   onNavigate: (to: string) => void;
 }
 
+const MANGA_BATCH_SIZE = 28;
+
 export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
   const { mangaCatalog, allKnownManga, featuredManga, readingProgress, cacheExternalManga } =
     useManga();
   const [filters, setFilters] = useState<MangaBrowseFilters>(DEFAULT_MANGA_FILTERS);
   const [liveMangaResults, setLiveMangaResults] = useState<Manga[]>([]);
   const [loadingLiveManga, setLoadingLiveManga] = useState(false);
+  const [liveFilterPage, setLiveFilterPage] = useState(1);
+  const [hasMoreFilteredManga, setHasMoreFilteredManga] = useState(false);
+  const [visibleFilteredCount, setVisibleFilteredCount] = useState(MANGA_BATCH_SIZE);
+
+  const [liveDiscoverPage, setLiveDiscoverPage] = useState(1);
+  const [liveDiscoverManga, setLiveDiscoverManga] = useState<Manga[]>([]);
+  const [hasMoreLiveManga, setHasMoreLiveManga] = useState(false);
+  const [loadingLiveDiscover, setLoadingLiveDiscover] = useState(false);
+  const [visibleAllMangaCount, setVisibleAllMangaCount] = useState(MANGA_BATCH_SIZE);
 
   const heroSourceManga = useMemo(
     () => (featuredManga.length > 0 ? featuredManga : mangaCatalog.slice(0, 6)),
@@ -83,6 +96,58 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
       filters.sortBy !== 'popular'
   );
 
+  // Discover all manga stream for the bottom "All Manga" grid (mirrors HomePage All Videos)
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    setLoadingLiveDiscover(true);
+
+    const sp = new URLSearchParams({
+      type: 'MANGA',
+      discover: '1',
+      page: String(liveDiscoverPage),
+      perPage: '24',
+      sort: 'POPULARITY_DESC',
+    });
+
+    void fetchAniListJson<{
+      results?: AniListMediaResult[];
+      pageInfo?: { hasNextPage?: boolean };
+    }>(`/api/anilist/search?${sp.toString()}`, { signal: controller.signal })
+      .then((result) => {
+        if (!active || controller.signal.aborted || !result.ok || !result.data) return;
+        const mapped = (result.data.results || []).map(mapAniListMediaToManga);
+        if (mapped.length > 0) {
+          cacheExternalManga(mapped);
+          setLiveDiscoverManga((prev) =>
+            liveDiscoverPage > 1 ? mergeMangaSearchResults(prev, mapped) : mapped
+          );
+        }
+        setHasMoreLiveManga(Boolean(result.data.pageInfo?.hasNextPage));
+      })
+      .catch(() => {
+        // Non-fatal fallback to curated catalog
+      })
+      .finally(() => {
+        if (active && !controller.signal.aborted) {
+          setLoadingLiveDiscover(false);
+        }
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [liveDiscoverPage, cacheExternalManga]);
+
+  // Reset filtered pagination when filter inputs change
+  useEffect(() => {
+    setLiveFilterPage(1);
+    setVisibleFilteredCount(MANGA_BATCH_SIZE);
+    setHasMoreFilteredManga(false);
+    setLiveMangaResults([]);
+  }, [hasActiveFilters, filters.query, filters.genre, filters.status, filters.demographic, filters.sortBy]);
+
   useEffect(() => {
     if (!hasActiveFilters) {
       setLiveMangaResults([]);
@@ -91,13 +156,15 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
     }
 
     const controller = new AbortController();
+    const delay = liveFilterPage > 1 ? 0 : 260;
     const timer = window.setTimeout(async () => {
       setLoadingLiveManga(true);
       try {
         const sp = new URLSearchParams({
           type: 'MANGA',
           discover: '1',
-          perPage: '18',
+          page: String(liveFilterPage),
+          perPage: '24',
         });
         if (filters.query.trim()) sp.set('q', filters.query.trim());
         if (filters.genre !== 'All') sp.set('genre', filters.genre);
@@ -117,14 +184,17 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
         else if (filters.sortBy === 'most_read') sortParam = 'FAVOURITES_DESC';
         sp.set('sort', sortParam);
 
-        const result = await fetchAniListJson<{ results?: AniListMediaResult[] }>(
-          `/api/anilist/search?${sp.toString()}`,
-          { signal: controller.signal }
-        );
+        const result = await fetchAniListJson<{
+          results?: AniListMediaResult[];
+          pageInfo?: { hasNextPage?: boolean };
+        }>(`/api/anilist/search?${sp.toString()}`, { signal: controller.signal });
         if (controller.signal.aborted || !result.ok || !result.data) return;
         const mapped = (result.data.results || []).map(mapAniListMediaToManga);
         cacheExternalManga(mapped);
-        setLiveMangaResults(mapped);
+        setLiveMangaResults((prev) =>
+          liveFilterPage > 1 ? mergeMangaSearchResults(prev, mapped) : mapped
+        );
+        setHasMoreFilteredManga(Boolean(result.data.pageInfo?.hasNextPage));
       } catch {
         // Ignore transient/abort errors
       } finally {
@@ -132,13 +202,13 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
           setLoadingLiveManga(false);
         }
       }
-    }, 260);
+    }, delay);
 
     return () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [hasActiveFilters, filters.query, filters.genre, filters.status, filters.sortBy, cacheExternalManga]);
+  }, [hasActiveFilters, filters.query, filters.genre, filters.status, filters.sortBy, liveFilterPage, cacheExternalManga]);
 
   const curatedFiltered = useMemo(() => {
     return filterAndSortManga(mangaCatalog, filters);
@@ -151,6 +221,59 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
         : liveMangaResults.filter((m) => m.demographic === filters.demographic);
     return mergeMangaSearchResults(curatedFiltered, filteredLive);
   }, [curatedFiltered, liveMangaResults, filters.demographic]);
+
+  const filterSignature = `${filters.query.trim().toLowerCase()}|${filters.genre}|${filters.status}|${filters.demographic}|${filters.sortBy}`;
+  const lockedFilteredRef = useRef<{ sig: string; items: Manga[] }>({ sig: '', items: [] });
+
+  const displayedFilteredManga = useMemo(() => {
+    const prevPrefix =
+      lockedFilteredRef.current.sig === filterSignature ? lockedFilteredRef.current.items : [];
+    const next = appendUnseenPreservingPrefix(
+      prevPrefix,
+      filteredMangaList,
+      visibleFilteredCount
+    );
+    lockedFilteredRef.current = { sig: filterSignature, items: next };
+    return next;
+  }, [filteredMangaList, visibleFilteredCount, filterSignature]);
+
+  const allMangaList = useMemo(
+    () => mergeMangaSearchResults(mangaCatalog, liveDiscoverManga),
+    [mangaCatalog, liveDiscoverManga]
+  );
+
+  const lockedAllMangaRef = useRef<Manga[]>([]);
+  const displayedAllManga = useMemo(() => {
+    const next = appendUnseenPreservingPrefix(
+      lockedAllMangaRef.current,
+      allMangaList,
+      visibleAllMangaCount
+    );
+    lockedAllMangaRef.current = next;
+    return next;
+  }, [allMangaList, visibleAllMangaCount]);
+
+  const canLoadMoreAllManga =
+    visibleAllMangaCount < allMangaList.length || hasMoreLiveManga;
+
+  const handleLoadMoreAllManga = () => {
+    const nextCount = visibleAllMangaCount + MANGA_BATCH_SIZE;
+    setVisibleAllMangaCount(nextCount);
+    if (nextCount >= allMangaList.length && hasMoreLiveManga && !loadingLiveDiscover) {
+      setLiveDiscoverPage((p) => p + 1);
+    }
+  };
+
+  const canLoadMoreFiltered =
+    visibleFilteredCount < filteredMangaList.length || hasMoreFilteredManga;
+
+  const handleLoadMoreFiltered = () => {
+    const nextCount = visibleFilteredCount + MANGA_BATCH_SIZE;
+    setVisibleFilteredCount(nextCount);
+    if (nextCount >= filteredMangaList.length && hasMoreFilteredManga && !loadingLiveManga) {
+      setLiveFilterPage((p) => p + 1);
+    }
+  };
 
   // Slices for rails
   const trendingList = useMemo(() => getMangaByCollection(mangaCatalog, 'trending'), [mangaCatalog]);
@@ -330,15 +453,14 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
         {/* Filtered Results Grid */}
         {hasActiveFilters ? (
           <section className="space-y-4">
-            <div className="flex items-center justify-between text-xs text-slate-400 font-mono">
-              <span>{filteredMangaList.length} results</span>
-              {loadingLiveManga && (
+            {loadingLiveManga && (
+              <div className="flex items-center justify-end text-xs font-mono">
                 <span className="inline-flex items-center gap-1.5 text-madder-300">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   <span>Searching...</span>
                 </span>
-              )}
-            </div>
+              </div>
+            )}
 
             {filteredMangaList.length === 0 && !loadingLiveManga ? (
               <div className="py-16 text-center space-y-3">
@@ -356,16 +478,34 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-3 sm:gap-4">
-                {filteredMangaList.map((manga) => (
-                  <MangaPosterCard
-                    key={manga.id}
-                    manga={manga}
-                    onOpenDetails={openMangaDetails}
-                    onQuickRead={quickReadManga}
-                  />
-                ))}
-              </div>
+              <>
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 sm:gap-4">
+                  {displayedFilteredManga.map((manga) => (
+                    <MangaPosterCard
+                      key={manga.id}
+                      manga={manga}
+                      onOpenDetails={openMangaDetails}
+                      onQuickRead={quickReadManga}
+                    />
+                  ))}
+                </div>
+
+                {canLoadMoreFiltered && (
+                  <div className="flex justify-center pt-3">
+                    <button
+                      type="button"
+                      disabled={loadingLiveManga}
+                      onClick={handleLoadMoreFiltered}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0B1C16] hover:bg-[#0F261E] border border-white/[0.1] hover:border-white/[0.22] text-xs sm:text-sm font-semibold text-[#F2FAF6] disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      {loadingLiveManga && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-madder-400" />
+                      )}
+                      <span>{loadingLiveManga ? 'Loading...' : 'Load More Manga'}</span>
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </section>
         ) : (
@@ -395,12 +535,12 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
                       >
                         <div className="relative aspect-[16/10] rounded-lg bg-[#0F261E] overflow-hidden">
                           <img
-                            src={manga.bannerImage || manga.coverImage}
+                            src={pickNonAiImageUrl(manga.bannerImage, manga.coverImage)}
                             alt={manga.title}
                             referrerPolicy="no-referrer"
                             onError={(e) => {
                               const img = e.currentTarget;
-                              const fb = manga.fallbackCoverImage || manga.coverImage;
+                              const fb = pickNonAiImageUrl(manga.fallbackCoverImage, manga.coverImage);
                               if (fb && img.src !== fb) img.src = fb;
                             }}
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -531,6 +671,47 @@ export function MangaHomePage({ onNavigate }: MangaHomePageProps) {
                 ))}
               </div>
             </section>
+
+            {/* All Manga Grid + Load More Manga */}
+            {displayedAllManga.length > 0 && (
+              <section
+                aria-label="All Manga"
+                className="pt-4 sm:pt-5 border-t border-white/[0.08] space-y-3"
+              >
+                <div className="flex items-end justify-between gap-4">
+                  <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-[#F2FAF6]">
+                    All Manga
+                  </h2>
+                </div>
+
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 sm:gap-4">
+                  {displayedAllManga.map((m) => (
+                    <MangaPosterCard
+                      key={m.id}
+                      manga={m}
+                      onOpenDetails={openMangaDetails}
+                      onQuickRead={quickReadManga}
+                    />
+                  ))}
+                </div>
+
+                {canLoadMoreAllManga && (
+                  <div className="flex justify-center pt-3">
+                    <button
+                      type="button"
+                      disabled={loadingLiveDiscover}
+                      onClick={handleLoadMoreAllManga}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#0B1C16] hover:bg-[#0F261E] border border-white/[0.1] hover:border-white/[0.22] text-xs sm:text-sm font-semibold text-[#F2FAF6] disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      {loadingLiveDiscover && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-madder-400" />
+                      )}
+                      <span>{loadingLiveDiscover ? 'Loading...' : 'Load More Manga'}</span>
+                    </button>
+                  </div>
+                )}
+              </section>
+            )}
           </div>
         )}
       </div>

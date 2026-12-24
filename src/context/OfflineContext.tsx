@@ -1072,20 +1072,12 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   const installPWA = useCallback(async (): Promise<boolean> => {
     const accepted = await install();
     if (accepted) {
-      if (isAndroid) {
-        setPwaGate({
-          open: true,
-          reason: 'Sora is installing. Check your Home Screen.',
-          actionLabel: 'Install',
-        });
-      } else {
-        setPwaGate((prev) => ({ ...prev, open: false }));
-        notify('success', 'App installed.');
-        const nextAction = pendingActionRef.current;
-        pendingActionRef.current = null;
-        if (nextAction) {
-          window.setTimeout(() => nextAction(), 150);
-        }
+      setPwaGate((prev) => ({ ...prev, open: false }));
+      notify('success', isAndroid ? 'Installing Sora Two...' : 'App installed.');
+      const nextAction = pendingActionRef.current;
+      pendingActionRef.current = null;
+      if (nextAction) {
+        window.setTimeout(() => nextAction(), 150);
       }
     } else {
       pendingActionRef.current = null;

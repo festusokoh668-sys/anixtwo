@@ -22,20 +22,24 @@ interface PWAInstallButtonProps {
  * Automatically suppresses itself when already running as an installed standalone PWA.
  */
 export function PWAInstallButton({ compact = false, className = '' }: PWAInstallButtonProps) {
-  const { isInstalled, openPWAGate } = useOffline();
+  const { isInstalled, isInstallable, installPWA, openPWAGate } = useOffline();
 
   if (isInstalled) {
     return null;
   }
 
-  const handleClick = () => {
+  const handleClick = async () => {
+    if (isInstallable) {
+      await installPWA();
+      return;
+    }
     openPWAGate('Install Sora Two for offline viewing.');
   };
 
   return (
     <button
       type="button"
-      onClick={handleClick}
+      onClick={() => void handleClick()}
       aria-label="Install Sora Two App"
       title="Install Sora Two App"
       className={`inline-flex items-center gap-1.5 bg-transparent border-0 text-madder-300 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
@@ -49,8 +53,8 @@ export function PWAInstallButton({ compact = false, className = '' }: PWAInstall
 }
 
 /**
- * Confirmation modal shown when the user clicks Install App or needs the installed app
- * for offline playback/downloads. Lets the user explicitly choose Install or Not Now.
+ * Confirmation modal shown when the user clicks Install App without a native prompt available
+ * or needs the installed app for offline playback/downloads.
  */
 export function PWAInstallGateModal() {
   const {
@@ -67,9 +71,9 @@ export function PWAInstallGateModal() {
 
   useEffect(() => {
     if (pwaGate.open) {
-      setShowManualSteps(false);
+      setShowManualSteps(!isInstallable);
     }
-  }, [pwaGate.open]);
+  }, [pwaGate.open, isInstallable]);
 
   if (!pwaGate.open) return null;
 

@@ -4012,3 +4012,13 @@ export const MANGA_CATALOGUE: Manga[] = [
     "isNewRelease": true
   }
 ];
+
+for (const mangaItem of MANGA_CATALOGUE) {
+  if (mangaItem.fallbackCoverImage && /\/src\/assets\/images\/(?:hero_|poster_)/i.test(mangaItem.fallbackCoverImage)) {
+    mangaItem.fallbackCoverImage = mangaItem.coverImage || undefined;
+  }
+  if (mangaItem.fallbackBannerImage && /\/src\/assets\/images\/(?:hero_|poster_)/i.test(mangaItem.fallbackBannerImage)) {
+    mangaItem.fallbackBannerImage = mangaItem.bannerImage || mangaItem.coverImage || undefined;
+  }
+}
+

@@ -8,6 +8,7 @@ import type {
   ReaderMode,
   ReadingDirection,
 } from '../types/manga';
+import { sanitizeRealImageUrl } from './animeImageLogic';
 
 export const DEFAULT_MANGA_FILTERS: MangaBrowseFilters = {
   query: '',
@@ -31,6 +32,8 @@ export function mergeMangaCatalogWithOverrides(
       merged.push({
         ...base,
         ...ov,
+        coverImage: sanitizeRealImageUrl(ov.coverImage) || base.coverImage,
+        bannerImage: sanitizeRealImageUrl(ov.bannerImage) || base.bannerImage,
         genres: ov.genres && ov.genres.length > 0 ? ov.genres : base.genres,
         collections: ov.collections && ov.collections.length > 0 ? ov.collections : base.collections,
         similarMangaIds:
@@ -38,8 +41,10 @@ export function mergeMangaCatalogWithOverrides(
             ? ov.similarMangaIds
             : base.similarMangaIds,
         chapters: base.chapters,
-        fallbackCoverImage: base.fallbackCoverImage,
-        fallbackBannerImage: base.fallbackBannerImage,
+        fallbackCoverImage:
+          sanitizeRealImageUrl(ov.fallbackCoverImage) || base.fallbackCoverImage,
+        fallbackBannerImage:
+          sanitizeRealImageUrl(ov.fallbackBannerImage) || base.fallbackBannerImage,
       });
       overrideMap.delete(base.id);
     } else {
@@ -49,7 +54,13 @@ export function mergeMangaCatalogWithOverrides(
 
   for (const extra of overrideMap.values()) {
     if (!extra.deleted) {
-      merged.push(extra);
+      merged.push({
+        ...extra,
+        coverImage: sanitizeRealImageUrl(extra.coverImage),
+        bannerImage: sanitizeRealImageUrl(extra.bannerImage),
+        fallbackCoverImage: sanitizeRealImageUrl(extra.fallbackCoverImage) || undefined,
+        fallbackBannerImage: sanitizeRealImageUrl(extra.fallbackBannerImage) || undefined,
+      });
     }
   }
 
