@@ -77,9 +77,7 @@ export function PWAInstallGateModal() {
     isInAppBrowser,
     browserKind,
     osKind,
-    supportsNativeInstallPrompt,
     installPWA,
-    requestPWAInstall,
   } = useOffline();
   const [standaloneHref, setStandaloneHref] = useState<string>('/?install=1');
 
@@ -141,7 +139,15 @@ export function PWAInstallGateModal() {
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] p-4 sm:p-5 space-y-4">
-          <p className="text-sm text-slate-300 leading-relaxed">{pwaGate.reason}</p>
+          {!isInstalled && !installAcceptedPending && !isInstallable && !waitingForInstallPrompt && (
+            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+              Your browser did not open an automatic installer here. Follow these steps to install{' '}
+              <strong className="text-white">Sora</strong> directly on your device:
+            </p>
+          )}
+          {(isInstalled || installAcceptedPending || isInstallable || waitingForInstallPrompt) && (
+            <p className="text-sm text-slate-300 leading-relaxed">{pwaGate.reason}</p>
+          )}
 
           {isInstalled ? (
             <div className="space-y-3">
@@ -211,7 +217,7 @@ export function PWAInstallGateModal() {
           ) : waitingForInstallPrompt ? (
             <div className="flex items-center gap-2.5 rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-3 text-xs text-slate-300">
               <Loader2 className="w-4 h-4 text-madder-400 animate-spin shrink-0" />
-              <span>Checking browser installation support...</span>
+              <span>Starting Sora installer...</span>
             </div>
           ) : (
             <div className="space-y-3">
@@ -219,12 +225,12 @@ export function PWAInstallGateModal() {
                 <div className="border-t border-white/[0.08] pt-3 space-y-3 text-xs text-slate-200">
                   <p className="font-semibold text-white flex items-center gap-1.5">
                     <ExternalLink className="w-3.5 h-3.5 text-madder-400" />
-                    <span>Embedded Preview Detected</span>
+                    <span>Open Outside Preview Frame</span>
                   </p>
                   <p className="text-slate-300 leading-relaxed">
-                    Browsers block app installation inside embedded frames. Open{' '}
-                    <strong className="text-white">Sora</strong> directly in a top-level browser
-                    window to install it.
+                    Browsers block app downloads inside embedded frames. Open{' '}
+                    <strong className="text-white">Sora</strong> directly in a regular browser
+                    window, then click <strong className="text-white">Install Sora</strong>.
                   </p>
                   <a
                     href={standaloneHref}
@@ -234,7 +240,7 @@ export function PWAInstallGateModal() {
                     className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-400/35 bg-emerald-500/15 hover:bg-emerald-500/25 px-4 py-2.5 text-xs font-semibold text-emerald-200 transition-colors"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
-                    <span>Open App URL Outside Preview Frame</span>
+                    <span>Open App URL in Browser Window</span>
                   </a>
                 </div>
               ) : isInAppBrowser ? (
@@ -253,7 +259,7 @@ export function PWAInstallGateModal() {
                 <div className="border-t border-white/[0.08] pt-3 space-y-2 text-xs text-slate-200">
                   <p className="font-semibold text-white flex items-center gap-1.5">
                     <Share className="w-3.5 h-3.5 text-madder-400" />
-                    <span>Install on iPhone / iPad (Safari)</span>
+                    <span>How to Install on iPhone / iPad (Safari)</span>
                   </p>
                   <ol className="list-decimal list-inside space-y-1.5 text-slate-300 leading-relaxed">
                     <li>
@@ -268,7 +274,7 @@ export function PWAInstallGateModal() {
                 <div className="border-t border-white/[0.08] pt-3 space-y-2 text-xs text-slate-200">
                   <p className="font-semibold text-white flex items-center gap-1.5">
                     <Smartphone className="w-3.5 h-3.5 text-madder-400" />
-                    <span>Install on Android (Chrome / Edge)</span>
+                    <span>How to Install on Android (Chrome / Edge)</span>
                   </p>
                   <ol className="list-decimal list-inside space-y-1.5 text-slate-300 leading-relaxed">
                     <li>
@@ -284,7 +290,7 @@ export function PWAInstallGateModal() {
                 <div className="border-t border-white/[0.08] pt-3 space-y-2 text-xs text-slate-200">
                   <p className="font-semibold text-white flex items-center gap-1.5">
                     <Laptop className="w-3.5 h-3.5 text-madder-400" />
-                    <span>Install on Mac (Safari)</span>
+                    <span>How to Install on Mac (Safari)</span>
                   </p>
                   <ol className="list-decimal list-inside space-y-1.5 text-slate-300 leading-relaxed">
                     <li>
@@ -303,7 +309,7 @@ export function PWAInstallGateModal() {
                     <span>Browser Support Notice</span>
                   </p>
                   <p className="text-slate-300 leading-relaxed">
-                    Firefox desktop does not support standalone PWA installation. Open Sora in{' '}
+                    Firefox desktop does not support standalone app installation. Open Sora in{' '}
                     <strong className="text-white">Google Chrome</strong> or{' '}
                     <strong className="text-white">Microsoft Edge</strong> to install on your laptop.
                   </p>
@@ -315,11 +321,11 @@ export function PWAInstallGateModal() {
                     <span>
                       {isEdge
                         ? isWindows
-                          ? 'Install in Microsoft Edge (Windows)'
-                          : 'Install in Microsoft Edge'
+                          ? 'How to Install in Microsoft Edge (Windows)'
+                          : 'How to Install in Microsoft Edge'
                         : isWindows
-                          ? 'Install in Google Chrome (Windows)'
-                          : 'Install on Desktop'}
+                          ? 'How to Install in Google Chrome (Windows)'
+                          : 'How to Install on Desktop'}
                     </span>
                   </p>
                   <ol className="list-decimal list-inside space-y-1.5 text-slate-300 leading-relaxed">
@@ -331,8 +337,8 @@ export function PWAInstallGateModal() {
                         </>
                       ) : (
                         <>
-                          Click the <strong className="text-white">Install Sora</strong> icon on the
-                          right side of Chrome&apos;s address bar.
+                          Click the <strong className="text-white">Install</strong> icon (screen
+                          with arrow) on the right side of Chrome&apos;s address bar.
                         </>
                       )}
                     </li>
@@ -345,7 +351,7 @@ export function PWAInstallGateModal() {
                         <>
                           Or open{' '}
                           <strong className="text-white">
-                            ⋮ → Cast, save, and share → Install page as app…
+                            ⋮ → Cast, save, and share → Install Sora… / Install page as app…
                           </strong>
                         </>
                       )}
@@ -353,34 +359,20 @@ export function PWAInstallGateModal() {
                   </ol>
                   {installDismissed && (
                     <p className="text-[11px] text-amber-300/90 leading-relaxed pt-1">
-                      Automatic prompts pause after dismissal; use the browser bar icon or menu
-                      above to install anytime.
+                      Automatic prompts pause after dismissal; use the browser icon or menu above to
+                      install anytime.
                     </p>
                   )}
                 </div>
               )}
 
-              <div className="flex items-center gap-2.5 pt-1">
-                {supportsNativeInstallPrompt && !isEmbedded && (
-                  <button
-                    type="button"
-                    onClick={() => void requestPWAInstall(pwaGate.reason)}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-madder-600 hover:bg-madder-500 py-2 px-3 text-xs font-semibold text-white transition-colors cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Check Install Prompt</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={closePWAGate}
-                  className={`${
-                    supportsNativeInstallPrompt && !isEmbedded ? 'flex-1' : 'w-full'
-                  } rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 py-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer`}
-                >
-                  Close
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={closePWAGate}
+                className="w-full rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 py-2.5 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
+              >
+                Got It
+              </button>
             </div>
           )}
         </div>
