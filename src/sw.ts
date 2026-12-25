@@ -177,6 +177,23 @@ const hasPrecachedIndex = wbManifest.some((entry) => {
   return url === '/index.html' || url === 'index.html';
 });
 
+const navDenylist = [
+  /^\/api\//,
+  /^\/ws\//,
+  /^\/__\//,
+  /\.(?:png|jpg|jpeg|svg|ico|webp|webmanifest|json)$/i,
+];
+
+const offlineFallbackHtml =
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sora — Offline</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#07130F;color:#F2FAF6;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px;}a{color:#34D399;}</style></head><body><div><h1>You are offline</h1><p>Check your connection and <a href="/">reload Sora</a>.</p></div></body></html>';
+
+function buildOfflineFallbackResponse(): Response {
+  return new Response(offlineFallbackHtml, {
+    status: 503,
+    headers: { 'Content-Type': 'text/html; charset=utf-8' },
+  });
+}
+
 if (hasPrecachedIndex) {
   const boundIndexHandler = createHandlerBoundToURL('/index.html');
   registerRoute(
@@ -185,17 +202,28 @@ if (hasPrecachedIndex) {
         try {
           return await boundIndexHandler(context);
         } catch {
-          return fetch(context.request);
+          try {
+            return await fetch(context.request);
+          } catch {
+            return buildOfflineFallbackResponse();
+          }
         }
       },
-      {
-        denylist: [
-          /^\/api\//,
-          /^\/ws\//,
-          /^\/__\//,
-          /\.(?:png|jpg|jpeg|svg|ico|webp|webmanifest|json)$/i,
-        ],
-      }
+      { denylist: navDenylist }
+    )
+  );
+} else {
+  // Ensure dev-mode SW still registers an active start_url navigation fetch handler for installability
+  registerRoute(
+    new NavigationRoute(
+      async (context) => {
+        try {
+          return await fetch(context.request);
+        } catch {
+          return buildOfflineFallbackResponse();
+        }
+      },
+      { denylist: navDenylist }
     )
   );
 }

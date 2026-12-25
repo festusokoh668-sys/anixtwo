@@ -10,7 +10,11 @@ import React, {
 import { useAuth } from './AuthContext';
 import { useLibrary } from './LibraryContext';
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
-import { usePWAInstall } from '../hooks/usePWAInstall';
+import {
+  usePWAInstall,
+  type PWABrowserKind,
+  type PWAOSKind,
+} from '../hooks/usePWAInstall';
 import {
   cancelBackgroundFetchById,
   cleanupPartialEpisodeSegments,
@@ -130,11 +134,19 @@ interface OfflineContextValue {
   isInstallable: boolean;
   isBackgroundFetchSupported: boolean;
   installAcceptedPending: boolean;
+  installDismissed: boolean;
   clearInstallPending: () => void;
+  waitingForInstallPrompt: boolean;
   isIOS: boolean;
   isAndroid: boolean;
+  isDesktop: boolean;
+  isEmbedded: boolean;
   isInAppBrowser: boolean;
+  browserKind: PWABrowserKind;
+  osKind: PWAOSKind;
+  supportsNativeInstallPrompt: boolean;
   installPWA: () => Promise<boolean>;
+  requestPWAInstall: (reason?: string, onInstalled?: () => void) => Promise<boolean>;
 
   // PWA Install Gate Modal state
   pwaGate: PWAGateState;
@@ -455,13 +467,21 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
   const isOnline = useOnlineStatus();
   const {
     isInstalled,
+    installedInSession,
     isInstallable,
     installAcceptedPending,
+    installDismissed,
     clearInstallPending,
+    waitingForPrompt: waitingForInstallPrompt,
     isIOS,
     isAndroid,
+    isDesktop,
+    isEmbedded,
     isInAppBrowser,
-    install,
+    browserKind,
+    osKind,
+    supportsNativeInstallPrompt,
+    installWithOutcome,
   } = usePWAInstall();
 
   const isBackgroundFetchSupported = useMemo(() => {
@@ -1059,7 +1079,7 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     setPwaGate({
       open: true,
       reason: reason || 'Install Sora to download and watch offline.',
-      actionLabel: 'Install App',
+      actionLabel: 'Install Sora',
     });
   }, []);
 
@@ -1069,22 +1089,96 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
     setPwaGate((prev) => ({ ...prev, open: false }));
   }, [clearInstallPending]);
 
+  const handlePromptAccepted = useCallback(() => {
+    setPwaGate((prev) => ({ ...prev, open: false }));
+    notify('info', 'Starting Sora installation...');
+  }, [notify]);
+
   const installPWA = useCallback(async (): Promise<boolean> => {
-    const accepted = await install();
-    if (accepted) {
-      setPwaGate((prev) => ({ ...prev, open: false }));
-      notify('success', isAndroid ? 'Installing Sora Two...' : 'App installed.');
-      const nextAction = pendingActionRef.current;
+    const outcome = await installWithOutcome(0);
+    if (outcome === 'accepted') {
+      handlePromptAccepted();
+      return true;
+    }
+    if (outcome === 'dismissed') {
       pendingActionRef.current = null;
-      if (nextAction) {
-        window.setTimeout(() => nextAction(), 150);
-      }
-    } else {
-      pendingActionRef.current = null;
+      notify('info', 'Installation cancelled.');
       setPwaGate((prev) => ({ ...prev, open: false }));
     }
-    return accepted;
-  }, [install, isAndroid, notify]);
+    return false;
+  }, [handlePromptAccepted, installWithOutcome, notify]);
+
+  const requestPWAInstall = useCallback(
+    async (reason?: string, onInstalled?: () => void): Promise<boolean> => {
+      if (isInstalled) {
+        onInstalled?.();
+        return true;
+      }
+      if (onInstalled) {
+        pendingActionRef.current = onInstalled;
+      }
+      // If browser prompt is ready right now, launch native prompt with zero extra dialog
+      if (isInstallable) {
+        const outcome = await installWithOutcome(0);
+        if (outcome === 'accepted') {
+          handlePromptAccepted();
+          return true;
+        }
+        if (outcome === 'dismissed') {
+          pendingActionRef.current = null;
+          notify('info', 'Installation cancelled.');
+          return false;
+        }
+      }
+      // Give Chromium desktop/phone a brief moment if SW is still activating
+      if (supportsNativeInstallPrompt && !isEmbedded) {
+        const outcome = await installWithOutcome(1200);
+        if (outcome === 'accepted') {
+          handlePromptAccepted();
+          return true;
+        }
+        if (outcome === 'dismissed') {
+          pendingActionRef.current = null;
+          notify('info', 'Installation cancelled.');
+          return false;
+        }
+      }
+      openPWAGate(reason, onInstalled);
+      return false;
+    },
+    [
+      handlePromptAccepted,
+      installWithOutcome,
+      isEmbedded,
+      isInstallable,
+      isInstalled,
+      notify,
+      openPWAGate,
+      supportsNativeInstallPrompt,
+    ]
+  );
+
+  useEffect(() => {
+    if (!installedInSession) return;
+    notify('success', 'Sora installed on your device.');
+    setPwaGate((prev) => ({ ...prev, open: false }));
+    const nextAction = pendingActionRef.current;
+    pendingActionRef.current = null;
+    if (nextAction) {
+      window.setTimeout(() => nextAction(), 150);
+    }
+  }, [installedInSession, notify]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || isInstalled) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('install') !== '1') return;
+    params.delete('install');
+    const cleanQuery = params.toString();
+    const nextUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}${window.location.hash}`;
+    window.history.replaceState(window.history.state, '', nextUrl);
+    openPWAGate('Install Sora on this device for offline viewing and standalone launch.');
+  }, [isInstalled, openPWAGate]);
 
   useEffect(() => {
     if (isInstalled && pwaGate.open && !installAcceptedPending) {
@@ -3560,11 +3654,19 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       isInstallable,
       isBackgroundFetchSupported,
       installAcceptedPending,
+      installDismissed,
       clearInstallPending,
+      waitingForInstallPrompt,
       isIOS,
       isAndroid,
+      isDesktop,
+      isEmbedded,
       isInAppBrowser,
+      browserKind,
+      osKind,
+      supportsNativeInstallPrompt,
       installPWA,
+      requestPWAInstall,
       pwaGate,
       openPWAGate,
       closePWAGate,
@@ -3613,11 +3715,19 @@ export function OfflineProvider({ children }: { children: React.ReactNode }) {
       isInstallable,
       isBackgroundFetchSupported,
       installAcceptedPending,
+      installDismissed,
       clearInstallPending,
+      waitingForInstallPrompt,
       isIOS,
       isAndroid,
+      isDesktop,
+      isEmbedded,
       isInAppBrowser,
+      browserKind,
+      osKind,
+      supportsNativeInstallPrompt,
       installPWA,
+      requestPWAInstall,
       pwaGate,
       openPWAGate,
       closePWAGate,

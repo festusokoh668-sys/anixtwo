@@ -290,11 +290,11 @@ export function WatchPage({ slug, episodeId, returnTo, onGoBack, onNavigate }: W
 
   const { items: similarAnime, primaryGenre: relatedPrimaryGenre } = useRelatedAnime(anime, 12);
 
-  // Enforce PWA install gate when opening offline playback without installed app
+  // Suggest PWA install when explicitly launching offline route while online in browser tab
   useEffect(() => {
     const wantsOffline = new URLSearchParams(window.location.search).get('offline') === '1';
-    if ((wantsOffline || !isOnline) && !isInstalled) {
-      requirePWAForOffline('Install Sora Two to watch offline.');
+    if (wantsOffline && isOnline && !isInstalled) {
+      requirePWAForOffline('Install Sora to watch offline.');
     }
   }, [isOnline, isInstalled, anime?.title, requirePWAForOffline]);
 

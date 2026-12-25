@@ -1,4 +1,7 @@
 import {
+  cleanupPartialEpisodeSegments,
+  getExistingEpisodeSegmentSummary,
+  getOfflineEpisode,
   getOfflineVideoSegment,
   listEpisodeAssetDescriptors,
   putVideoSegmentsBatch,
@@ -25,6 +28,28 @@ import {
   uint8ToBase64,
   type ShareAssetKind,
 } from '../utils/qrVideoShareLogic';
+import {
+  computeBatchSummary,
+  computeBufferChecksumHex,
+  computeEpisodeIntegrityDigest,
+  computeTransferEtaSeconds,
+  createQueueItemsFromEpisodes,
+  createQueueItemsFromWire,
+  generateBatchId,
+  generateTransferId,
+  hasEnoughDeviceStorageForTransfer,
+  resetFailedQueueItems,
+  sanitizeTransferEpisodeRecord,
+  serializeQueueItemsForWire,
+  updateQueueItem,
+  updateQueueItemByEpisodeId,
+  validateIncomingBinaryFrameBounds,
+  validateTransferMetaBounds,
+  type ShareBatchSummary,
+  type ShareQueueItemState,
+  type ShareQueueWireItem,
+  type ShareTransferMode,
+} from '../utils/qrTransferQueueLogic';
 import { DEFAULT_MAIN_WEB_URL } from '../utils/liveSyncLogic';
 import { isPausedDeploymentResponse } from '../utils/streamFallbackLogic';
 import { auth } from './firebase';
@@ -45,6 +70,7 @@ export type ShareTransferStage =
   | 'paired'
   | 'negotiating'
   | 'transferring'
+  | 'verifying'
   | 'saving'
   | 'complete'
   | 'error'
@@ -56,15 +82,19 @@ export interface ShareTransferProgress {
   relayOrigin?: string;
   qrPayload?: string;
   p2pOfflineMode?: boolean;
+  transferMode?: ShareTransferMode;
   peerConnected: boolean;
   transport: ShareTransferTransport | null;
   sendingEpisodeId?: string | null;
   sentEpisodeIds: string[];
+  skippedEpisodeIds?: string[];
   percent: number;
   transferredBytes: number;
   totalBytes: number;
   speedBytesPerSec: number;
+  etaSeconds?: number | null;
   episode?: OfflineEpisodeRecord;
+  batch?: ShareBatchSummary;
   errorMessage?: string;
 }
 
@@ -74,11 +104,17 @@ export interface QrShareController {
 
 export interface QrSenderSessionController extends QrShareController {
   sendEpisode: (episode: OfflineEpisodeRecord) => Promise<void>;
+  sendEpisodes: (episodes: OfflineEpisodeRecord[]) => Promise<void>;
+  removeFromQueue: (transferId: string) => void;
+  pauseBatch: () => void;
+  resumeBatch: () => void;
+  retryFailed: () => Promise<void>;
   acceptDirectP2pAnswer: (rawScan: string) => Promise<void>;
 }
 
 export interface QrSenderSessionOptions {
   fallbackRelayOrigin?: string | null;
+  transferMode?: ShareTransferMode;
 }
 
 export interface QrReceiverOptions {
@@ -93,6 +129,7 @@ interface ShareMetaMessage {
   totalBytes: number;
   totalAssets: number;
   defaultSegMimeType?: string;
+  skipIfExists?: boolean;
 }
 
 interface ShareRelayMessageItem {
@@ -501,7 +538,7 @@ async function gatherInitialIceCandidates(
     const timer = setTimeout(finish, timeoutMs);
     peer.onicecandidate = (ev) => {
       if (ev.candidate && ev.candidate.candidate) {
-        if (collected.length < 6) {
+        if (collected.length < 24) {
           collected.push(ev.candidate.candidate);
         }
       } else {
@@ -552,7 +589,9 @@ export function startQrPairSenderSession(
   let activeRelayBase = '';
   let ephemeralRelay = false;
   let qrPayload = '';
-  let p2pOfflineMode = false;
+  let p2pOfflineMode = options?.transferMode === 'offline';
+  const requestedTransferMode: ShareTransferMode =
+    options?.transferMode === 'offline' ? 'offline' : 'online';
 
   let peerConnected = false;
   let peerLeft = false;
@@ -561,7 +600,17 @@ export function startQrPairSenderSession(
   let activeTransferId = '';
   let activeTransferResolve: (() => void) | null = null;
   let activeTransferReject: ((err: Error) => void) | null = null;
+  let activeTransferSkippedDuplicate = false;
   const sentEpisodeIds: string[] = [];
+  const skippedEpisodeIds: string[] = [];
+
+  let batchId = generateBatchId();
+  let queueItems: ShareQueueItemState[] = [];
+  let queuePaused = false;
+  let batchRunning = false;
+  const queuedEpisodeMap = new Map<string, OfflineEpisodeRecord>();
+  const forceOverwriteTransferIds = new Set<string>();
+  const throwOnErrorTransferIds = new Set<string>();
 
   let currentSpeed = 0;
   let jsonSendChain: Promise<void> = Promise.resolve();
@@ -581,6 +630,11 @@ export function startQrPairSenderSession(
     return buildQrShareUrl(getPublicPageOrigin(), shareCode, activeRelayBase || null);
   };
 
+  const buildCurrentBatchSummary = (): ShareBatchSummary | undefined => {
+    if (queueItems.length === 0) return undefined;
+    return computeBatchSummary(batchId, queueItems, queuePaused);
+  };
+
   const emit = (partial: Partial<ShareTransferProgress>) => {
     if (closed) return;
     const activeTransport: ShareTransferTransport | null =
@@ -592,12 +646,23 @@ export function startQrPairSenderSession(
         ? 'relay'
         : null;
 
+    const totalBytesVal = partial.totalBytes ?? (sendingEpisode?.totalBytes || 0);
+    const transferredBytesVal = partial.transferredBytes ?? 0;
+    const speedVal = partial.speedBytesPerSec ?? currentSpeed;
+    const etaVal =
+      partial.etaSeconds !== undefined
+        ? partial.etaSeconds
+        : transferInFlight && !queuePaused
+        ? computeTransferEtaSeconds(Math.max(0, totalBytesVal - transferredBytesVal), speedVal)
+        : null;
+
     onProgress({
       stage: partial.stage || (peerConnected ? 'paired' : 'connecting'),
       code: shareCode,
       relayOrigin: activeRelayBase || undefined,
       qrPayload: partial.qrPayload !== undefined ? partial.qrPayload : buildActiveQrPayload(),
       p2pOfflineMode: partial.p2pOfflineMode !== undefined ? partial.p2pOfflineMode : p2pOfflineMode,
+      transferMode: requestedTransferMode,
       peerConnected: partial.peerConnected !== undefined ? partial.peerConnected : peerConnected,
       transport: activeTransport,
       sendingEpisodeId:
@@ -607,11 +672,14 @@ export function startQrPairSenderSession(
           ? sendingEpisode.id
           : null,
       sentEpisodeIds: sentEpisodeIds.slice(),
+      skippedEpisodeIds: skippedEpisodeIds.slice(),
       percent: partial.percent ?? 0,
-      transferredBytes: partial.transferredBytes ?? 0,
-      totalBytes: partial.totalBytes ?? (sendingEpisode?.totalBytes || 0),
-      speedBytesPerSec: partial.speedBytesPerSec ?? currentSpeed,
+      transferredBytes: transferredBytesVal,
+      totalBytes: totalBytesVal,
+      speedBytesPerSec: speedVal,
+      etaSeconds: etaVal,
       episode: partial.episode !== undefined ? partial.episode : sendingEpisode || undefined,
+      batch: partial.batch !== undefined ? partial.batch : buildCurrentBatchSummary(),
       errorMessage: partial.errorMessage,
     });
   };
@@ -762,12 +830,57 @@ export function startQrPairSenderSession(
     return jsonSendChain;
   };
 
-  const handleTransferCompleteAck = (transferId?: string) => {
+  const syncQueueToReceiver = () => {
+    if (closed || !peerConnected || queueItems.length === 0) return;
+    let wireItems = serializeQueueItemsForWire(queueItems);
+    let payload: Record<string, unknown> = {
+      type: 'share:ack',
+      event: 'batch_queue',
+      batchId,
+      isPaused: queuePaused,
+      items: wireItems,
+    };
+    if (JSON.stringify(payload).length > 50_000) {
+      wireItems = wireItems.map((it) => ({
+        ...it,
+        posterImage: undefined,
+      }));
+      payload = {
+        type: 'share:ack',
+        event: 'batch_queue',
+        batchId,
+        isPaused: queuePaused,
+        items: wireItems,
+      };
+    }
+    void sendControlJson(payload);
+  };
+
+  const handleTransferCompleteAck = (transferId?: string, skippedDuplicate = false) => {
     if (!transferInFlight) return;
     if (transferId && activeTransferId && transferId !== activeTransferId) return;
     const finishedEpisode = sendingEpisode;
-    if (finishedEpisode && sentEpisodeIds.indexOf(finishedEpisode.id) === -1) {
-      sentEpisodeIds.push(finishedEpisode.id);
+    const finishedTransferId = activeTransferId;
+    activeTransferSkippedDuplicate = skippedDuplicate;
+    if (finishedEpisode) {
+      if (sentEpisodeIds.indexOf(finishedEpisode.id) === -1) {
+        sentEpisodeIds.push(finishedEpisode.id);
+      }
+      if (skippedDuplicate && skippedEpisodeIds.indexOf(finishedEpisode.id) === -1) {
+        skippedEpisodeIds.push(finishedEpisode.id);
+      }
+    }
+    if (finishedTransferId) {
+      const doneSize = finishedEpisode?.totalBytes || 0;
+      queueItems = updateQueueItem(queueItems, finishedTransferId, {
+        status: 'completed',
+        percent: 100,
+        transferredBytes: doneSize,
+        speedBytesPerSec: 0,
+        etaSeconds: null,
+        skippedDuplicate,
+        errorMessage: undefined,
+      });
     }
     transferInFlight = false;
     activeTransferId = '';
@@ -776,15 +889,18 @@ export function startQrPairSenderSession(
     activeTransferResolve = null;
     activeTransferReject = null;
     if (resolver) resolver();
-    emit({
-      stage: 'paired',
-      peerConnected: true,
-      sendingEpisodeId: null,
-      percent: 100,
-      transferredBytes: finishedEpisode?.totalBytes || 0,
-      totalBytes: finishedEpisode?.totalBytes || 0,
-      episode: finishedEpisode || undefined,
-    });
+    if (!batchRunning) {
+      emit({
+        stage: 'paired',
+        peerConnected: true,
+        sendingEpisodeId: null,
+        percent: 100,
+        transferredBytes: finishedEpisode?.totalBytes || 0,
+        totalBytes: finishedEpisode?.totalBytes || 0,
+        etaSeconds: null,
+        episode: finishedEpisode || undefined,
+      });
+    }
   };
 
   const startBackgroundWebRtcUpgrade = () => {
@@ -910,8 +1026,19 @@ export function startQrPairSenderSession(
       return;
     }
 
+    if (type === 'share:ack' && msg.event === 'skipped_duplicate') {
+      handleTransferCompleteAck(
+        typeof msg.transferId === 'string' ? msg.transferId : undefined,
+        true
+      );
+      return;
+    }
+
     if (type === 'share:complete') {
-      handleTransferCompleteAck(typeof msg.transferId === 'string' ? msg.transferId : undefined);
+      handleTransferCompleteAck(
+        typeof msg.transferId === 'string' ? msg.transferId : undefined,
+        false
+      );
       return;
     }
 
@@ -1517,7 +1644,12 @@ export function startQrPairSenderSession(
     }
   };
 
-  const sendEpisode = async (episode: OfflineEpisodeRecord): Promise<void> => {
+  const executeSingleEpisodeTransfer = async (
+    episode: OfflineEpisodeRecord,
+    transferId: string,
+    skipIfExists: boolean,
+    throwOnError: boolean
+  ): Promise<void> => {
     if (closed) {
       throw new Error('Share session was closed.');
     }
@@ -1529,8 +1661,8 @@ export function startQrPairSenderSession(
     }
 
     transferInFlight = true;
+    activeTransferSkippedDuplicate = false;
     sendingEpisode = episode;
-    const transferId = `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     activeTransferId = transferId;
 
     const useP2p = Boolean(dc && dc.readyState === 'open');
@@ -1540,6 +1672,15 @@ export function startQrPairSenderSession(
     let lastSpeedSampleBytes = 0;
     currentSpeed = 0;
 
+    queueItems = updateQueueItem(queueItems, transferId, {
+      status: 'preparing',
+      percent: 0,
+      transferredBytes: 0,
+      speedBytesPerSec: 0,
+      etaSeconds: null,
+      errorMessage: undefined,
+    });
+
     try {
       const { descriptors, totalBytes } = await listEpisodeAssetDescriptors(episode.id);
       if (closed || peerLeft) throw new Error('Share session ended.');
@@ -1548,6 +1689,14 @@ export function startQrPairSenderSession(
       }
 
       totalTransferBytes = totalBytes > 0 ? totalBytes : episode.totalBytes || 1;
+      const metaBounds = validateTransferMetaBounds({
+        totalBytes: totalTransferBytes,
+        totalAssets: descriptors.length,
+      });
+      if (!metaBounds.ok) {
+        throw new Error(metaBounds.message);
+      }
+
       let defaultSegMimeType = 'video/mp2t';
       const firstSegDesc = descriptors.find((d) => d.kind === 'seg');
       if (firstSegDesc) {
@@ -1574,10 +1723,26 @@ export function startQrPairSenderSession(
         totalBytes: totalTransferBytes,
         totalAssets: descriptors.length,
         defaultSegMimeType,
+        skipIfExists,
       };
       await sendControlJson(metaMsg as unknown as Record<string, unknown>);
 
+      // In case receiver already answered skipped_duplicate asynchronously right as meta landed
+      if (!transferInFlight && activeTransferSkippedDuplicate) {
+        await ackPromise;
+        return;
+      }
+
       let sentBytes = 0;
+      const assetChecksums: Array<{ kind: string; index: number; checksum: string }> = [];
+
+      queueItems = updateQueueItem(queueItems, transferId, {
+        status: queuePaused ? 'paused' : 'sending',
+        sizeBytes: totalTransferBytes,
+        transferredBytes: 0,
+        percent: 0,
+      });
+
       emit({
         stage: 'transferring',
         transport,
@@ -1587,12 +1752,39 @@ export function startQrPairSenderSession(
         transferredBytes: 0,
         totalBytes: totalTransferBytes,
         speedBytesPerSec: 0,
+        etaSeconds: null,
         episode,
       });
 
       let lastUiEmitAt = 0;
       let httpBatch: ShareRelayMessageItem[] = [];
       let httpBatchBytes = 0;
+
+      const updateTransferProgressMetrics = (pct: number) => {
+        const etaSecs = !queuePaused
+          ? computeTransferEtaSeconds(Math.max(0, totalTransferBytes - sentBytes), currentSpeed)
+          : null;
+        queueItems = updateQueueItem(queueItems, transferId, {
+          status: queuePaused ? 'paused' : 'sending',
+          sizeBytes: totalTransferBytes,
+          transferredBytes: sentBytes,
+          percent: pct,
+          speedBytesPerSec: queuePaused ? 0 : currentSpeed,
+          etaSeconds: etaSecs,
+        });
+        emit({
+          stage: 'transferring',
+          transport: dc && dc.readyState === 'open' ? 'p2p' : transport,
+          peerConnected: true,
+          sendingEpisodeId: episode.id,
+          percent: pct,
+          transferredBytes: sentBytes,
+          totalBytes: totalTransferBytes,
+          speedBytesPerSec: queuePaused ? 0 : currentSpeed,
+          etaSeconds: etaSecs,
+          episode,
+        });
+      };
 
       const flushHttpBatch = async () => {
         if (httpBatch.length === 0 || closed || peerLeft) return;
@@ -1625,33 +1817,60 @@ export function startQrPairSenderSession(
           lastSpeedSampleBytes = sentBytes;
         }
         const pct = Math.min(99, Math.round((sentBytes / Math.max(1, totalTransferBytes)) * 99));
-        emit({
-          stage: 'transferring',
-          transport,
-          peerConnected: true,
-          sendingEpisodeId: episode.id,
-          percent: pct,
-          transferredBytes: sentBytes,
-          totalBytes: totalTransferBytes,
-          speedBytesPerSec: currentSpeed,
-          episode,
-        });
+        updateTransferProgressMetrics(pct);
+      };
+
+      const waitIfQueuePaused = async () => {
+        if (!queuePaused) return;
+        let lastPauseEmitAt = 0;
+        while (queuePaused && !closed && !peerLeft && transferInFlight) {
+          const now = Date.now();
+          if (now - lastPauseEmitAt > 1000) {
+            lastPauseEmitAt = now;
+            const pct = Math.min(99, Math.round((sentBytes / Math.max(1, totalTransferBytes)) * 99));
+            updateTransferProgressMetrics(pct);
+          }
+          await sleepMs(180);
+        }
+        if (!closed && !peerLeft && transferInFlight) {
+          lastSpeedSampleAt = Date.now();
+          lastSpeedSampleBytes = sentBytes;
+          const pct = Math.min(99, Math.round((sentBytes / Math.max(1, totalTransferBytes)) * 99));
+          updateTransferProgressMetrics(pct);
+        }
       };
 
       for (let i = 0; i < descriptors.length; i += 1) {
-        if (closed || peerLeft) throw new Error('Share session ended.');
+        if (closed || peerLeft || !transferInFlight) {
+          if (activeTransferSkippedDuplicate) break;
+          throw new Error('Share session ended.');
+        }
+        await waitIfQueuePaused();
+        if (!transferInFlight && activeTransferSkippedDuplicate) break;
+
         const desc = descriptors[i];
         const seg = await getOfflineVideoSegment(episode.id, desc.kind, desc.index);
         if (closed || peerLeft) throw new Error('Share session ended.');
+        if (!transferInFlight && activeTransferSkippedDuplicate) break;
         if (!seg || seg.data.byteLength <= 0) {
           throw new Error(`Missing stored segment ${desc.kind}/${desc.index}`);
         }
+
+        assetChecksums.push({
+          kind: desc.kind,
+          index: desc.index,
+          checksum: computeBufferChecksumHex(seg.data),
+        });
 
         const totalAssetLen = seg.data.byteLength;
         const fullView = new Uint8Array(seg.data);
 
         for (let offset = 0; offset < totalAssetLen; offset += QR_SHARE_CHUNK_BYTES) {
           if (closed || peerLeft) throw new Error('Share session ended.');
+          if (!transferInFlight && activeTransferSkippedDuplicate) break;
+          await waitIfQueuePaused();
+          if (!transferInFlight && activeTransferSkippedDuplicate) break;
+
           const end = Math.min(offset + QR_SHARE_CHUNK_BYTES, totalAssetLen);
           const slice = fullView.subarray(offset, end);
           const frameBuffer = encodeShareBinaryFrame({
@@ -1706,32 +1925,37 @@ export function startQrPairSenderSession(
           if (now - lastUiEmitAt >= 150 || i === descriptors.length - 1) {
             lastUiEmitAt = now;
             const pct = Math.min(99, Math.round((sentBytes / Math.max(1, totalTransferBytes)) * 99));
-            emit({
-              stage: 'transferring',
-              transport: dc && dc.readyState === 'open' ? 'p2p' : transport,
-              peerConnected: true,
-              sendingEpisodeId: episode.id,
-              percent: pct,
-              transferredBytes: sentBytes,
-              totalBytes: totalTransferBytes,
-              speedBytesPerSec: currentSpeed,
-              episode,
-            });
+            updateTransferProgressMetrics(pct);
           }
         }
+        if (!transferInFlight && activeTransferSkippedDuplicate) break;
+      }
+
+      if (activeTransferSkippedDuplicate) {
+        await ackPromise;
+        return;
       }
 
       if (httpBatch.length > 0 && !closed && !peerLeft) {
         await flushHttpBatch();
       }
 
-      if (!closed && !peerLeft) {
+      if (!closed && !peerLeft && transferInFlight) {
+        queueItems = updateQueueItem(queueItems, transferId, {
+          status: 'verifying',
+          percent: 99,
+          transferredBytes: totalTransferBytes,
+          etaSeconds: null,
+        });
+        const integrityDigest = await computeEpisodeIntegrityDigest(assetChecksums);
+        if (closed || peerLeft) throw new Error('Share session ended.');
         await sendControlJson({
           type: 'share:ack',
           event: 'sender_done',
           transferId,
           totalAssets: descriptors.length,
           totalBytes: totalTransferBytes,
+          integrityDigest,
         });
         emit({
           stage: 'saving',
@@ -1742,6 +1966,7 @@ export function startQrPairSenderSession(
           transferredBytes: totalTransferBytes,
           totalBytes: totalTransferBytes,
           speedBytesPerSec: currentSpeed,
+          etaSeconds: null,
           episode,
         });
       }
@@ -1755,11 +1980,258 @@ export function startQrPairSenderSession(
       activeTransferReject = null;
       if (closed) return;
       const msg = err instanceof Error ? err.message : 'Failed to send video.';
-      if (!peerLeft) {
-        void sendControlJson({ type: 'share:error', message: msg });
+      queueItems = updateQueueItem(queueItems, transferId, {
+        status: 'failed',
+        speedBytesPerSec: 0,
+        etaSeconds: null,
+        errorMessage: msg,
+      });
+      if (!peerLeft && !throwOnError) {
+        syncQueueToReceiver();
       }
-      emit({ stage: 'error', errorMessage: msg });
+      if (!peerLeft && throwOnError) {
+        void sendControlJson({ type: 'share:error', message: msg });
+        emit({ stage: 'error', errorMessage: msg });
+      }
+      if (throwOnError) {
+        throw err;
+      }
     }
+  };
+
+  const processBatchQueue = async (): Promise<void> => {
+    if (batchRunning || closed || !peerConnected || peerLeft) return;
+    batchRunning = true;
+    try {
+      while (!closed && peerConnected && !peerLeft && !queuePaused) {
+        if (transferInFlight) {
+          await sleepMs(100);
+          continue;
+        }
+        const nextItem = queueItems.find((item) => item.status === 'waiting');
+        if (!nextItem) break;
+        const epRecord = queuedEpisodeMap.get(nextItem.episodeId);
+        if (!epRecord) {
+          queueItems = updateQueueItem(queueItems, nextItem.transferId, {
+            status: 'failed',
+            errorMessage: 'Episode record missing from downloads.',
+          });
+          syncQueueToReceiver();
+          continue;
+        }
+        const shouldSkipIfExists = !forceOverwriteTransferIds.has(nextItem.transferId);
+        const shouldThrow = throwOnErrorTransferIds.has(nextItem.transferId);
+        forceOverwriteTransferIds.delete(nextItem.transferId);
+        throwOnErrorTransferIds.delete(nextItem.transferId);
+        try {
+          await executeSingleEpisodeTransfer(epRecord, nextItem.transferId, shouldSkipIfExists, shouldThrow);
+          syncQueueToReceiver();
+        } catch (err) {
+          syncQueueToReceiver();
+          if (shouldThrow) {
+            throw err;
+          }
+          if (closed || peerLeft || !peerConnected) break;
+        }
+      }
+    } finally {
+      batchRunning = false;
+      if (!closed && peerConnected && !peerLeft && !transferInFlight) {
+        emit({
+          stage: 'paired',
+          peerConnected: true,
+          sendingEpisodeId: null,
+          percent: 0,
+          transferredBytes: 0,
+          totalBytes: 0,
+          speedBytesPerSec: 0,
+          etaSeconds: null,
+        });
+      }
+    }
+  };
+
+  const sendEpisode = async (episode: OfflineEpisodeRecord): Promise<void> => {
+    if (closed) {
+      throw new Error('Share session was closed.');
+    }
+    if (!peerConnected || peerLeft) {
+      throw new Error('Receiver must scan the QR code before videos can be sent.');
+    }
+    if (transferInFlight || batchRunning) {
+      await sendEpisodes([episode]);
+      return;
+    }
+    const created = createQueueItemsFromEpisodes([episode], 'sender');
+    if (created.length === 0) return;
+    const item = created[0];
+    queuedEpisodeMap.set(episode.id, episode);
+    forceOverwriteTransferIds.add(item.transferId);
+    throwOnErrorTransferIds.add(item.transferId);
+    batchId = generateBatchId();
+    queueItems = [item];
+    queuePaused = false;
+    syncQueueToReceiver();
+    await processBatchQueue();
+    syncQueueToReceiver();
+  };
+
+  const sendEpisodes = async (episodes: OfflineEpisodeRecord[]): Promise<void> => {
+    if (closed) {
+      throw new Error('Share session was closed.');
+    }
+    if (!peerConnected || peerLeft) {
+      throw new Error('Receiver must scan the QR code before videos can be sent.');
+    }
+    if (episodes.length === 0) return;
+
+    const freshItems = createQueueItemsFromEpisodes(episodes, 'sender');
+    if (freshItems.length === 0) return;
+
+    for (let i = 0; i < episodes.length; i += 1) {
+      if (episodes[i]?.id) {
+        queuedEpisodeMap.set(episodes[i].id, episodes[i]);
+      }
+    }
+
+    const hasActiveOrWaiting = queueItems.some(
+      (it) =>
+        it.status === 'waiting' ||
+        it.status === 'preparing' ||
+        it.status === 'sending' ||
+        it.status === 'verifying' ||
+        it.status === 'paused'
+    );
+    if (!hasActiveOrWaiting) {
+      batchId = generateBatchId();
+      queueItems = freshItems;
+    } else {
+      const activeOrWaitingEpIds = new Set(
+        queueItems
+          .filter(
+            (it) =>
+              it.status === 'waiting' ||
+              it.status === 'preparing' ||
+              it.status === 'sending' ||
+              it.status === 'verifying' ||
+              it.status === 'paused'
+          )
+          .map((it) => it.episodeId)
+      );
+      const toAppend = freshItems.filter((it) => !activeOrWaitingEpIds.has(it.episodeId));
+      if (toAppend.length > 0) {
+        const appendEpIds = new Set(toAppend.map((it) => it.episodeId));
+        queueItems = queueItems
+          .filter((it) => !appendEpIds.has(it.episodeId) || activeOrWaitingEpIds.has(it.episodeId))
+          .concat(toAppend);
+      }
+    }
+
+    queuePaused = false;
+    syncQueueToReceiver();
+    if (!transferInFlight && !batchRunning) {
+      emit({ stage: peerConnected ? 'paired' : 'connecting', peerConnected: true });
+    } else if (transferInFlight && sendingEpisode) {
+      const activeItem = activeTransferId
+        ? queueItems.find((it) => it.transferId === activeTransferId)
+        : undefined;
+      emit({
+        stage: 'transferring',
+        peerConnected: true,
+        sendingEpisodeId: sendingEpisode.id,
+        percent: activeItem ? activeItem.percent : 0,
+        transferredBytes: activeItem ? activeItem.transferredBytes : 0,
+        totalBytes: activeItem ? activeItem.sizeBytes : sendingEpisode.totalBytes || 0,
+        speedBytesPerSec: activeItem ? activeItem.speedBytesPerSec : currentSpeed,
+        etaSeconds: activeItem ? activeItem.etaSeconds : null,
+        episode: sendingEpisode,
+      });
+    }
+    await processBatchQueue();
+  };
+
+  const removeFromQueue = (transferId: string) => {
+    if (closed || !transferId) return;
+    const target = queueItems.find((it) => it.transferId === transferId);
+    if (!target) return;
+    if (target.status !== 'waiting' && target.status !== 'failed') return;
+    forceOverwriteTransferIds.delete(transferId);
+    throwOnErrorTransferIds.delete(transferId);
+    queueItems = queueItems.filter((it) => it.transferId !== transferId);
+    syncQueueToReceiver();
+    if (!transferInFlight) {
+      emit({
+        stage: peerConnected ? 'paired' : 'connecting',
+        peerConnected,
+      });
+    } else if (sendingEpisode) {
+      const activeItem = activeTransferId
+        ? queueItems.find((it) => it.transferId === activeTransferId)
+        : undefined;
+      emit({
+        stage: 'transferring',
+        peerConnected: true,
+        sendingEpisodeId: sendingEpisode.id,
+        percent: activeItem ? activeItem.percent : 0,
+        transferredBytes: activeItem ? activeItem.transferredBytes : 0,
+        totalBytes: activeItem ? activeItem.sizeBytes : sendingEpisode.totalBytes || 0,
+        speedBytesPerSec: activeItem ? activeItem.speedBytesPerSec : currentSpeed,
+        etaSeconds: activeItem ? activeItem.etaSeconds : null,
+        episode: sendingEpisode,
+      });
+    }
+  };
+
+  const pauseBatch = () => {
+    if (closed) return;
+    queuePaused = true;
+    if (activeTransferId) {
+      queueItems = updateQueueItem(queueItems, activeTransferId, {
+        status: 'paused',
+        speedBytesPerSec: 0,
+        etaSeconds: null,
+      });
+    }
+    syncQueueToReceiver();
+    emit({
+      stage: transferInFlight ? 'transferring' : 'paired',
+      peerConnected,
+      speedBytesPerSec: 0,
+      etaSeconds: null,
+    });
+  };
+
+  const resumeBatch = () => {
+    if (closed || !peerConnected || peerLeft) return;
+    queuePaused = false;
+    if (activeTransferId) {
+      queueItems = updateQueueItem(queueItems, activeTransferId, {
+        status: 'sending',
+      });
+    }
+    syncQueueToReceiver();
+    if (!transferInFlight) {
+      emit({
+        stage: 'paired',
+        peerConnected: true,
+      });
+    }
+    if (!batchRunning && queueItems.some((it) => it.status === 'waiting')) {
+      void processBatchQueue();
+    }
+  };
+
+  const retryFailed = async (): Promise<void> => {
+    if (closed || !peerConnected || peerLeft) return;
+    const { updatedItems, retryTransferIds } = resetFailedQueueItems(queueItems);
+    if (retryTransferIds.length === 0) return;
+    queueItems = updatedItems;
+    queuePaused = false;
+    syncQueueToReceiver();
+    if (!transferInFlight) {
+      emit({ stage: 'paired', peerConnected: true });
+    }
+    await processBatchQueue();
   };
 
   const acceptDirectP2pAnswer = async (rawScan: string): Promise<void> => {
@@ -1772,20 +2244,28 @@ export function startQrPairSenderSession(
     }
     await pc.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp: parsed.s }));
     for (let i = 0; i < parsed.k.length; i += 1) {
-      await pc
-        .addIceCandidate(
-          new RTCIceCandidate({ candidate: parsed.k[i], sdpMid: '0', sdpMLineIndex: 0 })
-        )
-        .catch(() => {});
+      const init = parseCandidateStringToInit(parsed.k[i]);
+      if (init) {
+        await pc.addIceCandidate(new RTCIceCandidate(init)).catch(() => {});
+      }
     }
   };
 
   emit({ stage: 'connecting', peerConnected: false, percent: 0 });
-  void initHttpOrFallbackSession();
+  if (requestedTransferMode === 'offline') {
+    void initDirectP2pOfferQr();
+  } else {
+    void initHttpOrFallbackSession();
+  }
 
   return {
     close: () => closeAll(true),
     sendEpisode,
+    sendEpisodes,
+    removeFromQueue,
+    pauseBatch,
+    resumeBatch,
+    retryFailed,
     acceptDirectP2pAnswer,
   };
 }
@@ -1852,6 +2332,15 @@ export function startQrEpisodeReceiver(
   let expectedBytes = 0;
   let defaultSegMimeType = 'video/mp2t';
   const receivedEpisodeIds: string[] = [];
+  const skippedEpisodeIds: string[] = [];
+
+  let receiverBatchId = generateBatchId();
+  let receiverQueueItems: ShareQueueItemState[] = [];
+  let receiverBatchPaused = false;
+  let expectedIntegrityDigest: string | null = null;
+  let receivedChecksums: Array<{ kind: string; index: number; checksum: string }> = [];
+  let metaPreparationInFlight = false;
+  let pendingPreMetaFrames: Array<{ buffer: ArrayBuffer; transport: ShareTransferTransport }> = [];
 
   let receivedBytes = 0;
   let receivedAssetsCount = 0;
@@ -1869,6 +2358,7 @@ export function startQrEpisodeReceiver(
     receivedLength: number;
     rawBuffer: ArrayBuffer;
     buffer: Uint8Array;
+    seenOffsets: Set<number>;
   }
 
   const partialMap = new Map<string, PartialAssetBuffer>();
@@ -1878,6 +2368,11 @@ export function startQrEpisodeReceiver(
   let finalizing = false;
 
   const isCancelled = () => closed;
+
+  const buildReceiverBatchSummary = (): ShareBatchSummary | undefined => {
+    if (receiverQueueItems.length === 0) return undefined;
+    return computeBatchSummary(receiverBatchId, receiverQueueItems, receiverBatchPaused);
+  };
 
   const emit = (partial: Partial<ShareTransferProgress>) => {
     if (closed) return;
@@ -1889,6 +2384,16 @@ export function startQrEpisodeReceiver(
     } else if (partial.stage === 'paired' || partial.stage === 'transferring') {
       hadFatalError = false;
     }
+    const totalBytesVal = partial.totalBytes ?? expectedBytes;
+    const transferredBytesVal = partial.transferredBytes ?? receivedBytes;
+    const speedVal = partial.speedBytesPerSec ?? currentSpeed;
+    const etaVal =
+      partial.etaSeconds !== undefined
+        ? partial.etaSeconds
+        : Boolean(episodeMeta) && !finalizing && !receiverBatchPaused
+        ? computeTransferEtaSeconds(Math.max(0, totalBytesVal - transferredBytesVal), speedVal)
+        : null;
+
     onProgress({
       stage: partial.stage || (peerConnected ? 'paired' : 'connecting'),
       code,
@@ -1899,11 +2404,14 @@ export function startQrEpisodeReceiver(
       transport: partial.transport !== undefined ? partial.transport : activeTransport,
       sendingEpisodeId: episodeMeta ? episodeMeta.id : null,
       sentEpisodeIds: receivedEpisodeIds.slice(),
+      skippedEpisodeIds: skippedEpisodeIds.slice(),
       percent: partial.percent ?? 0,
-      transferredBytes: partial.transferredBytes ?? receivedBytes,
-      totalBytes: partial.totalBytes ?? expectedBytes,
-      speedBytesPerSec: partial.speedBytesPerSec ?? currentSpeed,
+      transferredBytes: transferredBytesVal,
+      totalBytes: totalBytesVal,
+      speedBytesPerSec: speedVal,
+      etaSeconds: etaVal,
       episode: partial.episode !== undefined ? partial.episode : episodeMeta || undefined,
+      batch: partial.batch !== undefined ? partial.batch : buildReceiverBatchSummary(),
       errorMessage: partial.errorMessage,
     });
   };
@@ -1915,6 +2423,8 @@ export function startQrEpisodeReceiver(
     receivedBytes = 0;
     receivedAssetsCount = 0;
     senderDeclaredDone = false;
+    expectedIntegrityDigest = null;
+    receivedChecksums = [];
     finalizing = false;
     lastSpeedSampleAt = Date.now();
     lastSpeedSampleBytes = 0;
@@ -1943,6 +2453,7 @@ export function startQrEpisodeReceiver(
     }
     partialMap.clear();
     pendingWriteSegments = [];
+    pendingPreMetaFrames = [];
     if (dc) {
       try {
         dc.close();
@@ -2040,22 +2551,70 @@ export function startQrEpisodeReceiver(
       receivedAssetsCount >= expectedAssets || (senderDeclaredDone && partialMap.size === 0);
     if (!allAssetsReceived) return;
 
+    if (!senderDeclaredDone) {
+      flushPendingSegments(true);
+      if (activeTransferId) {
+        receiverQueueItems = updateQueueItem(receiverQueueItems, activeTransferId, {
+          status: 'verifying',
+          percent: 99,
+          etaSeconds: null,
+        });
+      }
+      emit({
+        stage: 'verifying',
+        percent: 99,
+        transferredBytes: receivedBytes,
+        totalBytes: Math.max(expectedBytes, receivedBytes),
+        etaSeconds: null,
+        episode: episodeMeta,
+      });
+      return;
+    }
+
     finalizing = true;
     const targetEpisode = episodeMeta;
     const transferId = activeTransferId;
     const finalBytes = Math.max(expectedBytes, receivedBytes);
+    const digestToVerify = expectedIntegrityDigest;
+    const checksumsSnapshot = receivedChecksums.slice();
     flushPendingSegments(true);
+
+    if (transferId) {
+      receiverQueueItems = updateQueueItem(receiverQueueItems, transferId, {
+        status: 'verifying',
+        percent: 99,
+        transferredBytes: finalBytes,
+        etaSeconds: null,
+      });
+    }
     emit({
-      stage: 'saving',
+      stage: digestToVerify ? 'verifying' : 'saving',
       percent: 99,
       transferredBytes: receivedBytes,
       totalBytes: finalBytes,
+      etaSeconds: null,
       episode: targetEpisode,
     });
 
     writeChain = writeChain
       .then(async () => {
         if (closed) return;
+        if (digestToVerify) {
+          const actualDigest = await computeEpisodeIntegrityDigest(checksumsSnapshot);
+          if (closed) return;
+          if (actualDigest !== digestToVerify) {
+            await cleanupPartialEpisodeSegments(targetEpisode.id).catch(() => {});
+            throw new Error('Video integrity verification failed. Please ask sender to retry.');
+          }
+        }
+        emit({
+          stage: 'saving',
+          percent: 99,
+          transferredBytes: finalBytes,
+          totalBytes: finalBytes,
+          etaSeconds: null,
+          episode: targetEpisode,
+        });
         const savedRecord: OfflineEpisodeRecord = {
           ...targetEpisode,
           totalBytes: finalBytes,
@@ -2063,6 +2622,23 @@ export function startQrEpisodeReceiver(
         await saveReceivedOfflineEpisode(savedRecord);
         if (receivedEpisodeIds.indexOf(savedRecord.id) === -1) {
           receivedEpisodeIds.push(savedRecord.id);
+        }
+        if (transferId) {
+          receiverQueueItems = updateQueueItem(receiverQueueItems, transferId, {
+            status: 'completed',
+            percent: 100,
+            transferredBytes: finalBytes,
+            speedBytesPerSec: 0,
+            etaSeconds: null,
+          });
+        } else {
+          receiverQueueItems = updateQueueItemByEpisodeId(receiverQueueItems, savedRecord.id, {
+            status: 'completed',
+            percent: 100,
+            transferredBytes: finalBytes,
+            speedBytesPerSec: 0,
+            etaSeconds: null,
+          });
         }
         await sendControlJson({
           type: 'share:complete',
@@ -2082,25 +2658,51 @@ export function startQrEpisodeReceiver(
           percent: 100,
           transferredBytes: finalBytes,
           totalBytes: finalBytes,
+          etaSeconds: null,
           episode: savedRecord,
         });
       })
       .catch((err) => {
         finalizing = false;
         const message = err instanceof Error ? err.message : 'Failed to save received episode.';
+        if (transferId) {
+          receiverQueueItems = updateQueueItem(receiverQueueItems, transferId, {
+            status: 'failed',
+            speedBytesPerSec: 0,
+            etaSeconds: null,
+            errorMessage: message,
+          });
+        }
         void sendControlJson({ type: 'share:error', message });
         emit({ stage: 'error', errorMessage: message });
       });
   };
 
   const handleBinaryFrameBuffer = (arrayBuffer: ArrayBuffer, transport: ShareTransferTransport) => {
-    if (closed || !episodeMeta) return;
+    if (closed) return;
+    if (metaPreparationInFlight) {
+      if (pendingPreMetaFrames.length < 512) {
+        pendingPreMetaFrames.push({ buffer: arrayBuffer, transport });
+      }
+      return;
+    }
+    if (!episodeMeta) return;
     activeTransport = transport;
     const frame = decodeShareBinaryFrame(arrayBuffer);
     if (!frame) return;
 
     const assetKey = `${frame.kind}:${frame.index}`;
     let entry = partialMap.get(assetKey);
+    const frameBounds = validateIncomingBinaryFrameBounds(frame, entry?.totalLength);
+    if (!frameBounds.ok) {
+      partialMap.clear();
+      pendingWriteSegments = [];
+      void cleanupPartialEpisodeSegments(episodeMeta.id).catch(() => {});
+      void sendControlJson({ type: 'share:error', message: frameBounds.message });
+      emit({ stage: 'error', errorMessage: frameBounds.message });
+      return;
+    }
+
     if (!entry) {
       const rawBuffer = new ArrayBuffer(frame.totalLength);
       entry = {
@@ -2110,11 +2712,13 @@ export function startQrEpisodeReceiver(
         receivedLength: 0,
         rawBuffer,
         buffer: new Uint8Array(rawBuffer),
+        seenOffsets: new Set<number>(),
       };
       partialMap.set(assetKey, entry);
     }
 
-    if (frame.offset + frame.payload.byteLength <= entry.buffer.byteLength) {
+    if (!entry.seenOffsets.has(frame.offset)) {
+      entry.seenOffsets.add(frame.offset);
       entry.buffer.set(frame.payload, frame.offset);
       entry.receivedLength += frame.payload.byteLength;
       receivedBytes += frame.payload.byteLength;
@@ -2133,6 +2737,11 @@ export function startQrEpisodeReceiver(
     if (entry.receivedLength >= entry.totalLength) {
       partialMap.delete(assetKey);
       receivedAssetsCount += 1;
+      receivedChecksums.push({
+        kind: entry.kind,
+        index: entry.index,
+        checksum: computeBufferChecksumHex(entry.rawBuffer),
+      });
       const storedSeg: StoredVideoSegment = {
         key: buildSegmentStorageKey(episodeMeta.id, entry.kind, entry.index),
         episodeKey: episodeMeta.id,
@@ -2149,6 +2758,20 @@ export function startQrEpisodeReceiver(
     if (now - lastUiEmitAt >= 150 || receivedAssetsCount >= expectedAssets) {
       lastUiEmitAt = now;
       const pct = Math.min(98, Math.round((receivedBytes / Math.max(1, expectedBytes)) * 98));
+      const etaSecs = computeTransferEtaSeconds(
+        Math.max(0, expectedBytes - receivedBytes),
+        currentSpeed
+      );
+      if (activeTransferId) {
+        receiverQueueItems = updateQueueItem(receiverQueueItems, activeTransferId, {
+          status: 'receiving',
+          sizeBytes: expectedBytes,
+          transferredBytes: receivedBytes,
+          percent: pct,
+          speedBytesPerSec: currentSpeed,
+          etaSeconds: etaSecs,
+        });
+      }
       emit({
         stage: 'transferring',
         transport,
@@ -2156,6 +2779,7 @@ export function startQrEpisodeReceiver(
         transferredBytes: receivedBytes,
         totalBytes: expectedBytes,
         speedBytesPerSec: currentSpeed,
+        etaSeconds: etaSecs,
       });
     }
 
@@ -2271,33 +2895,208 @@ export function startQrEpisodeReceiver(
       return;
     }
 
+    if (type === 'share:ack' && msg.event === 'batch_queue') {
+      if (typeof msg.batchId === 'string' && msg.batchId) {
+        receiverBatchId = msg.batchId;
+      }
+      receiverBatchPaused = Boolean(msg.isPaused);
+      if (Array.isArray(msg.items)) {
+        const parsedWire = createQueueItemsFromWire(msg.items as ShareQueueWireItem[]);
+        const prevById = new Map(receiverQueueItems.map((it) => [it.transferId, it]));
+        receiverQueueItems = parsedWire.map((item) => {
+          const prev = prevById.get(item.transferId);
+          if (
+            prev &&
+            prev.status === 'receiving' &&
+            item.status === 'sending'
+          ) {
+            return {
+              ...prev,
+              status: receiverBatchPaused ? 'paused' : 'receiving',
+            };
+          }
+          if (prev && prev.skippedDuplicate && item.status === 'completed') {
+            return { ...item, skippedDuplicate: true };
+          }
+          return item;
+        });
+      }
+      emit({
+        stage: episodeMeta ? (finalizing ? 'saving' : 'transferring') : 'paired',
+        peerConnected: true,
+      });
+      return;
+    }
+
     if (type === 'share:meta') {
-      const incomingEp = msg.episode as OfflineEpisodeRecord | undefined;
-      if (!incomingEp || !incomingEp.id) {
-        emit({ stage: 'error', errorMessage: 'Invalid episode metadata received.' });
+      const sanitizedEp = sanitizeTransferEpisodeRecord(msg.episode);
+      if (!sanitizedEp) {
+        const errMsg = 'Invalid or unsafe episode metadata received.';
+        void sendControlJson({ type: 'share:error', message: errMsg });
+        emit({ stage: 'error', errorMessage: errMsg });
         return;
       }
-      resetTransferState();
-      activeTransferId = typeof msg.transferId === 'string' ? msg.transferId : '';
-      episodeMeta = incomingEp;
-      expectedAssets = Number(msg.totalAssets || incomingEp.segmentCount || 1);
-      expectedBytes = Number(msg.totalBytes || incomingEp.totalBytes || 1);
-      defaultSegMimeType = String(msg.defaultSegMimeType || 'video/mp2t');
-      activeTransport = (msg.transport as ShareTransferTransport) || 'relay';
-      emit({
-        stage: 'transferring',
-        transport: activeTransport,
-        percent: 0,
-        transferredBytes: 0,
-        totalBytes: expectedBytes,
-        episode: incomingEp,
+
+      const declaredAssets = Math.floor(Number(msg.totalAssets || sanitizedEp.segmentCount || 1));
+      const declaredBytes = Math.floor(Number(msg.totalBytes || sanitizedEp.totalBytes || 1));
+      const metaBounds = validateTransferMetaBounds({
+        totalBytes: declaredBytes,
+        totalAssets: declaredAssets,
       });
+      if (!metaBounds.ok) {
+        void sendControlJson({ type: 'share:error', message: metaBounds.message });
+        emit({ stage: 'error', errorMessage: metaBounds.message });
+        return;
+      }
+
+      resetTransferState();
+      const incomingTransferId = typeof msg.transferId === 'string' ? msg.transferId : '';
+      const skipIfExists = Boolean(msg.skipIfExists);
+      const nextDefaultSegMimeType = String(msg.defaultSegMimeType || 'video/mp2t');
+      const nextTransport = (msg.transport as ShareTransferTransport) || 'relay';
+
+      metaPreparationInFlight = true;
+      pendingPreMetaFrames = [];
+
+      void (async () => {
+        try {
+          if (skipIfExists) {
+            const existingEp = await getOfflineEpisode(
+              sanitizedEp.animeSlug,
+              sanitizedEp.episodeId,
+              sanitizedEp.audioTrack
+            ).catch(() => null);
+            if (closed) return;
+            if (existingEp && existingEp.status === 'complete') {
+              const summary = await getExistingEpisodeSegmentSummary(existingEp.id).catch(() => null);
+              if (closed) return;
+              if (summary && summary.totalBytes > 0) {
+                metaPreparationInFlight = false;
+                pendingPreMetaFrames = [];
+                if (receivedEpisodeIds.indexOf(sanitizedEp.id) === -1) {
+                  receivedEpisodeIds.push(sanitizedEp.id);
+                }
+                if (skippedEpisodeIds.indexOf(sanitizedEp.id) === -1) {
+                  skippedEpisodeIds.push(sanitizedEp.id);
+                }
+                if (incomingTransferId) {
+                  receiverQueueItems = updateQueueItem(receiverQueueItems, incomingTransferId, {
+                    status: 'completed',
+                    percent: 100,
+                    transferredBytes: sanitizedEp.totalBytes,
+                    speedBytesPerSec: 0,
+                    etaSeconds: null,
+                    skippedDuplicate: true,
+                  });
+                }
+                await sendControlJson({
+                  type: 'share:ack',
+                  event: 'skipped_duplicate',
+                  transferId: incomingTransferId,
+                  episodeId: sanitizedEp.id,
+                });
+                emit({
+                  stage: 'paired',
+                  peerConnected: true,
+                  percent: 100,
+                  transferredBytes: sanitizedEp.totalBytes,
+                  totalBytes: sanitizedEp.totalBytes,
+                  etaSeconds: null,
+                  episode: existingEp,
+                });
+                return;
+              }
+            }
+          }
+
+          let quotaBytes: number | null = null;
+          let usageBytes: number | null = null;
+          if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+            const est = await navigator.storage.estimate().catch(() => null);
+            if (est) {
+              quotaBytes = typeof est.quota === 'number' ? est.quota : null;
+              usageBytes = typeof est.usage === 'number' ? est.usage : null;
+            }
+          }
+          if (closed) return;
+
+          const storageCheck = hasEnoughDeviceStorageForTransfer({
+            requiredBytes: declaredBytes,
+            quotaBytes,
+            usageBytes,
+          });
+          if (!storageCheck.ok) {
+            metaPreparationInFlight = false;
+            pendingPreMetaFrames = [];
+            if (incomingTransferId) {
+              receiverQueueItems = updateQueueItem(receiverQueueItems, incomingTransferId, {
+                status: 'failed',
+                speedBytesPerSec: 0,
+                etaSeconds: null,
+                errorMessage: storageCheck.message,
+              });
+            }
+            void sendControlJson({ type: 'share:error', message: storageCheck.message });
+            emit({ stage: 'error', errorMessage: storageCheck.message });
+            return;
+          }
+
+          activeTransferId = incomingTransferId;
+          episodeMeta = sanitizedEp;
+          expectedAssets = declaredAssets;
+          expectedBytes = declaredBytes;
+          defaultSegMimeType = nextDefaultSegMimeType;
+          activeTransport = nextTransport;
+          metaPreparationInFlight = false;
+
+          if (incomingTransferId) {
+            receiverQueueItems = updateQueueItem(receiverQueueItems, incomingTransferId, {
+              status: 'receiving',
+              sizeBytes: declaredBytes,
+              percent: 0,
+              transferredBytes: 0,
+            });
+          }
+
+          emit({
+            stage: 'transferring',
+            transport: activeTransport,
+            percent: 0,
+            transferredBytes: 0,
+            totalBytes: expectedBytes,
+            etaSeconds: null,
+            episode: sanitizedEp,
+          });
+
+          const buffered = pendingPreMetaFrames.slice();
+          pendingPreMetaFrames = [];
+          for (let i = 0; i < buffered.length && !closed; i += 1) {
+            handleBinaryFrameBuffer(buffered[i].buffer, buffered[i].transport);
+          }
+          if (senderDeclaredDone) {
+            maybeFinalizeEpisode();
+          }
+        } catch (err) {
+          metaPreparationInFlight = false;
+          pendingPreMetaFrames = [];
+          if (closed) return;
+          const errMsg = err instanceof Error ? err.message : 'Unable to prepare incoming video.';
+          void sendControlJson({ type: 'share:error', message: errMsg });
+          emit({ stage: 'error', errorMessage: errMsg });
+        }
+      })();
       return;
     }
 
     if (type === 'share:ack' && msg.event === 'sender_done') {
       senderDeclaredDone = true;
-      maybeFinalizeEpisode();
+      expectedIntegrityDigest =
+        typeof msg.integrityDigest === 'string' && msg.integrityDigest.trim()
+          ? msg.integrityDigest.trim()
+          : null;
+      if (!metaPreparationInFlight) {
+        maybeFinalizeEpisode();
+      }
       return;
     }
 
@@ -2830,11 +3629,10 @@ export function startQrEpisodeReceiver(
       .setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: offerPayload.s }))
       .then(async () => {
         for (let i = 0; i < offerPayload.k.length; i += 1) {
-          await peer
-            .addIceCandidate(
-              new RTCIceCandidate({ candidate: offerPayload.k[i], sdpMid: '0', sdpMLineIndex: 0 })
-            )
-            .catch(() => {});
+          const init = parseCandidateStringToInit(offerPayload.k[i]);
+          if (init) {
+            await peer.addIceCandidate(new RTCIceCandidate(init)).catch(() => {});
+          }
         }
         const answer = await peer.createAnswer();
         await peer.setLocalDescription(answer);

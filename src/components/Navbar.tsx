@@ -168,7 +168,7 @@ export function Navbar({ currentPath, onNavigate, onOpenSearch, onOpenHelp }: Na
 
         {/* Zone 3: Install App, Search Bar Trigger, Notifications, Auth / Profile */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-          <div className="hidden md:block shrink-0">
+          <div className="shrink-0">
             <PWAInstallButton compact />
           </div>
           {/* Search Trigger */}

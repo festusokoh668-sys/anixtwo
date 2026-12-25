@@ -10,12 +10,14 @@ import {
   Download,
   Film,
   HardDrive,
+  ListChecks,
   Loader2,
   Pause,
   Play,
   QrCode,
   RefreshCw,
   RotateCcw,
+  Send,
   Smartphone,
   Star,
   Trash2,
@@ -127,9 +129,7 @@ export function DownloadsPage({ onNavigate, initialSearch, onBack }: DownloadsPa
   const {
     isOnline,
     isInstalled,
-    isInstallable,
-    installPWA,
-    openPWAGate,
+    requestPWAInstall,
     offlineEpisodes,
     offlineChapters,
     offlineNovelChapters,
@@ -158,12 +158,15 @@ export function DownloadsPage({ onNavigate, initialSearch, onBack }: DownloadsPa
   const [liveDiscoverPool, setLiveDiscoverPool] = useState<Anime[]>([]);
   const [displayedOtherAnime, setDisplayedOtherAnime] = useState<Anime[] | null>(null);
   const [isRefreshingOtherAnime, setIsRefreshingOtherAnime] = useState(false);
+  const [multiShareMode, setMultiShareMode] = useState(false);
+  const [selectedShareIds, setSelectedShareIds] = useState<string[]>([]);
   const [qrModalState, setQrModalState] = useState<{
     open: boolean;
     mode: 'send' | 'receive';
     episode?: OfflineEpisodeRecord | null;
+    selectedEpisodeIds?: string[];
     initialCode?: string | null;
-  }>({ open: false, mode: 'receive', episode: null, initialCode: null });
+  }>({ open: false, mode: 'receive', episode: null, selectedEpisodeIds: undefined, initialCode: null });
 
   useEffect(() => {
     const searchStr =
@@ -643,26 +646,27 @@ export function DownloadsPage({ onNavigate, initialSearch, onBack }: DownloadsPa
           );
         })()}
 
-        {/* PWA Install Prompt Banner (shown whenever not running as installed PWA) */}
-        {!isInstalled && (
+        {/* PWA Install / Installed App Status Row */}
+        {isInstalled ? (
+          <section className="pb-3 border-b border-emerald-500/25 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs text-emerald-300">
+              <Smartphone className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="font-semibold">Sora Installed · Standalone App Active</span>
+            </div>
+          </section>
+        ) : (
           <section className="pb-3 border-b border-madder-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <Smartphone className="w-4 h-4 text-madder-400 shrink-0" />
-              <h2 className="text-sm font-semibold text-white">Install App</h2>
+              <h2 className="text-sm font-semibold text-white">Install Sora</h2>
             </div>
             <button
               type="button"
-              onClick={() => {
-                if (isInstallable) {
-                  void installPWA();
-                  return;
-                }
-                openPWAGate('Install Sora Two to watch offline.');
-              }}
+              onClick={() => void requestPWAInstall('Install Sora to watch offline.')}
               className="inline-flex items-center justify-center gap-2 rounded-lg bg-madder-600 hover:bg-madder-500 px-4 py-2 text-xs font-semibold text-white transition-colors shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Install App</span>
+              <span>Install Sora</span>
             </button>
           </section>
         )}
@@ -1056,93 +1060,211 @@ export function DownloadsPage({ onNavigate, initialSearch, onBack }: DownloadsPa
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {offlineEpisodes.map((ep) => (
-                <div
-                  key={ep.id}
-                  className="pb-3 border-b border-white/[0.06] flex items-center gap-3"
-                >
-                  <div className="w-14 h-20 rounded-lg overflow-hidden bg-[#0F261E] shrink-0">
-                    {ep.posterImage ? (
-                      <img
-                        src={ep.posterImage}
-                        alt={ep.animeTitle}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-slate-600">
-                        <Film className="w-5 h-5" />
+            <div className="space-y-3">
+              {offlineEpisodes.length > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/[0.06]">
+                  {multiShareMode ? (
+                    <>
+                      <div className="flex items-center gap-2 text-xs font-mono text-emerald-300">
+                        <ListChecks className="w-4 h-4 shrink-0" />
+                        <span>
+                          {selectedShareIds.length} selected ·{' '}
+                          {formatOfflineBytes(
+                            offlineEpisodes
+                              .filter((ep) => selectedShareIds.indexOf(ep.id) !== -1)
+                              .reduce((sum, ep) => sum + (ep.totalBytes || 0), 0)
+                          )}
+                        </span>
                       </div>
-                    )}
-                  </div>
-
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <h3 className="text-sm font-semibold text-white truncate">{ep.animeTitle}</h3>
-                    <p className="text-xs text-slate-300 truncate">
-                      S{ep.seasonNumber} · Ep {ep.episodeNumber}
-                      {ep.episodeTitle ? ` — ${ep.episodeTitle}` : ''}
-                    </p>
-                    <p className="text-[11px] font-mono text-slate-400">
-                      {ep.audioTrack.toUpperCase()} · {ep.quality} · {formatOfflineBytes(ep.totalBytes)}
-                    </p>
-                    <div className="pt-1 flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (selectedShareIds.length === offlineEpisodes.length) {
+                              setSelectedShareIds([]);
+                            } else {
+                              setSelectedShareIds(offlineEpisodes.map((ep) => ep.id));
+                            }
+                          }}
+                          className="min-h-[34px] px-3 py-1 rounded-md bg-white/10 hover:bg-white/15 text-xs font-semibold text-white cursor-pointer"
+                        >
+                          {selectedShareIds.length === offlineEpisodes.length
+                            ? 'Clear'
+                            : 'Select All'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={selectedShareIds.length === 0}
+                          onClick={() => {
+                            const chosen = selectedShareIds.slice();
+                            setMultiShareMode(false);
+                            setSelectedShareIds([]);
+                            setQrModalState({
+                              open: true,
+                              mode: 'send',
+                              episode: null,
+                              selectedEpisodeIds: chosen,
+                              initialCode: null,
+                            });
+                          }}
+                          className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          <span>Share ({selectedShareIds.length}) via QR</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMultiShareMode(false);
+                            setSelectedShareIds([]);
+                          }}
+                          className="min-h-[34px] px-2.5 py-1 rounded-md bg-transparent border border-white/15 hover:bg-white/10 text-xs font-semibold text-slate-300 cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-xs text-slate-400">
+                        Pick multiple videos to share at once via QR
+                      </span>
                       <button
                         type="button"
-                        onClick={() =>
-                          handleOpenEpisodeOffline(
-                            ep.animeSlug,
-                            ep.episodeId,
-                            ep.audioTrack
-                          )
-                        }
-                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                        <span>Watch</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setQrModalState({
-                            open: true,
-                            mode: 'send',
-                            episode: ep,
-                            initialCode: null,
-                          })
-                        }
-                        aria-label={`Share ${ep.animeTitle} Episode ${ep.episodeNumber} via QR`}
-                        title="Send via QR"
-                        className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center p-1 bg-transparent border-0 text-emerald-300 hover:text-white cursor-pointer"
-                      >
-                        <SendQrGlyph className="w-5 h-5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={deletingId === ep.id}
-                        onClick={async () => {
-                          setDeletingId(ep.id);
-                          try {
-                            await removeOfflineEpisode(ep.id);
-                          } finally {
-                            setDeletingId((prev) => (prev === ep.id ? null : prev));
-                          }
+                        onClick={() => {
+                          setSelectedShareIds([]);
+                          setMultiShareMode(true);
                         }}
-                        aria-label={`Delete ${ep.animeTitle} Episode ${ep.episodeNumber}`}
-                        className="min-h-[40px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-transparent border border-white/10 hover:border-red-400/40 hover:bg-red-500/10 text-xs font-medium text-slate-300 hover:text-red-300 transition-colors cursor-pointer disabled:opacity-50"
-                        title="Delete from device"
+                        className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-white/[0.08] hover:bg-emerald-500/20 border border-white/[0.1] text-xs font-semibold text-emerald-200 cursor-pointer"
                       >
-                        {deletingId === ep.id ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Trash2 className="w-3.5 h-3.5" />
-                        )}
-                        <span>Delete</span>
+                        <ListChecks className="w-3.5 h-3.5" />
+                        <span>Multi-Share</span>
                       </button>
-                    </div>
-                  </div>
+                    </>
+                  )}
                 </div>
-              ))}
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {offlineEpisodes.map((ep) => {
+                  const isSelected = selectedShareIds.indexOf(ep.id) !== -1;
+                  return (
+                    <div
+                      key={ep.id}
+                      onClick={() => {
+                        if (!multiShareMode) return;
+                        setSelectedShareIds((prev) =>
+                          prev.indexOf(ep.id) !== -1
+                            ? prev.filter((id) => id !== ep.id)
+                            : [...prev, ep.id]
+                        );
+                      }}
+                      className={`pb-3 border-b border-white/[0.06] flex items-center gap-3 ${
+                        multiShareMode ? 'cursor-pointer rounded-lg px-2 py-2 bg-white/[0.02]' : ''
+                      } ${isSelected ? 'ring-1 ring-emerald-400/50 bg-emerald-500/10' : ''}`}
+                    >
+                      {multiShareMode && (
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          aria-label={`Select ${ep.animeTitle} Episode ${ep.episodeNumber}`}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() =>
+                            setSelectedShareIds((prev) =>
+                              prev.indexOf(ep.id) !== -1
+                                ? prev.filter((id) => id !== ep.id)
+                                : [...prev, ep.id]
+                            )
+                          }
+                          className="w-4 h-4 accent-emerald-400 rounded shrink-0 cursor-pointer"
+                        />
+                      )}
+                      <div className="w-14 h-20 rounded-lg overflow-hidden bg-[#0F261E] shrink-0">
+                        {ep.posterImage ? (
+                          <img
+                            src={ep.posterImage}
+                            alt={ep.animeTitle}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-slate-600">
+                            <Film className="w-5 h-5" />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <h3 className="text-sm font-semibold text-white truncate">{ep.animeTitle}</h3>
+                        <p className="text-xs text-slate-300 truncate">
+                          S{ep.seasonNumber} · Ep {ep.episodeNumber}
+                          {ep.episodeTitle ? ` — ${ep.episodeTitle}` : ''}
+                        </p>
+                        <p className="text-[11px] font-mono text-slate-400">
+                          {ep.audioTrack.toUpperCase()} · {ep.quality} · {formatOfflineBytes(ep.totalBytes)}
+                        </p>
+                        {!multiShareMode && (
+                          <div className="pt-1 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleOpenEpisodeOffline(
+                                  ep.animeSlug,
+                                  ep.episodeId,
+                                  ep.audioTrack
+                                )
+                              }
+                              className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
+                            >
+                              <Play className="w-3.5 h-3.5 fill-current" />
+                              <span>Watch</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setQrModalState({
+                                  open: true,
+                                  mode: 'send',
+                                  episode: ep,
+                                  selectedEpisodeIds: undefined,
+                                  initialCode: null,
+                                })
+                              }
+                              aria-label={`Share ${ep.animeTitle} Episode ${ep.episodeNumber} via QR`}
+                              title="Send via QR"
+                              className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center p-1 bg-transparent border-0 text-emerald-300 hover:text-white cursor-pointer"
+                            >
+                              <SendQrGlyph className="w-5 h-5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingId === ep.id}
+                              onClick={async () => {
+                                setDeletingId(ep.id);
+                                try {
+                                  await removeOfflineEpisode(ep.id);
+                                } finally {
+                                  setDeletingId((prev) => (prev === ep.id ? null : prev));
+                                }
+                              }}
+                              aria-label={`Delete ${ep.animeTitle} Episode ${ep.episodeNumber}`}
+                              className="min-h-[40px] inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-transparent border border-white/10 hover:border-red-400/40 hover:bg-red-500/10 text-xs font-medium text-slate-300 hover:text-red-300 transition-colors cursor-pointer disabled:opacity-50"
+                              title="Delete from device"
+                            >
+                              {deletingId === ep.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-3.5 h-3.5" />
+                              )}
+                              <span>Delete</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )
         ) : tab === 'manga' ? (
@@ -1546,6 +1668,7 @@ export function DownloadsPage({ onNavigate, initialSearch, onBack }: DownloadsPa
         mode={qrModalState.mode}
         episode={qrModalState.episode}
         availableEpisodes={offlineEpisodes}
+        initialSelectedEpisodeIds={qrModalState.selectedEpisodeIds}
         initialCode={qrModalState.initialCode}
         fallbackRelayOrigin={liveSyncState?.mainWebUrl}
         onSelectEpisode={(ep) =>
@@ -1555,7 +1678,13 @@ export function DownloadsPage({ onNavigate, initialSearch, onBack }: DownloadsPa
           }))
         }
         onClose={() =>
-          setQrModalState({ open: false, mode: 'receive', episode: null, initialCode: null })
+          setQrModalState({
+            open: false,
+            mode: 'receive',
+            episode: null,
+            selectedEpisodeIds: undefined,
+            initialCode: null,
+          })
         }
         onReceiveComplete={async () => {
           await refreshOfflineIndex();

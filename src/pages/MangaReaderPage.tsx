@@ -289,13 +289,12 @@ export function MangaReaderPage({ mangaSlug, chapterId, onNavigate }: MangaReade
     }
   }, [readerSettings.mode, updateReaderSettings]);
 
-  // Enforce PWA install gate when opening a chapter for offline reading without the installed app
+  // Suggest PWA install when explicitly launching offline route while online in browser tab
   useEffect(() => {
-    const wantsOffline =
-      !isOnline || new URLSearchParams(window.location.search).get('offline') === '1';
-    if (wantsOffline && !isInstalled && !offlineGatePromptedRef.current) {
+    const wantsOffline = new URLSearchParams(window.location.search).get('offline') === '1';
+    if (wantsOffline && isOnline && !isInstalled && !offlineGatePromptedRef.current) {
       offlineGatePromptedRef.current = true;
-      requirePWAForOffline('Install Sora Two to read offline.');
+      requirePWAForOffline('Install Sora to read offline.');
     }
   }, [isOnline, isInstalled, requirePWAForOffline]);
 

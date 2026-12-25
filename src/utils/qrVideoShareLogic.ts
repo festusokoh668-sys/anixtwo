@@ -319,13 +319,41 @@ function fromBase64Url(token: string): string {
   return out;
 }
 
+export function prioritizeOfflineIceCandidates(candidates: string[], limit = 8): string[] {
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < candidates.length; i += 1) {
+    const raw = String(candidates[i] || '').trim();
+    if (!raw || seen.has(raw)) continue;
+    seen.add(raw);
+    unique.push(raw);
+  }
+  unique.sort((a, b) => {
+    const score = (c: string): number => {
+      const lower = c.toLowerCase();
+      if (lower.indexOf(' typ host ') !== -1) {
+        if (lower.indexOf('.local ') === -1 && /\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(c)) {
+          return 0; // Best: direct LAN IPv4 host candidate (same Wi-Fi or mobile hotspot)
+        }
+        return 1; // Host candidate (e.g. mDNS or IPv6)
+      }
+      if (lower.indexOf(' typ prflx ') !== -1 || lower.indexOf(' typ srflx ') !== -1) {
+        return 2;
+      }
+      return 3;
+    };
+    return score(a) - score(b);
+  });
+  return unique.slice(0, Math.max(1, limit));
+}
+
 export function encodeDirectP2pQrPayload(payload: DirectP2pQrPayload): string {
   const compactObj = {
     v: 1 as const,
     t: payload.t,
     c: payload.c,
     s: compressSdpText(payload.s),
-    k: payload.k.slice(0, 6).map((cand) => compressSdpText(cand)),
+    k: prioritizeOfflineIceCandidates(payload.k, 8).map((cand) => compressSdpText(cand)),
   };
   return `sora-p2p://${toBase64Url(JSON.stringify(compactObj))}`;
 }

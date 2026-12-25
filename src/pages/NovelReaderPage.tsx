@@ -81,13 +81,12 @@ export function NovelReaderPage({
   const [loadingChapters, setLoadingChapters] = useState<boolean>(true);
   const offlineGatePromptedRef = useRef(false);
 
-  // Enforce PWA install gate when opening offline reading without installed app
+  // Suggest PWA install when explicitly launching offline route while online in browser tab
   useEffect(() => {
-    const wantsOffline =
-      !isOnline || new URLSearchParams(window.location.search).get('offline') === '1';
-    if (wantsOffline && !isInstalled && !offlineGatePromptedRef.current) {
+    const wantsOffline = new URLSearchParams(window.location.search).get('offline') === '1';
+    if (wantsOffline && isOnline && !isInstalled && !offlineGatePromptedRef.current) {
       offlineGatePromptedRef.current = true;
-      requirePWAForOffline('Install Sora Two to read offline.');
+      requirePWAForOffline('Install Sora to read offline.');
     }
   }, [isOnline, isInstalled, requirePWAForOffline]);
 

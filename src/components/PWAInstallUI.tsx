@@ -1,14 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import {
+  CheckCircle2,
   Download,
   ExternalLink,
-  HardDriveDownload,
+  Laptop,
+  Loader2,
   Share,
   Smartphone,
   WifiOff,
   X,
 } from 'lucide-react';
 import { useOffline } from '../context/OfflineContext';
+import { buildStandaloneInstallHref } from '../utils/pwaInstallLogic';
 import { BrandLogo } from './BrandLogo';
 
 interface PWAInstallButtonProps {
@@ -17,73 +20,81 @@ interface PWAInstallButtonProps {
 }
 
 /**
- * In-app install button mounted in the Navbar / Mobile Drawer.
- * Always opens a clear "Install or Not Now" confirmation dialog first.
- * Automatically suppresses itself when already running as an installed standalone PWA.
+ * In-app install button mounted in the Navbar.
+ * Launches the native browser/OS install prompt when available, and hides cleanly when running installed.
  */
 export function PWAInstallButton({ compact = false, className = '' }: PWAInstallButtonProps) {
-  const { isInstalled, isInstallable, installPWA, openPWAGate } = useOffline();
+  const { isInstalled, waitingForInstallPrompt, requestPWAInstall } = useOffline();
 
   if (isInstalled) {
     return null;
   }
 
-  const handleClick = async () => {
-    if (isInstallable) {
-      await installPWA();
-      return;
-    }
-    openPWAGate('Install Sora Two for offline viewing.');
-  };
-
   return (
     <button
       type="button"
-      onClick={() => void handleClick()}
-      aria-label="Install Sora Two App"
-      title="Install Sora Two App"
-      className={`inline-flex items-center gap-1.5 bg-transparent border-0 text-madder-300 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-        compact ? 'px-1 py-1 text-xs font-semibold' : 'px-1.5 py-1 text-xs font-semibold'
+      disabled={waitingForInstallPrompt}
+      onClick={() => void requestPWAInstall('Install Sora for offline viewing and standalone launch.')}
+      aria-label="Install Sora"
+      title="Install Sora"
+      className={`inline-flex items-center gap-1.5 bg-transparent border-0 text-madder-300 hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60 ${
+        compact ? 'px-1 sm:px-1.5 py-1 text-xs font-semibold' : 'px-1.5 py-1 text-xs font-semibold'
       } ${className}`}
     >
-      <Smartphone className="w-3.5 h-3.5 text-madder-400 shrink-0" />
-      <span>Install App</span>
+      {waitingForInstallPrompt ? (
+        <Loader2 className="w-3.5 h-3.5 text-madder-400 shrink-0 animate-spin" />
+      ) : (
+        <Download className="w-3.5 h-3.5 text-madder-400 shrink-0" />
+      )}
+      {compact ? (
+        <>
+          <span className="sm:hidden">Install</span>
+          <span className="hidden sm:inline">Install Sora</span>
+        </>
+      ) : (
+        <span>Install Sora</span>
+      )}
     </button>
   );
 }
 
 /**
- * Confirmation modal shown when the user clicks Install App without a native prompt available
- * or needs the installed app for offline playback/downloads.
+ * Guided install modal shown when the native prompt cannot open automatically
+ * (e.g., iOS/macOS Safari, Firefox, dismissed prompt cooldown, or embedded preview frames).
  */
 export function PWAInstallGateModal() {
   const {
     pwaGate,
     closePWAGate,
+    isInstalled,
     isInstallable,
     installAcceptedPending,
+    installDismissed,
+    waitingForInstallPrompt,
     isIOS,
     isAndroid,
+    isEmbedded,
     isInAppBrowser,
+    browserKind,
+    osKind,
+    supportsNativeInstallPrompt,
     installPWA,
+    requestPWAInstall,
   } = useOffline();
-  const [showManualSteps, setShowManualSteps] = useState(false);
+  const [standaloneHref, setStandaloneHref] = useState<string>('/?install=1');
 
   useEffect(() => {
-    if (pwaGate.open) {
-      setShowManualSteps(!isInstallable);
+    if (pwaGate.open && typeof window !== 'undefined') {
+      setStandaloneHref(buildStandaloneInstallHref(window.location.href));
     }
-  }, [pwaGate.open, isInstallable]);
+  }, [pwaGate.open]);
 
   if (!pwaGate.open) return null;
 
-  const handleConfirmInstall = async () => {
-    if (isInstallable) {
-      await installPWA();
-      return;
-    }
-    setShowManualSteps(true);
-  };
+  const isEdge = browserKind === 'edge';
+  const isMacSafari = browserKind === 'safari' && osKind === 'macos';
+  const isFirefox = browserKind === 'firefox';
+  const isWindows = osKind === 'windows';
 
   return (
     <div
@@ -102,12 +113,20 @@ export function PWAInstallGateModal() {
             <BrandLogo size={36} />
             <div>
               <h2 id="pwa-gate-title" className="font-display text-base font-bold text-white">
-                {installAcceptedPending && isAndroid ? 'App Installing' : 'Install Sora Two'}
+                {isInstalled
+                  ? 'Sora Installed'
+                  : installAcceptedPending
+                    ? 'Installing Sora...'
+                    : 'Install Sora'}
               </h2>
               <p className="text-[11px] font-mono text-madder-400">
-                {installAcceptedPending && isAndroid
-                  ? 'Check your Home Screen'
-                  : 'Offline viewing & quick launch'}
+                {isInstalled
+                  ? 'Standalone desktop & mobile app active'
+                  : installAcceptedPending
+                    ? isAndroid || isIOS
+                      ? 'Check your Home Screen'
+                      : 'Preparing standalone desktop window'
+                    : 'Standalone app & offline viewing'}
               </p>
             </div>
           </div>
@@ -124,16 +143,11 @@ export function PWAInstallGateModal() {
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch] p-4 sm:p-5 space-y-4">
           <p className="text-sm text-slate-300 leading-relaxed">{pwaGate.reason}</p>
 
-          {installAcceptedPending && isAndroid ? (
+          {isInstalled ? (
             <div className="space-y-3">
-              <div className="border-t border-white/[0.08] pt-3 space-y-2 text-xs text-slate-200">
-                <p className="font-semibold text-white flex items-center gap-1.5">
-                  <Smartphone className="w-3.5 h-3.5 text-madder-400" />
-                  <span>Check Home Screen</span>
-                </p>
-                <p className="text-slate-300 leading-relaxed">
-                  Open <strong className="text-white">Sora</strong> from your App Drawer.
-                </p>
+              <div className="flex items-center gap-2 text-xs text-emerald-300">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>Sora is already installed and running as an app.</span>
               </div>
               <button
                 type="button"
@@ -143,7 +157,40 @@ export function PWAInstallGateModal() {
                 Done
               </button>
             </div>
-          ) : !showManualSteps ? (
+          ) : installAcceptedPending ? (
+            <div className="space-y-3">
+              <div className="border-t border-white/[0.08] pt-3 space-y-2 text-xs text-slate-200">
+                <p className="font-semibold text-white flex items-center gap-1.5">
+                  {isAndroid || isIOS ? (
+                    <Smartphone className="w-3.5 h-3.5 text-madder-400" />
+                  ) : (
+                    <Laptop className="w-3.5 h-3.5 text-madder-400" />
+                  )}
+                  <span>Installation Requested</span>
+                </p>
+                <p className="text-slate-300 leading-relaxed">
+                  {isAndroid || isIOS ? (
+                    <>
+                      Confirm installation if prompted. <strong className="text-white">Sora</strong>{' '}
+                      will appear on your Home Screen and App Drawer once complete.
+                    </>
+                  ) : (
+                    <>
+                      Confirm installation if prompted. <strong className="text-white">Sora</strong>{' '}
+                      will open in its own standalone window and appear in your Start menu or Desktop.
+                    </>
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closePWAGate}
+                className="w-full rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 py-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          ) : isInstallable ? (
             <div className="grid grid-cols-2 gap-3 pt-1">
               <button
                 type="button"
@@ -154,38 +201,66 @@ export function PWAInstallGateModal() {
               </button>
               <button
                 type="button"
-                onClick={() => void handleConfirmInstall()}
+                onClick={() => void installPWA()}
                 className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-madder-600 hover:bg-madder-500 px-4 py-2.5 text-sm font-semibold text-white transition-colors cursor-pointer"
               >
                 <Download className="w-4 h-4" />
-                <span>Install</span>
+                <span>Install Sora</span>
               </button>
+            </div>
+          ) : waitingForInstallPrompt ? (
+            <div className="flex items-center gap-2.5 rounded-lg border border-white/10 bg-white/[0.03] px-3.5 py-3 text-xs text-slate-300">
+              <Loader2 className="w-4 h-4 text-madder-400 animate-spin shrink-0" />
+              <span>Checking browser installation support...</span>
             </div>
           ) : (
             <div className="space-y-3">
-              {isInAppBrowser ? (
+              {isEmbedded ? (
+                <div className="border-t border-white/[0.08] pt-3 space-y-3 text-xs text-slate-200">
+                  <p className="font-semibold text-white flex items-center gap-1.5">
+                    <ExternalLink className="w-3.5 h-3.5 text-madder-400" />
+                    <span>Embedded Preview Detected</span>
+                  </p>
+                  <p className="text-slate-300 leading-relaxed">
+                    Browsers block app installation inside embedded frames. Open{' '}
+                    <strong className="text-white">Sora</strong> directly in a top-level browser
+                    window to install it.
+                  </p>
+                  <a
+                    href={standaloneHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={closePWAGate}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-400/35 bg-emerald-500/15 hover:bg-emerald-500/25 px-4 py-2.5 text-xs font-semibold text-emerald-200 transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open App URL Outside Preview Frame</span>
+                  </a>
+                </div>
+              ) : isInAppBrowser ? (
                 <div className="border-t border-white/[0.08] pt-3 space-y-2 text-xs text-slate-200">
                   <p className="font-semibold text-white flex items-center gap-1.5">
                     <ExternalLink className="w-3.5 h-3.5 text-madder-400" />
-                    <span>Open in Browser</span>
+                    <span>Open in Chrome or Safari</span>
                   </p>
                   <p className="text-slate-300 leading-relaxed">
-                    Choose <strong className="text-white">Open in Chrome</strong> or{' '}
-                    <strong className="text-white">Open in Safari</strong>, then tap <strong className="text-white">Install App</strong>.
+                    Tap the menu and choose <strong className="text-white">Open in Chrome</strong>{' '}
+                    or <strong className="text-white">Open in Safari</strong>, then tap{' '}
+                    <strong className="text-white">Install Sora</strong>.
                   </p>
                 </div>
               ) : isIOS ? (
                 <div className="border-t border-white/[0.08] pt-3 space-y-2 text-xs text-slate-200">
                   <p className="font-semibold text-white flex items-center gap-1.5">
                     <Share className="w-3.5 h-3.5 text-madder-400" />
-                    <span>Install on iOS</span>
+                    <span>Install on iPhone / iPad (Safari)</span>
                   </p>
-                  <ol className="list-decimal list-inside space-y-1 text-slate-300 leading-relaxed">
+                  <ol className="list-decimal list-inside space-y-1.5 text-slate-300 leading-relaxed">
                     <li>
-                      Tap <strong className="text-white">Share</strong>.
+                      Tap <strong className="text-white">Share</strong> in Safari&apos;s toolbar.
                     </li>
                     <li>
-                      Tap <strong className="text-white">Add to Home Screen</strong>.
+                      Scroll down and tap <strong className="text-white">Add to Home Screen</strong>.
                     </li>
                   </ol>
                 </div>
@@ -193,36 +268,119 @@ export function PWAInstallGateModal() {
                 <div className="border-t border-white/[0.08] pt-3 space-y-2 text-xs text-slate-200">
                   <p className="font-semibold text-white flex items-center gap-1.5">
                     <Smartphone className="w-3.5 h-3.5 text-madder-400" />
-                    <span>Install on Android</span>
+                    <span>Install on Android (Chrome / Edge)</span>
                   </p>
                   <ol className="list-decimal list-inside space-y-1.5 text-slate-300 leading-relaxed">
                     <li>
-                      Tap <strong className="text-white">⋮</strong> then <strong className="text-white">Install app</strong>.
+                      Tap the browser menu (<strong className="text-white">⋮</strong>) in the top right.
                     </li>
                     <li>
-                      Check your <strong className="text-white">App Drawer</strong>.
+                      Tap <strong className="text-white">Install app</strong> or{' '}
+                      <strong className="text-white">Add to Home screen</strong>.
                     </li>
                   </ol>
+                </div>
+              ) : isMacSafari ? (
+                <div className="border-t border-white/[0.08] pt-3 space-y-2 text-xs text-slate-200">
+                  <p className="font-semibold text-white flex items-center gap-1.5">
+                    <Laptop className="w-3.5 h-3.5 text-madder-400" />
+                    <span>Install on Mac (Safari)</span>
+                  </p>
+                  <ol className="list-decimal list-inside space-y-1.5 text-slate-300 leading-relaxed">
+                    <li>
+                      Click <strong className="text-white">File</strong> in the Mac menu bar (or{' '}
+                      <strong className="text-white">Share</strong> in Safari).
+                    </li>
+                    <li>
+                      Choose <strong className="text-white">Add to Dock</strong>.
+                    </li>
+                  </ol>
+                </div>
+              ) : isFirefox ? (
+                <div className="border-t border-white/[0.08] pt-3 space-y-2 text-xs text-slate-200">
+                  <p className="font-semibold text-white flex items-center gap-1.5">
+                    <Laptop className="w-3.5 h-3.5 text-madder-400" />
+                    <span>Browser Support Notice</span>
+                  </p>
+                  <p className="text-slate-300 leading-relaxed">
+                    Firefox desktop does not support standalone PWA installation. Open Sora in{' '}
+                    <strong className="text-white">Google Chrome</strong> or{' '}
+                    <strong className="text-white">Microsoft Edge</strong> to install on your laptop.
+                  </p>
                 </div>
               ) : (
                 <div className="border-t border-white/[0.08] pt-3 space-y-2 text-xs text-slate-200">
                   <p className="font-semibold text-white flex items-center gap-1.5">
-                    <HardDriveDownload className="w-3.5 h-3.5 text-madder-400" />
-                    <span>Install Sora Two</span>
+                    <Laptop className="w-3.5 h-3.5 text-madder-400" />
+                    <span>
+                      {isEdge
+                        ? isWindows
+                          ? 'Install in Microsoft Edge (Windows)'
+                          : 'Install in Microsoft Edge'
+                        : isWindows
+                          ? 'Install in Google Chrome (Windows)'
+                          : 'Install on Desktop'}
+                    </span>
                   </p>
-                  <p className="text-slate-300 leading-relaxed">
-                    Click the Install icon in your browser bar.
-                  </p>
+                  <ol className="list-decimal list-inside space-y-1.5 text-slate-300 leading-relaxed">
+                    <li>
+                      {isEdge ? (
+                        <>
+                          Click the <strong className="text-white">App available</strong> icon on
+                          the right side of Edge&apos;s address bar.
+                        </>
+                      ) : (
+                        <>
+                          Click the <strong className="text-white">Install Sora</strong> icon on the
+                          right side of Chrome&apos;s address bar.
+                        </>
+                      )}
+                    </li>
+                    <li>
+                      {isEdge ? (
+                        <>
+                          Or open <strong className="text-white">⋯ → Apps → Install this site as an app</strong>.
+                        </>
+                      ) : (
+                        <>
+                          Or open{' '}
+                          <strong className="text-white">
+                            ⋮ → Cast, save, and share → Install page as app…
+                          </strong>
+                        </>
+                      )}
+                    </li>
+                  </ol>
+                  {installDismissed && (
+                    <p className="text-[11px] text-amber-300/90 leading-relaxed pt-1">
+                      Automatic prompts pause after dismissal; use the browser bar icon or menu
+                      above to install anytime.
+                    </p>
+                  )}
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={closePWAGate}
-                className="w-full rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 py-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
-              >
-                Close
-              </button>
+              <div className="flex items-center gap-2.5 pt-1">
+                {supportsNativeInstallPrompt && !isEmbedded && (
+                  <button
+                    type="button"
+                    onClick={() => void requestPWAInstall(pwaGate.reason)}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-madder-600 hover:bg-madder-500 py-2 px-3 text-xs font-semibold text-white transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Check Install Prompt</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={closePWAGate}
+                  className={`${
+                    supportsNativeInstallPrompt && !isEmbedded ? 'flex-1' : 'w-full'
+                  } rounded-lg border border-white/15 bg-white/5 hover:bg-white/10 py-2 text-xs font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer`}
+                >
+                  Close
+                </button>
+              </div>
             </div>
           )}
         </div>

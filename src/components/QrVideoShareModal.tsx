@@ -9,12 +9,18 @@ import {
   Copy,
   Film,
   ImageUp,
+  ListChecks,
   Loader2,
+  Pause,
   Play,
+  Plus,
   QrCode,
   RefreshCw,
+  Search,
   Send,
   Smartphone,
+  Wifi,
+  WifiOff,
   X,
 } from 'lucide-react';
 import type { OfflineEpisodeRecord } from '../lib/offlineStorage';
@@ -25,8 +31,15 @@ import {
   type QrShareController,
   type ShareTransferProgress,
 } from '../lib/qrVideoTransferClient';
+import { sanitizeRealImageUrl } from '../utils/animeImageLogic';
 import { formatDownloadSpeed } from '../utils/batchDownloadLogic';
 import { formatOfflineBytes } from '../utils/offlineManifestLogic';
+import {
+  formatQueueStatusLabel,
+  formatShareEta,
+  type ShareQueueItemState,
+  type ShareTransferMode,
+} from '../utils/qrTransferQueueLogic';
 import {
   buildQrShareUrl,
   normalizeQrShareCode,
@@ -42,6 +55,7 @@ export interface QrVideoShareModalProps {
   mode: 'send' | 'receive';
   episode?: OfflineEpisodeRecord | null;
   availableEpisodes?: OfflineEpisodeRecord[];
+  initialSelectedEpisodeIds?: string[];
   initialCode?: string | null;
   fallbackRelayOrigin?: string | null;
   onClose: () => void;
@@ -65,6 +79,7 @@ export function QrVideoShareModal({
   mode,
   episode,
   availableEpisodes = [],
+  initialSelectedEpisodeIds,
   initialCode,
   fallbackRelayOrigin,
   onClose,
@@ -83,6 +98,10 @@ export function QrVideoShareModal({
   const [senderScanAnswerOpen, setSenderScanAnswerOpen] = useState(false);
   const [sendActionError, setSendActionError] = useState<string>('');
   const [autoInitialDismissed, setAutoInitialDismissed] = useState(false);
+  const [transferMode, setTransferMode] = useState<ShareTransferMode>('online');
+  const [selectedEpisodeIds, setSelectedEpisodeIds] = useState<string[]>([]);
+  const [prePairPickerOpen, setPrePairPickerOpen] = useState(false);
+  const [episodeSearchQuery, setEpisodeSearchQuery] = useState('');
 
   const senderControllerRef = useRef<QrSenderSessionController | null>(null);
   const receiverControllerRef = useRef<QrShareController | null>(null);
@@ -92,6 +111,7 @@ export function QrVideoShareModal({
   const streamRef = useRef<MediaStream | null>(null);
   const scanTimerRef = useRef<number | null>(null);
   const handledAutoInitialRef = useRef<string | null>(null);
+  const autoSentInitialRef = useRef<boolean>(false);
   const lastScannedRawRef = useRef<string>('');
   const onReceiveCompleteRef = useRef(onReceiveComplete);
   onReceiveCompleteRef.current = onReceiveComplete;
@@ -101,7 +121,10 @@ export function QrVideoShareModal({
   const hasAvailableEpisodes = availableEpisodes.length > 0;
   const effectiveInitialCode = autoInitialDismissed ? null : initialCode;
   const isTransferring = Boolean(
-    progress && (progress.stage === 'transferring' || progress.stage === 'saving')
+    progress &&
+      (progress.stage === 'transferring' ||
+        progress.stage === 'verifying' ||
+        progress.stage === 'saving')
   );
 
   const sortedAvailableEpisodes = useMemo(() => {
@@ -110,6 +133,52 @@ export function QrVideoShareModal({
     const others = availableEpisodes.filter((ep) => ep.id !== episode.id);
     return [...pinned, ...others];
   }, [availableEpisodes, episode]);
+
+  const filteredAvailableEpisodes = useMemo(() => {
+    const q = episodeSearchQuery.trim().toLowerCase();
+    if (!q) return sortedAvailableEpisodes;
+    return sortedAvailableEpisodes.filter((ep) => {
+      const text = `${ep.animeTitle} s${ep.seasonNumber} ep ${ep.episodeNumber} ${ep.episodeTitle || ''}`.toLowerCase();
+      return text.indexOf(q) !== -1;
+    });
+  }, [sortedAvailableEpisodes, episodeSearchQuery]);
+
+  const selectedEpisodeIdSet = useMemo(() => new Set(selectedEpisodeIds), [selectedEpisodeIds]);
+
+  const selectedEpisodesList = useMemo(
+    () => sortedAvailableEpisodes.filter((ep) => selectedEpisodeIdSet.has(ep.id)),
+    [sortedAvailableEpisodes, selectedEpisodeIdSet]
+  );
+
+  const selectedTotalBytes = useMemo(
+    () => selectedEpisodesList.reduce((acc, ep) => acc + Math.max(0, Number(ep.totalBytes) || 0), 0),
+    [selectedEpisodesList]
+  );
+
+  const queueItemByEpisodeId = useMemo(() => {
+    const map = new Map<string, ShareQueueItemState>();
+    const items = progress?.batch?.items;
+    if (items) {
+      for (let i = 0; i < items.length; i += 1) {
+        map.set(items[i].episodeId, items[i]);
+      }
+    }
+    return map;
+  }, [progress?.batch?.items]);
+
+  const receivedEpisodeById = useMemo(() => {
+    const map = new Map<string, OfflineEpisodeRecord>();
+    for (let i = 0; i < receivedEpisodes.length; i += 1) {
+      map.set(receivedEpisodes[i].id, receivedEpisodes[i]);
+    }
+    return map;
+  }, [receivedEpisodes]);
+
+  const toggleEpisodeSelection = useCallback((epId: string) => {
+    setSelectedEpisodeIds((prev) =>
+      prev.indexOf(epId) !== -1 ? prev.filter((id) => id !== epId) : [...prev, epId]
+    );
+  }, []);
 
   const stopCamera = useCallback(() => {
     if (scanTimerRef.current !== null) {
@@ -159,7 +228,12 @@ export function QrVideoShareModal({
     setSenderScanAnswerOpen(false);
     setSendActionError('');
     setAutoInitialDismissed(false);
+    setTransferMode('online');
+    setSelectedEpisodeIds([]);
+    setPrePairPickerOpen(false);
+    setEpisodeSearchQuery('');
     handledAutoInitialRef.current = null;
+    autoSentInitialRef.current = false;
     lastScannedRawRef.current = '';
     onClose();
   }, [onClose, stopCamera, stopControllers]);
@@ -279,7 +353,24 @@ export function QrVideoShareModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, isTransferring, handleClose]);
 
-  // Scan-first Sender session: ALWAYS start pairing room & show QR FIRST before displaying videos
+  // Pre-seed selected episodes when opening Send modal with a single episode or multi-select batch
+  useEffect(() => {
+    if (!open || mode !== 'send') return;
+    autoSentInitialRef.current = false;
+    setPrePairPickerOpen(false);
+    setEpisodeSearchQuery('');
+    if (initialSelectedEpisodeIds && initialSelectedEpisodeIds.length > 0) {
+      const validIds = new Set(availableEpisodes.map((ep) => ep.id));
+      setSelectedEpisodeIds(initialSelectedEpisodeIds.filter((id) => validIds.has(id)));
+    } else if (episode) {
+      setSelectedEpisodeIds([episode.id]);
+    } else {
+      setSelectedEpisodeIds([]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, mode, episode?.id, initialSelectedEpisodeIds]);
+
+  // Scan-first Sender session: ALWAYS start pairing room & show QR FIRST before starting transfer
   useEffect(() => {
     if (!open || mode !== 'send' || !hasAvailableEpisodes) return;
     stopCamera();
@@ -288,18 +379,43 @@ export function QrVideoShareModal({
     setCopied(false);
     setSenderScanAnswerOpen(false);
     setSendActionError('');
+    autoSentInitialRef.current = false;
 
     senderControllerRef.current = startQrPairSenderSession(
       (next) => {
         setProgress(next);
       },
-      { fallbackRelayOrigin: fallbackRelayOriginRef.current }
+      {
+        fallbackRelayOrigin: fallbackRelayOriginRef.current,
+        transferMode,
+      }
     );
 
     return () => {
       stopControllers();
     };
-  }, [open, mode, hasAvailableEpisodes, sessionNonce, stopCamera, stopControllers]);
+  }, [open, mode, hasAvailableEpisodes, sessionNonce, transferMode, stopCamera, stopControllers]);
+
+  // Xender/MovieBox flow: if sender pre-selected videos before scanning, auto-start batch on pairing
+  useEffect(() => {
+    if (
+      !open ||
+      mode !== 'send' ||
+      !progress?.peerConnected ||
+      autoSentInitialRef.current ||
+      !senderControllerRef.current
+    ) {
+      return;
+    }
+    if (selectedEpisodesList.length === 0) return;
+    autoSentInitialRef.current = true;
+    const toSend = selectedEpisodesList.slice();
+    setSelectedEpisodeIds([]);
+    setPrePairPickerOpen(false);
+    void senderControllerRef.current.sendEpisodes(toSend).catch((err) => {
+      setSendActionError(err instanceof Error ? err.message : 'Unable to start queued share.');
+    });
+  }, [open, mode, progress?.peerConnected, selectedEpisodesList]);
 
   // Generate QR image whenever sender (or P2P offline receiver confirmation) has a payload/code
   useEffect(() => {
@@ -525,15 +641,75 @@ export function QrVideoShareModal({
   const speedText = progress?.speedBytesPerSec
     ? formatDownloadSpeed(progress.speedBytesPerSec)
     : '';
+  const etaText = formatShareEta(progress?.etaSeconds);
+  const batchSummary = progress?.batch;
+  const batchEtaText = formatShareEta(batchSummary?.etaSeconds);
+  const hasWaitingInBatch = Boolean(
+    batchSummary &&
+      batchSummary.items.some(
+        (it) =>
+          it.status === 'waiting' ||
+          it.status === 'preparing' ||
+          it.status === 'sending' ||
+          it.status === 'verifying' ||
+          it.status === 'paused'
+      )
+  );
   const totalBytes = progress?.totalBytes || progress?.episode?.totalBytes || 0;
   const transferredBytes = progress?.transferredBytes || 0;
   const sentEpisodeIds = progress?.sentEpisodeIds || [];
+  const activePosterUrl = sanitizeRealImageUrl(progress?.episode?.posterImage);
 
   const handleSendEpisodeClick = (targetEp: OfflineEpisodeRecord) => {
-    if (!senderControllerRef.current || !progress?.peerConnected || isTransferring) return;
+    if (!senderControllerRef.current || !progress?.peerConnected) return;
     setSendActionError('');
+    if (isTransferring) {
+      void senderControllerRef.current.sendEpisodes([targetEp]).catch((err) => {
+        setSendActionError(err instanceof Error ? err.message : 'Unable to queue episode.');
+      });
+      return;
+    }
     void senderControllerRef.current.sendEpisode(targetEp).catch((err) => {
       setSendActionError(err instanceof Error ? err.message : 'Unable to send episode.');
+    });
+  };
+
+  const handleSendSelectedClick = () => {
+    if (
+      !senderControllerRef.current ||
+      !progress?.peerConnected ||
+      selectedEpisodesList.length === 0
+    ) {
+      return;
+    }
+    setSendActionError('');
+    const batchToSend = selectedEpisodesList.slice();
+    setSelectedEpisodeIds([]);
+    void senderControllerRef.current.sendEpisodes(batchToSend).catch((err) => {
+      setSendActionError(err instanceof Error ? err.message : 'Unable to start batch share.');
+    });
+  };
+
+  const handleSendAllClick = () => {
+    if (
+      !senderControllerRef.current ||
+      !progress?.peerConnected ||
+      sortedAvailableEpisodes.length === 0
+    ) {
+      return;
+    }
+    setSendActionError('');
+    setSelectedEpisodeIds([]);
+    void senderControllerRef.current.sendEpisodes(sortedAvailableEpisodes).catch((err) => {
+      setSendActionError(err instanceof Error ? err.message : 'Unable to start batch share.');
+    });
+  };
+
+  const handleRetryFailedClick = () => {
+    if (!senderControllerRef.current || !progress?.peerConnected) return;
+    setSendActionError('');
+    void senderControllerRef.current.retryFailed().catch((err) => {
+      setSendActionError(err instanceof Error ? err.message : 'Unable to retry failed items.');
     });
   };
 
@@ -659,6 +835,37 @@ export function QrVideoShareModal({
                   </div>
                 ) : (
                   <>
+                    <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-black/35 border border-white/[0.08]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (transferMode !== 'online') setTransferMode('online');
+                        }}
+                        className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          transferMode === 'online'
+                            ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30'
+                            : 'bg-transparent text-slate-400 hover:text-white border border-transparent'
+                        }`}
+                      >
+                        <Wifi className="w-3.5 h-3.5" />
+                        <span>Online</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (transferMode !== 'offline') setTransferMode('offline');
+                        }}
+                        className={`min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          transferMode === 'offline'
+                            ? 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
+                            : 'bg-transparent text-slate-400 hover:text-white border border-transparent'
+                        }`}
+                      >
+                        <WifiOff className="w-3.5 h-3.5" />
+                        <span>Offline P2P</span>
+                      </button>
+                    </div>
+
                     <div className="flex flex-col items-center justify-center space-y-3">
                       {qrDataUrl ? (
                         <div className="rounded-2xl bg-white p-3 shadow-xl border border-emerald-300/30">
@@ -681,8 +888,112 @@ export function QrVideoShareModal({
                             {progress.code}
                           </p>
                           <p className="text-xs text-emerald-300/90 font-medium">
-                            Waiting for scan...
+                            {selectedEpisodesList.length > 0
+                              ? `Waiting for scan · ${selectedEpisodesList.length} video${
+                                  selectedEpisodesList.length === 1 ? '' : 's'
+                                } queued (${formatOfflineBytes(selectedTotalBytes)})`
+                              : 'Waiting for scan...'}
                           </p>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Pre-pair Xender/MovieBox-style Multi-Video Selector */}
+                    <div className="rounded-xl bg-black/30 border border-white/[0.08] p-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <ListChecks className="w-4 h-4 text-emerald-400 shrink-0" />
+                          <span className="text-xs font-semibold text-white truncate">
+                            {selectedEpisodesList.length > 0
+                              ? `${selectedEpisodesList.length} Selected · ${formatOfflineBytes(
+                                  selectedTotalBytes
+                                )}`
+                              : 'Queue multiple videos (optional)'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setPrePairPickerOpen((prev) => !prev)}
+                          className="min-h-[32px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-emerald-200 cursor-pointer shrink-0"
+                        >
+                          {prePairPickerOpen
+                            ? 'Hide List'
+                            : selectedEpisodesList.length > 0
+                            ? 'Edit Queue'
+                            : `Select (${sortedAvailableEpisodes.length})`}
+                        </button>
+                      </div>
+
+                      {prePairPickerOpen && (
+                        <div className="space-y-2 pt-2 border-t border-white/[0.07]">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-mono text-slate-400">
+                              Auto-sends in order once scanned
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedEpisodeIds(sortedAvailableEpisodes.map((ep) => ep.id))
+                                }
+                                className="px-2 py-1 rounded bg-white/10 hover:bg-white/15 text-[11px] font-semibold text-white cursor-pointer"
+                              >
+                                Select All
+                              </button>
+                              {selectedEpisodeIds.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedEpisodeIds([])}
+                                  className="px-2 py-1 rounded bg-transparent border border-white/15 hover:bg-white/10 text-[11px] font-semibold text-slate-300 cursor-pointer"
+                                >
+                                  Clear
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="divide-y divide-white/[0.06] max-h-44 overflow-y-auto pr-1">
+                            {sortedAvailableEpisodes.map((ep) => {
+                              const checked = selectedEpisodeIdSet.has(ep.id);
+                              const safePoster = sanitizeRealImageUrl(ep.posterImage);
+                              return (
+                                <label
+                                  key={ep.id}
+                                  className="py-2 flex items-center gap-2.5 cursor-pointer select-none"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleEpisodeSelection(ep.id)}
+                                    className="w-4 h-4 accent-emerald-400 rounded shrink-0 cursor-pointer"
+                                  />
+                                  <div className="w-8 h-11 rounded overflow-hidden bg-[#0F261E] shrink-0">
+                                    {safePoster ? (
+                                      <img
+                                        src={safePoster}
+                                        alt={ep.animeTitle}
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <div className="w-full h-full flex items-center justify-center text-slate-500">
+                                        <Film className="w-3.5 h-3.5" />
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-xs font-semibold text-white truncate">
+                                      {ep.animeTitle}
+                                    </p>
+                                    <p className="text-[10px] font-mono text-slate-400 truncate">
+                                      S{ep.seasonNumber} · Ep {ep.episodeNumber} ·{' '}
+                                      {formatOfflineBytes(ep.totalBytes)}
+                                    </p>
+                                  </div>
+                                </label>
+                              );
+                            })}
+                          </div>
                         </div>
                       )}
                     </div>
@@ -752,7 +1063,7 @@ export function QrVideoShareModal({
               </div>
             )}
 
-          {/* STEP 2 ON SENDER: ONLY VISIBLE AFTER RECEIVER SCANS QR */}
+          {/* STEP 2 ON SENDER: CONNECTED MULTI-SHARE WORKSPACE */}
           {mode === 'send' &&
             availableEpisodes.length > 0 &&
             progress?.peerConnected &&
@@ -762,7 +1073,7 @@ export function QrVideoShareModal({
                   <div className="flex items-center gap-2 min-w-0">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                     <span className="text-xs font-semibold text-emerald-200 truncate">
-                      Connected · Tap Send
+                      Connected · Multi-Share Ready
                     </span>
                   </div>
                   <span className="text-[11px] font-mono text-emerald-300 shrink-0">
@@ -771,31 +1082,63 @@ export function QrVideoShareModal({
                   </span>
                 </div>
 
-                {/* Live transfer progress bar for active video */}
-                {isTransferring && progress.episode && (
+                {/* Live transfer & batch progress bar */}
+                {(isTransferring || (batchSummary && batchSummary.totalCount > 1)) && (
                   <div className="p-3 rounded-xl bg-white/[0.04] border border-white/[0.08] space-y-2">
-                    <div className="flex items-center justify-between text-xs gap-2">
-                      <span className="font-semibold text-white truncate">
-                        {progress.stage === 'saving'
-                          ? `Saving ${progress.episode.animeTitle} Ep ${progress.episode.episodeNumber} on receiver...`
-                          : `Sending ${progress.episode.animeTitle} · S${progress.episode.seasonNumber} Ep ${progress.episode.episodeNumber}`}
-                      </span>
-                      <span className="font-mono font-semibold text-emerald-300 tabular-nums shrink-0">
-                        {progress.percent}%
-                      </span>
-                    </div>
-                    <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
-                      <div
-                        className="h-full bg-gradient-to-r from-emerald-500 to-madder-500 transition-all duration-150"
-                        style={{ width: `${progress.percent}%` }}
-                      />
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
-                      <span>
-                        {formatOfflineBytes(transferredBytes)} / {formatOfflineBytes(totalBytes)}
-                      </span>
-                      {speedText && <span className="text-emerald-300">{speedText}</span>}
-                    </div>
+                    {batchSummary && batchSummary.totalCount > 1 && (
+                      <div className="space-y-1.5 pb-2 border-b border-white/[0.06]">
+                        <div className="flex items-center justify-between text-[11px] font-mono text-emerald-300/95">
+                          <span>
+                            Batch {batchSummary.completedCount}/{batchSummary.totalCount} · Overall{' '}
+                            {batchSummary.overallPercent}%
+                          </span>
+                          <span>
+                            {formatOfflineBytes(batchSummary.transferredBytes)} /{' '}
+                            {formatOfflineBytes(batchSummary.totalBytes)}
+                            {batchEtaText ? ` · ${batchEtaText}` : ''}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                          <div
+                            className="h-full bg-emerald-400 transition-all duration-150"
+                            style={{ width: `${batchSummary.overallPercent}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {isTransferring && progress.episode && (
+                      <>
+                        <div className="flex items-center justify-between text-xs gap-2">
+                          <span className="font-semibold text-white truncate">
+                            {batchSummary?.isPaused
+                              ? `Paused · ${progress.episode.animeTitle} Ep ${progress.episode.episodeNumber}`
+                              : progress.stage === 'verifying'
+                              ? `Verifying ${progress.episode.animeTitle} Ep ${progress.episode.episodeNumber}...`
+                              : progress.stage === 'saving'
+                              ? `Saving ${progress.episode.animeTitle} Ep ${progress.episode.episodeNumber} on receiver...`
+                              : `Sending ${progress.episode.animeTitle} · S${progress.episode.seasonNumber} Ep ${progress.episode.episodeNumber}`}
+                          </span>
+                          <span className="font-mono font-semibold text-emerald-300 tabular-nums shrink-0">
+                            {progress.percent}%
+                          </span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-white/10 overflow-hidden">
+                          <div
+                            className="h-full bg-gradient-to-r from-emerald-500 to-madder-500 transition-all duration-150"
+                            style={{ width: `${progress.percent}%` }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                          <span>
+                            {formatOfflineBytes(transferredBytes)} / {formatOfflineBytes(totalBytes)}
+                          </span>
+                          <span className="text-emerald-300">
+                            {[speedText, etaText].filter(Boolean).join(' · ')}
+                          </span>
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
 
@@ -803,73 +1146,214 @@ export function QrVideoShareModal({
                   <p className="text-xs text-amber-300">{sendActionError}</p>
                 )}
 
-                {/* ALL downloaded videos the sender has */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 pb-1">
-                    <span>Videos ({sortedAvailableEpisodes.length})</span>
-                    {sentEpisodeIds.length > 0 && (
-                      <span className="text-emerald-300">{sentEpisodeIds.length} sent</span>
-                    )}
+                {/* ALL downloaded videos the sender has with Xender/MovieBox multi-select */}
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400">
+                    <span>
+                      Videos ({sortedAvailableEpisodes.length})
+                      {selectedEpisodesList.length > 0
+                        ? ` · ${selectedEpisodesList.length} selected (${formatOfflineBytes(
+                            selectedTotalBytes
+                          )})`
+                        : sentEpisodeIds.length > 0
+                        ? ` · ${sentEpisodeIds.length} sent`
+                        : ''}
+                    </span>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {batchSummary && batchSummary.failedCount > 0 && !isTransferring && (
+                        <button
+                          type="button"
+                          onClick={handleRetryFailedClick}
+                          className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-sans font-semibold cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>Retry Failed ({batchSummary.failedCount})</span>
+                        </button>
+                      )}
+
+                      {hasWaitingInBatch && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (batchSummary?.isPaused) {
+                              senderControllerRef.current?.resumeBatch();
+                            } else {
+                              senderControllerRef.current?.pauseBatch();
+                            }
+                          }}
+                          className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-sans font-semibold cursor-pointer"
+                        >
+                          {batchSummary?.isPaused ? (
+                            <>
+                              <Play className="w-3.5 h-3.5 fill-current" />
+                              <span>Resume Batch</span>
+                            </>
+                          ) : (
+                            <>
+                              <Pause className="w-3.5 h-3.5" />
+                              <span>Pause Batch</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      {sortedAvailableEpisodes.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (selectedEpisodeIds.length === sortedAvailableEpisodes.length) {
+                              setSelectedEpisodeIds([]);
+                            } else {
+                              setSelectedEpisodeIds(sortedAvailableEpisodes.map((ep) => ep.id));
+                            }
+                          }}
+                          className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-sans font-semibold cursor-pointer"
+                        >
+                          {selectedEpisodeIds.length === sortedAvailableEpisodes.length
+                            ? 'Clear'
+                            : 'Select All'}
+                        </button>
+                      )}
+
+                      {!hasWaitingInBatch &&
+                        sortedAvailableEpisodes.length > 1 &&
+                        selectedEpisodesList.length === 0 && (
+                          <button
+                            type="button"
+                            disabled={isTransferring}
+                            onClick={handleSendAllClick}
+                            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-madder-600 hover:bg-madder-500 text-white text-xs font-sans font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>Send All ({sortedAvailableEpisodes.length})</span>
+                          </button>
+                        )}
+                    </div>
                   </div>
 
-                  <div className="divide-y divide-white/[0.07] max-h-72 overflow-y-auto pr-1">
-                    {sortedAvailableEpisodes.map((ep) => {
+                  {sortedAvailableEpisodes.length > 5 && (
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={episodeSearchQuery}
+                        onChange={(e) => setEpisodeSearchQuery(e.target.value)}
+                        placeholder="Filter downloaded videos..."
+                        className="w-full min-h-[36px] rounded-lg border border-white/10 bg-black/40 pl-8 pr-3 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
+                      />
+                    </div>
+                  )}
+
+                  <div className="divide-y divide-white/[0.07] max-h-64 overflow-y-auto pr-1">
+                    {filteredAvailableEpisodes.map((ep) => {
+                      const queueItem = queueItemByEpisodeId.get(ep.id);
                       const isCurrentlySending = isTransferring && progress.sendingEpisodeId === ep.id;
+                      const isQueuedWaiting =
+                        queueItem?.status === 'waiting' || queueItem?.status === 'preparing';
                       const alreadySent = sentEpisodeIds.indexOf(ep.id) !== -1;
+                      const safePoster = sanitizeRealImageUrl(ep.posterImage);
+                      const isChecked = selectedEpisodeIdSet.has(ep.id);
 
                       return (
                         <div
                           key={ep.id}
-                          className="py-2.5 flex items-center justify-between gap-3"
+                          className="py-2.5 flex items-center justify-between gap-2.5"
                         >
                           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                            <div className="w-10 h-14 rounded-md overflow-hidden bg-[#0F261E] shrink-0">
-                              {ep.posterImage ? (
-                                <img
-                                  src={ep.posterImage}
-                                  alt={ep.animeTitle}
-                                  referrerPolicy="no-referrer"
-                                  className="w-full h-full object-cover"
-                                />
-                              ) : (
-                                <div className="w-full h-full flex items-center justify-center text-slate-500">
-                                  <Film className="w-4 h-4" />
-                                </div>
-                              )}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs sm:text-sm font-semibold text-white truncate">
-                                {ep.animeTitle}
-                              </p>
-                              <p className="text-[11px] text-slate-300 truncate">
-                                S{ep.seasonNumber} · Ep {ep.episodeNumber}
-                                {ep.episodeTitle ? ` — ${ep.episodeTitle}` : ''}
-                              </p>
-                              <p className="text-[10px] font-mono text-slate-400">
-                                {ep.audioTrack.toUpperCase()} · {ep.quality} ·{' '}
-                                {formatOfflineBytes(ep.totalBytes)}
-                              </p>
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              disabled={isCurrentlySending || isQueuedWaiting}
+                              aria-label={`Select ${ep.animeTitle} Episode ${ep.episodeNumber}`}
+                              onChange={() => toggleEpisodeSelection(ep.id)}
+                              className="w-4 h-4 accent-emerald-400 rounded shrink-0 cursor-pointer disabled:opacity-40"
+                            />
+                            <div
+                              onClick={() => {
+                                if (!isCurrentlySending && !isQueuedWaiting) {
+                                  toggleEpisodeSelection(ep.id);
+                                }
+                              }}
+                              className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer"
+                            >
+                              <div className="w-10 h-14 rounded-md overflow-hidden bg-[#0F261E] shrink-0">
+                                {safePoster ? (
+                                  <img
+                                    src={safePoster}
+                                    alt={ep.animeTitle}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="w-full h-full flex items-center justify-center text-slate-500">
+                                    <Film className="w-4 h-4" />
+                                  </div>
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs sm:text-sm font-semibold text-white truncate">
+                                  {ep.animeTitle}
+                                </p>
+                                <p className="text-[11px] text-slate-300 truncate">
+                                  S{ep.seasonNumber} · Ep {ep.episodeNumber}
+                                  {ep.episodeTitle ? ` — ${ep.episodeTitle}` : ''}
+                                </p>
+                                <p className="text-[10px] font-mono text-slate-400 truncate">
+                                  {ep.audioTrack.toUpperCase()} · {ep.quality} ·{' '}
+                                  {formatOfflineBytes(ep.totalBytes)}
+                                  {queueItem && queueItem.status !== 'sending'
+                                    ? ` · ${formatQueueStatusLabel(
+                                        queueItem.status,
+                                        queueItem.skippedDuplicate
+                                      )}`
+                                    : ''}
+                                </p>
+                                {queueItem?.status === 'failed' && queueItem.errorMessage && (
+                                  <p className="text-[10px] text-amber-300 truncate">
+                                    {queueItem.errorMessage}
+                                  </p>
+                                )}
+                              </div>
                             </div>
                           </div>
 
-                          <div className="shrink-0">
+                          <div className="shrink-0 flex items-center gap-1.5">
                             {isCurrentlySending ? (
                               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-300 text-xs font-mono font-semibold">
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                 <span>{progress.percent}%</span>
                               </span>
+                            ) : isQueuedWaiting && queueItem ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  senderControllerRef.current?.removeFromQueue(queueItem.transferId)
+                                }
+                                aria-label={`Remove ${ep.animeTitle} Episode ${ep.episodeNumber} from queue`}
+                                className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-red-500/20 text-slate-300 hover:text-red-200 text-xs font-semibold cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                                <span>Queued</span>
+                              </button>
                             ) : (
                               <button
                                 type="button"
-                                disabled={isTransferring}
                                 onClick={() => handleSendEpisodeClick(ep)}
-                                className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                                  alreadySent
+                                className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                                  isTransferring
+                                    ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200'
+                                    : alreadySent
                                     ? 'bg-white/10 hover:bg-white/15 text-emerald-300'
                                     : 'bg-madder-600 hover:bg-madder-500 text-white'
                                 }`}
                               >
-                                {alreadySent ? (
+                                {isTransferring ? (
+                                  <>
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>Queue</span>
+                                  </>
+                                ) : alreadySent ? (
                                   <>
                                     <Check className="w-3.5 h-3.5" />
                                     <span>Send Again</span>
@@ -889,7 +1373,32 @@ export function QrVideoShareModal({
                   </div>
                 </div>
 
-                <div className="pt-2 border-t border-white/[0.08] flex items-center justify-end">
+                <div className="pt-2 border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+                  {selectedEpisodesList.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={handleSendSelectedClick}
+                      className="min-h-[42px] flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer"
+                    >
+                      {isTransferring ? (
+                        <Plus className="w-4 h-4" />
+                      ) : (
+                        <Send className="w-4 h-4" />
+                      )}
+                      <span>
+                        {isTransferring
+                          ? `Add to Queue (${selectedEpisodesList.length})`
+                          : `Send Selected (${selectedEpisodesList.length}) · ${formatOfflineBytes(
+                              selectedTotalBytes
+                            )}`}
+                      </span>
+                    </button>
+                  ) : (
+                    <span className="text-[11px] text-slate-400">
+                      Check multiple videos to share together
+                    </span>
+                  )}
+
                   <button
                     type="button"
                     onClick={handleClose}
@@ -1051,58 +1560,126 @@ export function QrVideoShareModal({
               {/* Receiver Paired & Idle or Multi-Receive Library */}
               {progress && progress.stage === 'paired' && (
                 <div className="space-y-4">
-                  <div className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-white/[0.1]">
-                    <Smartphone className="w-4 h-4 text-emerald-400 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-emerald-200">Paired</p>
-                      <p className="text-[11px] text-slate-300">
-                        {receivedEpisodes.length > 0
-                          ? 'Ready to receive'
-                          : 'Waiting for sender...'}
-                      </p>
-                    </div>
-                  </div>
-
-                  {receivedEpisodes.length > 0 && (
-                    <div className="space-y-2">
-                      <p className="text-[11px] font-mono text-slate-400">
-                        Received ({receivedEpisodes.length})
-                      </p>
-                      <div className="divide-y divide-white/[0.06] max-h-56 overflow-y-auto">
-                        {receivedEpisodes.map((ep) => (
-                          <div
-                            key={ep.id}
-                            className="py-2 flex items-center justify-between gap-2.5"
-                          >
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                              <div className="min-w-0">
-                                <p className="text-xs font-semibold text-white truncate">
-                                  {ep.animeTitle}
-                                </p>
-                                <p className="text-[11px] font-mono text-slate-400">
-                                  S{ep.seasonNumber} · Ep {ep.episodeNumber} ·{' '}
-                                  {formatOfflineBytes(ep.totalBytes)}
-                                </p>
-                              </div>
-                            </div>
-                            {onWatchOffline && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  handleClose();
-                                  onWatchOffline(ep);
-                                }}
-                                className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer shrink-0"
-                              >
-                                <Play className="w-3 h-3 fill-current" />
-                                <span>Watch</span>
-                              </button>
-                            )}
-                          </div>
-                        ))}
+                  <div className="flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-white/[0.1]">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Smartphone className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-emerald-200">Paired</p>
+                        <p className="text-[11px] text-slate-300">
+                          {batchSummary && batchSummary.totalCount > 1
+                            ? `Batch ${batchSummary.completedCount}/${batchSummary.totalCount} complete`
+                            : receivedEpisodes.length > 0
+                            ? 'Ready to receive more'
+                            : 'Waiting for sender...'}
+                        </p>
                       </div>
                     </div>
+                    {batchSummary && batchSummary.totalCount > 1 && (
+                      <span className="text-[11px] font-mono text-emerald-300 shrink-0">
+                        {batchSummary.overallPercent}%
+                      </span>
+                    )}
+                  </div>
+
+                  {batchSummary && batchSummary.items.length > 0 ? (
+                    <div className="space-y-2">
+                      <p className="text-[11px] font-mono text-slate-400">
+                        Share Queue ({batchSummary.completedCount}/{batchSummary.totalCount})
+                      </p>
+                      <div className="divide-y divide-white/[0.06] max-h-60 overflow-y-auto pr-1">
+                        {batchSummary.items.map((item) => {
+                          const savedMatch = receivedEpisodeById.get(item.episodeId);
+                          const itemPoster = sanitizeRealImageUrl(item.posterImage);
+                          return (
+                            <div
+                              key={item.transferId}
+                              className="py-2 flex items-center justify-between gap-2.5"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                <div className="w-9 h-12 rounded overflow-hidden bg-[#0F261E] shrink-0">
+                                  {itemPoster ? (
+                                    <img
+                                      src={itemPoster}
+                                      alt={item.title}
+                                      referrerPolicy="no-referrer"
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <div className="w-full h-full flex items-center justify-center text-slate-500">
+                                      <Film className="w-3.5 h-3.5" />
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs font-semibold text-white truncate">
+                                    {item.title}
+                                  </p>
+                                  <p className="text-[10px] font-mono text-slate-400 truncate">
+                                    {item.subtitle} · {formatOfflineBytes(item.sizeBytes)} ·{' '}
+                                    {formatQueueStatusLabel(item.status, item.skippedDuplicate)}
+                                  </p>
+                                </div>
+                              </div>
+                              {savedMatch && onWatchOffline && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleClose();
+                                    onWatchOffline(savedMatch);
+                                  }}
+                                  className="min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer shrink-0"
+                                >
+                                  <Play className="w-3 h-3 fill-current" />
+                                  <span>Watch</span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    receivedEpisodes.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-[11px] font-mono text-slate-400">
+                          Received ({receivedEpisodes.length})
+                        </p>
+                        <div className="divide-y divide-white/[0.06] max-h-56 overflow-y-auto">
+                          {receivedEpisodes.map((ep) => (
+                            <div
+                              key={ep.id}
+                              className="py-2 flex items-center justify-between gap-2.5"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-white truncate">
+                                    {ep.animeTitle}
+                                  </p>
+                                  <p className="text-[11px] font-mono text-slate-400">
+                                    S{ep.seasonNumber} · Ep {ep.episodeNumber} ·{' '}
+                                    {formatOfflineBytes(ep.totalBytes)}
+                                  </p>
+                                </div>
+                              </div>
+                              {onWatchOffline && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleClose();
+                                    onWatchOffline(ep);
+                                  }}
+                                  className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-madder-600 hover:bg-madder-500 text-xs font-semibold text-white cursor-pointer shrink-0"
+                                >
+                                  <Play className="w-3 h-3 fill-current" />
+                                  <span>Watch</span>
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )
                   )}
 
                   <div className="pt-1 flex justify-end">
@@ -1117,16 +1694,40 @@ export function QrVideoShareModal({
                 </div>
               )}
 
-              {/* Active incoming transfer */}
+              {/* Active incoming transfer with full Xender/MovieBox queue list */}
               {progress &&
-                (progress.stage === 'transferring' || progress.stage === 'saving') && (
+                (progress.stage === 'transferring' ||
+                  progress.stage === 'verifying' ||
+                  progress.stage === 'saving') && (
                   <div className="space-y-3 py-1">
+                    {batchSummary && batchSummary.totalCount > 1 && (
+                      <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-white/[0.08] space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] font-mono text-emerald-300/95">
+                          <span>
+                            Queue {batchSummary.completedCount}/{batchSummary.totalCount} · Overall{' '}
+                            {batchSummary.overallPercent}%
+                          </span>
+                          <span>
+                            {formatOfflineBytes(batchSummary.transferredBytes)} /{' '}
+                            {formatOfflineBytes(batchSummary.totalBytes)}
+                            {batchEtaText ? ` · ${batchEtaText}` : ''}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                          <div
+                            className="h-full bg-emerald-400 transition-all duration-150"
+                            style={{ width: `${batchSummary.overallPercent}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
                     {progress.episode && (
                       <div className="flex items-center gap-3 pb-3 border-b border-white/[0.06]">
                         <div className="w-11 h-16 rounded-md overflow-hidden bg-[#0F261E] shrink-0">
-                          {progress.episode.posterImage ? (
+                          {activePosterUrl ? (
                             <img
-                              src={progress.episode.posterImage}
+                              src={activePosterUrl}
                               alt={progress.episode.animeTitle}
                               referrerPolicy="no-referrer"
                               className="w-full h-full object-cover"
@@ -1156,7 +1757,9 @@ export function QrVideoShareModal({
 
                     <div className="flex items-center justify-between text-xs font-mono">
                       <span className="text-slate-300">
-                        {progress.stage === 'saving'
+                        {progress.stage === 'verifying'
+                          ? 'Verifying integrity...'
+                          : progress.stage === 'saving'
                           ? 'Saving to device...'
                           : progress.transport === 'p2p'
                           ? 'Receiving Direct P2P'
@@ -1177,8 +1780,65 @@ export function QrVideoShareModal({
                         {formatOfflineBytes(transferredBytes)}
                         {totalBytes > 0 ? ` / ${formatOfflineBytes(totalBytes)}` : ''}
                       </span>
-                      {speedText && <span className="text-emerald-300">{speedText}</span>}
+                      <span className="text-emerald-300">
+                        {[speedText, etaText].filter(Boolean).join(' · ')}
+                      </span>
                     </div>
+
+                    {batchSummary && batchSummary.items.length > 1 && (
+                      <div className="pt-2 border-t border-white/[0.06] space-y-1.5">
+                        <p className="text-[11px] font-mono text-slate-400">
+                          Incoming Queue ({batchSummary.items.length})
+                        </p>
+                        <div className="divide-y divide-white/[0.06] max-h-44 overflow-y-auto pr-1">
+                          {batchSummary.items.map((item) => {
+                            const savedMatch = receivedEpisodeById.get(item.episodeId);
+                            const isCurrent = item.episodeId === progress.episode?.id;
+                            return (
+                              <div
+                                key={item.transferId}
+                                className="py-1.5 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <p className="font-semibold text-white truncate">
+                                    {item.title}
+                                  </p>
+                                  <p className="text-[10px] font-mono text-slate-400 truncate">
+                                    {item.subtitle} · {formatOfflineBytes(item.sizeBytes)}
+                                  </p>
+                                </div>
+                                {savedMatch && onWatchOffline ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      handleClose();
+                                      onWatchOffline(savedMatch);
+                                    }}
+                                    className="px-2.5 py-1 rounded bg-madder-600 hover:bg-madder-500 text-[11px] font-semibold text-white cursor-pointer shrink-0"
+                                  >
+                                    Watch
+                                  </button>
+                                ) : (
+                                  <span
+                                    className={`text-[10px] font-mono shrink-0 ${
+                                      isCurrent || item.status === 'completed'
+                                        ? 'text-emerald-300'
+                                        : item.status === 'failed'
+                                        ? 'text-amber-300'
+                                        : 'text-slate-400'
+                                    }`}
+                                  >
+                                    {isCurrent
+                                      ? `${progress.percent}%`
+                                      : formatQueueStatusLabel(item.status, item.skippedDuplicate)}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 

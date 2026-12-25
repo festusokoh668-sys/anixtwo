@@ -1899,13 +1899,20 @@ async function startServer() {
     const manifestFile = path.join(distDir, 'manifest.webmanifest');
     const swFile = path.join(distDir, 'sw.js');
 
-    app.get(['/manifest.webmanifest', '/manifest.json'], (_req, res) => {
+    app.get(['/manifest.webmanifest', '/manifest.json'], (req, res) => {
       if (!fs.existsSync(manifestFile)) {
         res.status(404).end();
         return;
       }
       res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
-      res.setHeader('Access-Control-Allow-Origin', '*');
+      const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+      if (reqOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+        res.setHeader('Access-Control-Allow-Credentials', 'true');
+        res.setHeader('Vary', 'Origin');
+      } else {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+      }
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(manifestFile);
     });
@@ -1924,12 +1931,11 @@ async function startServer() {
     app.use(
       express.static(distDir, {
         setHeaders(res, filePath) {
-          if (/\.(?:png|svg|ico|webmanifest)$/i.test(filePath)) {
-            res.setHeader('Access-Control-Allow-Origin', '*');
-          }
           if (filePath.endsWith('.webmanifest')) {
             res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (/\.(?:png|svg|ico)$/i.test(filePath)) {
+            res.setHeader('Cache-Control', 'public, max-age=3600');
           }
         },
       })

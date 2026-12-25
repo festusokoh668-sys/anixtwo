@@ -673,6 +673,25 @@ describe('qrShareServerStore (persistent cross-instance & security)', () => {
               {
                 kind: 'json',
                 data: {
+                  type: 'share:ack',
+                  event: 'batch_queue',
+                  batchId: 'batch-1',
+                  items: [
+                    {
+                      transferId: 'tx-1',
+                      episodeId: 'ep-1',
+                      title: 'Episode 1',
+                      subtitle: 'S1 · Ep 1',
+                      audioTrack: 'sub',
+                      quality: '720p',
+                      sizeBytes: rawChunk.byteLength,
+                    },
+                  ],
+                },
+              },
+              {
+                kind: 'json',
+                data: {
                   type: 'share:meta',
                   transferId: 'tx-1',
                   totalAssets: 1,
@@ -681,7 +700,15 @@ describe('qrShareServerStore (persistent cross-instance & security)', () => {
                 },
               },
               { kind: 'bin', data: b64Frame },
-              { kind: 'json', data: { type: 'share:ack', event: 'sender_done', transferId: 'tx-1' } },
+              {
+                kind: 'json',
+                data: {
+                  type: 'share:ack',
+                  event: 'sender_done',
+                  transferId: 'tx-1',
+                  integrityDigest: 'sha256:abcd',
+                },
+              },
             ],
           }),
         })
@@ -689,7 +716,7 @@ describe('qrShareServerStore (persistent cross-instance & security)', () => {
       assert.equal(sendVideoRes.status, 200);
       const sendVideoJson = (await sendVideoRes.json()) as { ok: boolean; acceptedCount: number };
       assert.equal(sendVideoJson.ok, true);
-      assert.equal(sendVideoJson.acceptedCount, 3);
+      assert.equal(sendVideoJson.acceptedCount, 4);
 
       // Session 2's receiver did NOT join session 1 and session 2 sees zero leakage
       const s2Join = await netlifyApiHandler(
@@ -726,15 +753,17 @@ describe('qrShareServerStore (persistent cross-instance & security)', () => {
         items: Array<{ seq: number; kind: 'json' | 'bin'; data: unknown }>;
         latestSeq: number;
       };
-      assert.equal(rxJson.items.length, 3);
-      assert.equal((rxJson.items[0].data as { type?: string }).type, 'share:meta');
-      const restoredBytes = base64ToUint8(String(rxJson.items[1].data));
+      assert.equal(rxJson.items.length, 4);
+      assert.equal((rxJson.items[0].data as { event?: string }).event, 'batch_queue');
+      assert.equal((rxJson.items[1].data as { type?: string }).type, 'share:meta');
+      const restoredBytes = base64ToUint8(String(rxJson.items[2].data));
       const frameCopy = new Uint8Array(restoredBytes.byteLength);
       frameCopy.set(restoredBytes);
       const decodedFrame = decodeShareBinaryFrame(frameCopy.buffer);
       assert.ok(decodedFrame);
       assert.deepEqual(Array.from(decodedFrame.payload), Array.from(rawChunk));
-      assert.equal((rxJson.items[2].data as { event?: string }).event, 'sender_done');
+      assert.equal((rxJson.items[3].data as { event?: string }).event, 'sender_done');
+      assert.equal((rxJson.items[3].data as { integrityDigest?: string }).integrityDigest, 'sha256:abcd');
 
       // Receiver disconnects gracefully: sender receives share:peer_left and room accepts new receiver
       await netlifyApiHandler(
